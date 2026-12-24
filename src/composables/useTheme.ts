@@ -1,5 +1,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
+import { syncWindowTheme } from '@/lib/ipc'
+
 export type ThemeMode = 'system' | 'light' | 'dark'
 
 const STORAGE_KEY = 'batch-toolkit.theme'
@@ -32,6 +34,7 @@ function applyTheme() {
   const root = document.documentElement
   root.classList.toggle('dark', dark)
   root.style.colorScheme = dark ? 'dark' : 'light'
+  void syncWindowTheme(mode.value)
 }
 
 function handleMediaChange(event: MediaQueryListEvent) {

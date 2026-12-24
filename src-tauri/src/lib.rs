@@ -409,6 +409,18 @@ async fn cmd_write_text_file(path: String, content: String) -> Result<(), String
         .map_err(|e| format!("写出文件失败: {e}"))
 }
 
+#[tauri::command]
+fn cmd_set_window_theme(window: tauri::WebviewWindow, mode: String) -> Result<(), String> {
+    let target = match mode.as_str() {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    };
+    window
+        .set_theme(target)
+        .map_err(|e| format!("切换窗口标题栏主题失败: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -434,6 +446,7 @@ pub fn run() {
             cmd_generate_mock,
             cmd_cancel_task,
             cmd_write_text_file,
+            cmd_set_window_theme,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run OttoK");

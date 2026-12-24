@@ -286,3 +286,11 @@ export async function generateMockFile(
 export async function writeTextFile(path: string, content: string): Promise<void> {
   return invoke<void>('cmd_write_text_file', { path, content })
 }
+
+export async function syncWindowTheme(mode: 'system' | 'light' | 'dark'): Promise<void> {
+  try {
+    await invoke<void>('cmd_set_window_theme', { mode })
+  } catch {
+    // 非 Tauri 浏览器或测试环境安全忽略原生窗口主题同步
+  }
+}
