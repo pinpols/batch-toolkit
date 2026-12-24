@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
+import { CheckCircle2, FileCheck2, FileSearch, FolderOpen, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 
 interface LineIssue {
   lineNumber: number
@@ -96,7 +97,7 @@ async function runVerifyChk() {
       path: filePath.value,
       chkPath: null,
     })
-    statusMessage.value = res.valid ? '✅ .chk 校验完全一致' : `❌ 校验失败：${res.mismatches.join('；')}`
+    statusMessage.value = res.valid ? '校验通过：.chk 与数据文件完全一致' : `校验失败：${res.mismatches.join('；')}`
   } catch (e) {
     error.value = String(e)
   } finally {
@@ -106,96 +107,149 @@ async function runVerifyChk() {
 </script>
 
 <template>
-  <main class="shell">
-    <header class="topbar">
+  <main class="mx-auto flex max-w-5xl flex-col gap-4 p-5">
+    <header class="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1>Batch Toolkit</h1>
-        <p class="sub">纯离线大文件流式预检、.chk 校验与预览工具（零后端依赖）</p>
+        <h1 class="text-xl font-semibold tracking-tight">Batch Toolkit</h1>
+        <p class="mt-0.5 text-xs text-[var(--muted-foreground)]">
+          纯离线大文件流式预检、.chk 校验与预览工具（零后端依赖）
+        </p>
       </div>
-      <div class="actions">
-        <button class="btn primary" :disabled="busy" @click="pickFile">选择本地文件</button>
-        <button class="btn" :disabled="busy || !filePath" @click="runInspect">重新预检</button>
-        <button class="btn" :disabled="busy || !filePath" @click="runGenerateChk">生成 .chk</button>
-        <button class="btn" :disabled="busy || !filePath" @click="runVerifyChk">校验 .chk</button>
+      <div class="flex flex-wrap gap-2">
+        <button
+          class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-2 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-50"
+          :disabled="busy"
+          @click="pickFile"
+        >
+          <FolderOpen class="h-3.5 w-3.5" /> 选择本地文件
+        </button>
+        <button
+          class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs font-medium transition hover:opacity-80 disabled:opacity-50"
+          :disabled="busy || !filePath"
+          @click="runInspect"
+        >
+          <RefreshCw class="h-3.5 w-3.5" /> 重新预检
+        </button>
+        <button
+          class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs font-medium transition hover:opacity-80 disabled:opacity-50"
+          :disabled="busy || !filePath"
+          @click="runGenerateChk"
+        >
+          <FileCheck2 class="h-3.5 w-3.5" /> 生成 .chk
+        </button>
+        <button
+          class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs font-medium transition hover:opacity-80 disabled:opacity-50"
+          :disabled="busy || !filePath"
+          @click="runVerifyChk"
+        >
+          <ShieldCheck class="h-3.5 w-3.5" /> 校验 .chk
+        </button>
       </div>
     </header>
 
-    <section class="card controls">
-      <label class="field wide">
+    <section class="flex flex-wrap gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+      <label class="flex min-w-[280px] flex-1 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
         <span>当前文件</span>
-        <input v-model="filePath" class="mono" placeholder="点击「选择本地文件」或粘贴绝对路径" />
+        <input
+          v-model="filePath"
+          class="rounded-lg border border-[var(--border)] bg-transparent px-3 py-1.5 font-mono text-xs text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
+          placeholder="点击「选择本地文件」或粘贴绝对路径"
+        />
       </label>
-      <label class="field">
+      <label class="flex w-28 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
         <span>分隔符</span>
-        <input v-model="delimiter" maxlength="1" class="mono" placeholder="," />
+        <input
+          v-model="delimiter"
+          maxlength="1"
+          class="rounded-lg border border-[var(--border)] bg-transparent px-3 py-1.5 font-mono text-xs text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
+          placeholder=","
+        />
       </label>
-      <label class="field">
+      <label class="flex w-40 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
         <span>定长字节宽（可选）</span>
-        <input v-model="fixedWidth" class="mono" placeholder="留空不检" />
+        <input
+          v-model="fixedWidth"
+          class="rounded-lg border border-[var(--border)] bg-transparent px-3 py-1.5 font-mono text-xs text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
+          placeholder="留空不检"
+        />
       </label>
     </section>
 
-    <p v-if="error" class="banner error">{{ error }}</p>
-    <p v-if="statusMessage" class="banner info">{{ statusMessage }}</p>
+    <p v-if="error" class="rounded-lg bg-red-500/10 px-3.5 py-2.5 text-xs text-[var(--destructive)]">
+      {{ error }}
+    </p>
+    <p v-if="statusMessage" class="rounded-lg bg-blue-500/10 px-3.5 py-2.5 text-xs text-[var(--primary)]">
+      {{ statusMessage }}
+    </p>
 
-    <section v-if="report" class="card">
-      <div class="kpi-grid">
-        <div class="kpi"><span>文件大小</span><strong class="mono">{{ report.byteSize.toLocaleString() }} B</strong></div>
-        <div class="kpi"><span>总行数</span><strong class="mono">{{ report.lineCount.toLocaleString() }}</strong></div>
-        <div class="kpi"><span>非法 UTF-8 行</span><strong class="mono" :class="{ bad: report.invalidUtf8Lines > 0 }">{{ report.invalidUtf8Lines }}</strong></div>
-        <div class="kpi"><span>格式不匹配行</span><strong class="mono" :class="{ bad: report.formatMismatchLines > 0 }">{{ report.formatMismatchLines }}</strong></div>
+    <section v-if="report" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div class="rounded-lg bg-zinc-500/10 p-3">
+          <div class="text-xs text-[var(--muted-foreground)]">文件大小</div>
+          <div class="mt-1 font-mono text-lg font-semibold tabular">{{ report.byteSize.toLocaleString() }} B</div>
+        </div>
+        <div class="rounded-lg bg-zinc-500/10 p-3">
+          <div class="text-xs text-[var(--muted-foreground)]">总行数</div>
+          <div class="mt-1 font-mono text-lg font-semibold tabular">{{ report.lineCount.toLocaleString() }}</div>
+        </div>
+        <div class="rounded-lg bg-zinc-500/10 p-3">
+          <div class="text-xs text-[var(--muted-foreground)]">非法 UTF-8 行</div>
+          <div
+            class="mt-1 font-mono text-lg font-semibold tabular"
+            :class="{ 'text-[var(--destructive)]': report.invalidUtf8Lines > 0 }"
+          >
+            {{ report.invalidUtf8Lines }}
+          </div>
+        </div>
+        <div class="rounded-lg bg-zinc-500/10 p-3">
+          <div class="text-xs text-[var(--muted-foreground)]">格式不匹配行</div>
+          <div
+            class="mt-1 font-mono text-lg font-semibold tabular"
+            :class="{ 'text-[var(--destructive)]': report.formatMismatchLines > 0 }"
+          >
+            {{ report.formatMismatchLines }}
+          </div>
+        </div>
       </div>
-      <div class="sha mono">SHA-256: {{ report.sha256 }}</div>
 
-      <div v-if="report.issues.length > 0" class="table-wrap">
-        <table>
-          <thead><tr><th>行号</th><th>类型</th><th>详情</th></tr></thead>
+      <div class="mt-3 break-all font-mono text-xs text-[var(--muted-foreground)]">
+        SHA-256: {{ report.sha256 }}
+      </div>
+
+      <div v-if="report.issues.length > 0" class="mt-3 overflow-x-auto">
+        <table class="w-full border-collapse text-left text-xs">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+              <th class="whitespace-nowrap py-2 pr-4 font-medium">行号</th>
+              <th class="whitespace-nowrap py-2 pr-4 font-medium">类型</th>
+              <th class="py-2 font-medium">详情</th>
+            </tr>
+          </thead>
           <tbody>
-            <tr v-for="issue in report.issues" :key="`${issue.lineNumber}-${issue.kind}`">
-              <td class="mono">{{ issue.lineNumber }}</td>
-              <td class="mono">{{ issue.kind }}</td>
-              <td>{{ issue.detail }}</td>
+            <tr
+              v-for="issue in report.issues"
+              :key="`${issue.lineNumber}-${issue.kind}`"
+              class="border-b border-[var(--border)]/60"
+            >
+              <td class="py-1.5 pr-4 font-mono tabular">{{ issue.lineNumber }}</td>
+              <td class="py-1.5 pr-4 font-mono">{{ issue.kind }}</td>
+              <td class="py-1.5">{{ issue.detail }}</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <p v-else class="ok-tip">✅ 未发现 UTF-8 编码或列数/定长格式异常。</p>
+      <div v-else class="mt-3 inline-flex items-center gap-1.5 text-xs text-[var(--success)]">
+        <CheckCircle2 class="h-4 w-4" /> 未发现 UTF-8 编码或列数/定长格式异常。
+      </div>
     </section>
 
-    <section v-if="preview" class="card">
-      <h2>前 {{ preview.lines.length }} 行流式预览</h2>
-      <pre class="preview mono">{{ preview.lines.join('\n') }}</pre>
+    <section v-if="preview" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+      <div class="mb-2 flex items-center gap-1.5 text-xs font-medium text-[var(--muted-foreground)]">
+        <FileSearch class="h-3.5 w-3.5" /> 前 {{ preview.lines.length }} 行流式预览
+      </div>
+      <pre class="max-h-64 overflow-auto rounded-lg bg-zinc-500/10 p-3 font-mono text-xs leading-relaxed">{{
+        preview.lines.join('\n')
+      }}</pre>
     </section>
   </main>
 </template>
-
-<style scoped>
-.shell { max-width: 1040px; margin: 0 auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
-.topbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
-h1 { margin: 0; font-size: 20px; }
-h2 { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
-.sub { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
-.actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); padding: 7px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; }
-.btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
-.btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
-.controls { display: flex; gap: 12px; flex-wrap: wrap; }
-.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-.field.wide { flex: 1; min-width: 280px; }
-.field input { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); }
-.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
-.kpi { padding: 10px; border-radius: 8px; background: rgba(127, 127, 127, 0.08); display: flex; flex-direction: column; gap: 4px; }
-.kpi span { font-size: 12px; color: var(--muted); }
-.kpi strong { font-size: 18px; }
-.kpi strong.bad { color: var(--danger); }
-.sha { margin-top: 10px; font-size: 12px; color: var(--muted); word-break: break-all; }
-.table-wrap { margin-top: 12px; overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-.ok-tip { margin: 12px 0 0; font-size: 13px; color: var(--ok); }
-.banner { margin: 0; padding: 10px 12px; border-radius: 8px; font-size: 13px; }
-.banner.error { background: rgba(217, 48, 37, 0.12); color: var(--danger); }
-.banner.info { background: rgba(0, 113, 227, 0.12); color: var(--accent); }
-.preview { margin: 0; max-height: 240px; overflow: auto; font-size: 12px; line-height: 1.5; background: rgba(127, 127, 127, 0.06); padding: 10px; border-radius: 8px; }
-</style>
