@@ -13,7 +13,7 @@ import {
   WifiOff,
 } from 'lucide-vue-next'
 
-import { useTheme } from '@/composables/useTheme'
+import { type ThemeMode, useTheme } from '@/composables/useTheme'
 import type { WorkbenchModule } from '@/types/toolkit'
 
 defineProps<{
@@ -24,17 +24,17 @@ const emit = defineEmits<{
   select: [module: WorkbenchModule]
 }>()
 
-const { mode, isDark, cycleThemeMode } = useTheme()
+const { mode, isDark, setThemeMode } = useTheme()
 
 const brandIcon = computed(() =>
   isDark.value ? '/icons/otter-toolkit-dark.png' : '/icons/otter-toolkit-light.png',
 )
 
-const themeLabel = computed(() => {
-  if (mode.value === 'dark') return '暗黑'
-  if (mode.value === 'light') return '明亮'
-  return '跟随系统'
-})
+const themeOptions: Array<{ id: ThemeMode; label: string; icon: typeof Sun }> = [
+  { id: 'light', label: '明亮', icon: Sun },
+  { id: 'dark', label: '暗黑', icon: Moon },
+  { id: 'system', label: '自动', icon: Monitor },
+]
 
 const navItems: Array<{
   id: WorkbenchModule
@@ -53,10 +53,10 @@ const navItems: Array<{
 
 <template>
   <aside
-    class="flex w-52 shrink-0 flex-col justify-between border-r border-[var(--border)] bg-[var(--card)] p-3"
+    class="flex h-screen w-52 shrink-0 select-none flex-col justify-between border-r border-[var(--border)] bg-[var(--card)] px-3 py-3.5"
   >
     <div class="flex flex-col gap-4">
-      <div class="flex items-center gap-2.5 px-1.5 pt-0.5">
+      <div class="flex items-center gap-2.5 px-1.5">
         <img :src="brandIcon" alt="OttoK" class="h-9 w-9 shrink-0 rounded-lg" />
         <div class="min-w-0">
           <div class="truncate text-sm font-semibold tracking-tight text-[var(--foreground)]">
@@ -68,12 +68,12 @@ const navItems: Array<{
         </div>
       </div>
 
-      <nav class="flex flex-col gap-1" aria-label="功能模块导航">
+      <nav class="flex flex-col gap-0.5" aria-label="功能模块导航">
         <button
           v-for="item in navItems"
           :key="item.id"
           type="button"
-          class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          class="relative flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition duration-150 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
           :class="
             activeModule === item.id
               ? 'bg-[var(--primary)]/12 text-[var(--primary)]'
@@ -81,6 +81,10 @@ const navItems: Array<{
           "
           @click="emit('select', item.id)"
         >
+          <span
+            v-if="activeModule === item.id"
+            class="absolute top-2 bottom-2 left-0 w-0.5 rounded-r bg-[var(--primary)]"
+          />
           <component :is="item.icon" class="h-4 w-4 shrink-0" />
           <div class="min-w-0">
             <div class="truncate text-xs font-medium">{{ item.label }}</div>
@@ -90,27 +94,34 @@ const navItems: Array<{
       </nav>
     </div>
 
-    <div class="flex flex-col gap-2 border-t border-[var(--border)] pt-3">
-      <button
-        type="button"
-        class="flex w-full items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-xs text-[var(--foreground)] transition hover:bg-[var(--muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-        :title="`当前主题：${themeLabel}（点击切换）`"
-        @click="cycleThemeMode"
+    <div class="flex flex-col gap-2.5 border-t border-[var(--border)] pt-3">
+      <div
+        class="grid grid-cols-3 gap-0.5 rounded-lg bg-[var(--muted)] p-0.5"
+        role="group"
+        aria-label="主题切换"
       >
-        <span class="inline-flex items-center gap-1.5">
-          <Moon v-if="mode === 'dark'" class="h-3.5 w-3.5" />
-          <Sun v-else-if="mode === 'light'" class="h-3.5 w-3.5" />
-          <Monitor v-else class="h-3.5 w-3.5" />
-          <span>主题：{{ themeLabel }}</span>
-        </span>
-      </button>
+        <button
+          v-for="opt in themeOptions"
+          :key="opt.id"
+          type="button"
+          class="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          :class="
+            mode === opt.id
+              ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
+              : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+          "
+          :title="`切换为${opt.label}主题`"
+          @click="setThemeMode(opt.id)"
+        >
+          <component :is="opt.icon" class="h-3 w-3" />
+          <span>{{ opt.label }}</span>
+        </button>
+      </div>
 
       <div
         class="flex items-center justify-between px-1 text-[11px] text-[var(--muted-foreground)]"
       >
-        <span class="inline-flex items-center gap-1">
-          <WifiOff class="h-3 w-3" /> 纯离线零外联
-        </span>
+        <span class="inline-flex items-center gap-1"> <WifiOff class="h-3 w-3" /> 纯离线 </span>
         <span class="font-mono tabular">v0.1.0</span>
       </div>
     </div>

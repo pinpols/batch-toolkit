@@ -20,7 +20,7 @@ const props = withDefaults(
 
 const classes = computed(() =>
   cn(
-    'inline-flex min-h-7 min-w-7 items-center justify-center gap-1.5 rounded-lg font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50 disabled:pointer-events-none disabled:opacity-50',
+    'inline-flex min-h-7 min-w-7 cursor-pointer items-center justify-center gap-1.5 rounded-lg font-medium transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50 disabled:pointer-events-none disabled:opacity-45',
     props.size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-xs',
     props.variant === 'primary' && 'bg-[var(--primary)] text-white hover:opacity-90',
     props.variant === 'secondary' &&
