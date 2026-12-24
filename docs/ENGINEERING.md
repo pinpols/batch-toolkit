@@ -1,4 +1,4 @@
-# Batch Toolkit 工程规范与集成指南
+# OttoK（`batch-toolkit`）工程规范与集成指南
 
 本文档规定 `batch-toolkit` 的目录边界、编码规范、本地检查命令与 CI/CD 集成机制。
 
@@ -112,4 +112,4 @@ npm run format && npm run lint:fix && cargo fmt --all && cargo fmt --manifest-pa
 2. **版本发布流水线（`.github/workflows/release.yml`）**
    - 推送 `v*` Tag 时自动触发。
    - `build-tauri`：构建 macOS (aarch64 / x86_64)、Ubuntu、Windows 安装包并上传至 GitHub Release 草稿。
-   - `build-cli`：并行构建 macOS (aarch64 / x86_64)、Linux (x86_64)、Windows (x86_64) 的 `batch-toolkit-cli` 独立压缩包及 `SHA256SUMS.txt` 并附带上传至同一 Release。
+   - `build-cli`：并行构建 macOS (aarch64 / x86_64)、Linux (x86_64)、Windows (x86_64) 的 `ottok` 独立压缩包及 `.sha256` 校验文件并附带上传至同一 Release。

@@ -1,105 +1,87 @@
-# Batch Toolkit 三阶段实施路线图（Roadmap）
+# OttoK（`batch-toolkit`）业务蓝图与三阶段实施路线图
 
-> 本文档定义 `batch-toolkit`（纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱）从 MVP 骨架到生产级发布的三阶段演进方案。
+> **一句话定位**：**OttoK**（桌面端 `OttoK` + 命令行 `ottok`）是 **OtterFlow** 批处理体系（`batch-platform` + `batch-console`）的**离线大文件前哨工具箱**——纯本地、零后端、数据不出本机，覆盖批处理大文件“造数联调 → 入站自检 → 交接验签 → 排障修数 → 离线对账 → 合规脱敏”全离线生命周期。
+
+## 六大核心业务模块
+
+| #     | 业务模块                                 | 解决的真实痛点                                                                    | 核心能力                                                                                                                                                                                           |
+| ----- | ---------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1** | **流式预检与汇总核对（Inspect）**        | 大文件直接进 `batch-platform` 跑半小时才因脏数据失败                              | CSV（RFC 4180 引号感知）/ 分隔符 / 定长流式扫描；坏行定位到行号与列/字节偏移；UTF-8/GB18030、BOM、LF/CRLF 混排检测；Header/Trailer 尾行总笔数与金额精确十进制累加核对                              |
+| **2** | **`.chk` 交接验签（Sidecar）**           | `batch-platform` 入站到达组强依赖 `file-sidecar-manifest-v1` `.chk`，人工核验易错 | 严格对齐 `batch-platform` 协议一键生成/核验 `.chk`（`SHA-256`、`sizeBytes`、`recordCount`、`bizDate`/`batchNo`/`fileGroupCode`、防路径穿越）；支持整目录批量到达组验签与 `.gz`/`.zip` 原始字节摘要 |
+| **3** | **大文件浏览与检索（Explore & Search）** | 10GB 文件 Excel/VS Code 打不开，运维查单笔记录或尾行汇总极其痛苦                  | 恒定低内存秒开；头/尾（Head/Tail）直达、稀疏索引按行号跳转、点击异常行直跳上下文、文本/表格双视图；按关键词 / 正则 / 指定列流式检索并导出命中行                                                    |
+| **4** | **清洗、转码与分合（Transform）**        | 发现脏数据或编码不对后，仍需手写临时脚本修数才能重跑                              | 一键坏行剥离（输出 `*.clean` + `*.bad`）；GB18030 ↔ UTF-8（去 BOM）、CRLF ↔ LF 流式转码；按行数/体积流式分片（保留表头 + 自动生成每片 `.chk`）与合并；`.gz` 流式压/解压与双摘要核对                |
+| **5** | **双文件离线对账（Reconcile / Diff）**   | 导出重跑前后对比、上下游文件核对往往要导入数据库才能比                            | 双大文件流式按主键列或整行哈希比对，统计左多 / 右多 / 字段差异笔数与明细并导出差异报告                                                                                                             |
+| **6** | **离线脱敏 & 仿真造数（Mask & Mock）**   | ① 生产坏文件需脱敏才能发研发排查；② 联调/压测缺百万行带异常样本的大文件           | 离线按列脱敏手机号、身份证、银行卡、姓名等敏感字段；秒级流式生成指定行数/体积的 CSV/定长测试文件，支持按比例注入坏行并附带合规 `.chk`                                                              |
 
 ## 架构铁律（跨阶段不可违背）
 
-1. **零后端耦合**：纯本地运行，不依赖 `batch-platform` / `batch-console` 运行时或数据库；业务规则与交接契约通过标准化本地文件（如 `file-sidecar-manifest-v1` `.chk` / JSON Schema）交互。
-2. **恒定低内存（O(单行)）**：所有核心扫描、校验、分片、转码逻辑必须严格流式实现，处理 10GB+ 文件时常驻内存稳定在数 MB 级别。
-3. **单一核心源（Single Core）**：业务逻辑只写在 `crates/core`，`crates/cli` 与 `src-tauri` 仅作薄适配层，保证桌面端与命令行行为 100% 一致。
+1. **零后端耦合**：纯本地运行，不依赖 `batch-platform` / `batch-console` 运行时或数据库；业务交接契约通过标准化本地文件（如 `file-sidecar-manifest-v1` `.chk` / JSON Schema）交互。
+2. **恒定低内存（O(单行)）**：所有核心扫描、校验、检索、分片、转码逻辑必须严格流式实现，处理 10GB+ 文件时常驻内存稳定在数 MB 级别。
+3. **单一核心源（Single Core）**：业务逻辑只写在 `crates/core`，`crates/cli`（`ottok`）与 `src-tauri` 仅作薄适配层，保证桌面端与命令行行为 100% 一致。
 4. **可验证交付**：每个阶段交付均需通过 `npm run check`（前端格式化/Lint/类型/单测/构建 + Rust fmt/clippy/test + Tauri clippy）与自动化 CI 门禁。
 
 ---
 
-## Phase 0：基础闭环与工程可用性（当前优先）
+## Phase 0：主链路闭环（模块 1 + 2 + 3 基础版 & 工程体系）
 
-**目标**：建立完整的工程规范与 CI/CD 体系，使桌面端与 CLI 在 10GB+ 真实大文件场景下不卡顿、可取消、定位准确、可直接多平台发布。
+**目标**：建立完整工程规范与 CI/CD，打通“流式预检 → `batch-platform` `.chk` 交接验签 → 异常行直跳预览”主链路，确保 10GB+ 大文件不卡顿、可取消、定位准。
 
-### 0.1 骨架、工程规范与集成体系
+### 0.1 骨架、工程规范、品牌与集成体系
 
 - [x] 统一代码规范：`.editorconfig`、`rustfmt.toml`、`clippy.toml`、`eslint.config.js`、`.prettierrc.json`
 - [x] 前端测试框架与类型边界：接入 `vitest` + `happy-dom`，抽离 `src/types/toolkit.ts` 与 `src/lib/ipc.ts`
-- [x] 本地统一校验入口：`npm run check`（覆盖 FE + Rust Workspace + Tauri）及 `.githooks/pre-commit`
-- [x] 完整 CI/CD 流水线：`.github/workflows/ci.yml`（PR 门禁）+ 升级 `.github/workflows/release.yml`（桌面端安装包 + 多平台 CLI 二进制 + SHA256SUMS）
-- [x] 补齐 `src-tauri/icons/` 应用图标与 `package-lock.json`
+- [x] 本地统一校验入口：`npm run check` 及 `.githooks/pre-commit`
+- [x] 完整 CI/CD 流水线：`.github/workflows/ci.yml` + 升级 `.github/workflows/release.yml`（`OttoK` 安装包 + 多平台 `ottok` CLI + `.sha256`）
+- [x] OtterFlow 家族小水獭图标（亮/暗双版）+ 桌面端三态暗黑模式（`useTheme`）+ 品牌定名 **OttoK** / `ottok`
 
 ### 0.2 异步流式引擎与进度/取消机制
 
-- [ ] `crates/core` 引入 `ProgressCallback` 与 `CancelToken`（`Arc<AtomicBool>`），按字节步长上报已扫字节、总字节、已扫行数、吞吐速率（MB/s）。
-- [ ] `src-tauri` 命令升级为 `async fn` + `tauri::async_runtime::spawn_blocking`，通过 Tauri Channel/Event 向前端实时推送进度，新增 `cmd_cancel_task`。
+- [x] `crates/core` 引入 `ProgressEvent` 回调与 `CancelToken`（`Arc<AtomicBool>`），按字节步长上报已扫字节、总字节、已扫行数、吞吐速率（MB/s）。
+- [x] `src-tauri` 命令升级为 `async fn` + `tauri::async_runtime::spawn_blocking`，通过 Tauri Channel 向前端实时推送进度，新增 `cmd_cancel_task`。
 
-### 0.3 预检引擎精度增强
+### 0.3 预检引擎精度增强、智能嗅探 & `.chk` 对齐 `batch-platform`
 
-- [ ] 支持 **CSV 引号感知模式**（RFC 4180 开关 vs 简单分隔符切分），避免含分隔符字段误报列数异常。
-- [ ] 增加文件级健康指标：UTF-8 BOM 检测、换行符风格统计（LF / CRLF / 混用告警）、空行统计、自定义跳过表头/表尾行数。
-- [ ] 集成 `encoding_rs`，支持 UTF-8 / GB18030 自动探测与手动指定编码巡检。
+- [x] **智能文件嗅探（Auto-Sniff，借鉴 `DevToys` / `qsv`）**：读前 64 KiB 瞬间探测分隔符、定长特征、BOM、换行风格与同目录配对 `.chk`。
+- [x] **稀疏行偏移索引（Sparse Line Index，借鉴 `klogg`）**：全量巡检时每 4,096 行顺带记录字节偏移，支撑大文件任意异常行近 O(1) 毫秒级 `seek` 跳转。
+- [x] 支持 **CSV 引号感知模式**（RFC 4180 开关 vs 简单分隔符切分），避免含分隔符字段误报列数异常。
+- [x] 增加文件级健康指标：UTF-8 BOM 检测、换行符风格统计（`LF` / `CRLF` / `MIXED` / `NONE`）、空行统计、自定义跳过表头/表尾行数、耗时与吞吐统计。
+- [x] 将 `crates/core/src/sidecar.rs` 对齐 `batch-platform` 的 `file-sidecar-manifest-v1`（入站）与 `dispatch-sidecar-manifest-v1`（出站）JSON 契约：
+  - 必填字段：`schemaVersion`、`fileName`（禁止 `..`、`/`、`\` 路径穿越）、`sizeBytes`、`checksumType`（强制 `SHA-256` / `SHA256`，拒绝 MD5）、`checksumValue`、`checksumScope`（默认 `RAW_OBJECT`）；
+  - 可选业务字段：`bizDate`（ISO `yyyy-MM-dd`）、`batchNo`、`recordCount`、`tenantId`、`fileGroupCode`、`generatedAt`；
+  - 向下兼容读取早期 MVP `.chk` 格式。
 
 ### 0.4 预览与错误定位闭环
 
-- [ ] 异常列表支持点击行号直接定位至上下文预览并高亮异常行。
-- [ ] 预览面板支持**原始文本 / 分隔符表格**双视图切换、翻页与行号跳转。
-- [ ] 支持导出预检报告（JSON / Markdown）与异常行样本。
+- [x] 异常列表支持点击行号直接定位至上下文预览并高亮异常行。
+- [x] 预览面板支持**原始文本 / 分隔符表格**双视图切换、翻页与行号跳转。
+- [x] 支持导出预检报告（JSON / Markdown）。
 
-### 0.5 桌面端 UI 升级（shadcn-vue）
+### 0.5 OttoK 桌面端工作台 UI
 
-- [ ] 搭建左侧精简导航栏（文件预检 / `.chk` 校验 / 流式预览 / 工具箱），落地标准 `shadcn-vue` 组件（Button / Input / Badge / Tabs / Progress / Table / Tooltip）。
-- [ ] 支持系统拖拽文件放入、人性化文件大小（KB/MB/GB）与耗时/速率显示、SHA-256 一键复制、明亮/暗黑主题切换。
-
-**Phase 0 验收标准**：
-
-- 对 1GB+ CSV 文件执行预检时界面保持 60fps、进度条平滑更新、点击取消在 200ms 内中止；
-- `npm run check` 全绿，GitHub Actions `ci.yml` 与 `release.yml` 均无报错。
+- [x] 搭建左侧精简导航栏（覆盖全部六大业务模块），采用 Apple HIG + Tailwind v4 语义令牌设计。
+- [x] 支持系统拖拽文件放入、实时进度条与一键取消、人性化文件大小（KB/MB/GB）与扫描速率（MB/s）、SHA-256 一键复制。
 
 ---
 
-## Phase 1：高频批处理核心能力扩展
+## Phase 1：高频批处理生产力扩展（模块 1/2/3/4/6 增强）
 
-**目标**：覆盖研发与运维在离线数据准备、对账与故障排查中的高频痛点。
+**目标**：覆盖研发与运维在离线修数、编码清洗、大文件检索与联调造数中的高频刚需。
 
-### 1.1 `.chk` 伴随校验文件对齐 `batch-platform` 协议
-
-- [ ] 将 `crates/core/src/sidecar.rs` 对齐 `batch-platform` 的 `file-sidecar-manifest-v1`（入站）与 `dispatch-sidecar-manifest-v1`（出站）JSON 契约：
-  - 必填字段：`schemaVersion`、`fileName`（禁止 `..`、`/`、`\` 路径穿越）、`sizeBytes`、`checksumType`（强制 `SHA-256` / `SHA256`，拒绝 MD5）、`checksumValue`、`checksumScope`（默认 `RAW_OBJECT`）；
-  - 可选业务字段：`bizDate`（ISO `yyyy-MM-dd`）、`batchNo`、`recordCount`、`tenantId`、`fileGroupCode`、`generatedAt`。
-- [ ] 支持**目录级批量校验**（一次核验整个目录下所有数据文件与伴随 `.chk`）。
-
-### 1.2 大文件流式分片（Split）与合并（Merge）
-
-- [ ] 按**行数**或**字节上限**流式切分大文件（可选保留表头、自动为每个分片生成 `.chk`）。
-- [ ] 支持多文件按序流式合并（可选跳过后续文件表头并生成合并后 `.chk`）。
-
-### 1.3 流式转码与坏行清洗（Convert / Clean）
-
-- [ ] 支持 GB18030 ↔ UTF-8（去 BOM）、CRLF ↔ LF 流式转换。
-- [ ] 支持一键**坏行剥离**：将合法行与异常行分别流式写出为 `*.clean` 与 `*.bad`，便于快速修数重跑。
-
-### 1.4 CLI 生产力增强
-
-- [ ] 新增 `--format human|json` 输出模式与 TTY 自适应进度条。
-- [ ] 新增 `split` / `merge` / `convert` / `batch-verify` 子命令，并补全 CLI 端到端集成测试。
-
-**Phase 1 验收标准**：
-
-- 所有新增能力在 `crates/core` 有完整单元测试覆盖，CLI 与桌面端共享同一套 Core 实现；
-- 5GB 文件分片/转码过程常驻内存 < 32MB。
+- [x] **目录级 `.chk` 批量验签**：一次核验整个目录下所有数据文件与伴随 `.chk`（模拟到达组 `ALL_OF` 完整度检查）。
+- [x] **大文件流式检索（Search）**：按关键词或指定列流式搜索匹配行，支持点击直跳上下文与导出命中结果。
+- [x] **一键坏行剥离、规范化与流式分合（Transform）**：输出 `*.clean` + `*.bad`；去 BOM 与 LF/CRLF 规范化；按行数/字节流式分片（保留表头 + 自动生成分片 `.chk`）与多文件合并。
+- [x] **仿真大文件造数（Mock Generator）**：秒级流式生成 CSV/定长测试文件，支持按比例注入坏行并附带合规 `.chk`。
+- [x] **CLI 生产力增强**：`ottok` 补齐 `sniff` / `validate-rules` / `chk-verify-dir` / `search` / `clean` / `normalize` / `split` / `merge` / `reconcile` / `mask` / `mock` 子命令与端到端集成测试。
+- [ ] **可选增强（依赖外网 crate）**：集成 `encoding_rs`（GB18030 流式转码）与 `flate2`（`.gz` 流式压/解压）。
 
 ---
 
-## Phase 2：高级校验与性能极致化
+## Phase 2：高阶对账、合规脱敏与极致性能（模块 1/3/5/6 高阶版）
 
-**目标**：提供离线规则预演与超大规模文件的秒级交互体验。
+**目标**：提供企业级离线对账、合规脱敏与超大规模文件的毫秒级交互体验。
 
-### 2.1 轻量 Schema 规则预检
-
-- [ ] 支持加载本地 JSON/YAML 规则文件（字段必填、正则、数值/日期格式、定长字段切片定义），提前离线拦截脏数据。
-- [ ] 规则描述结构保持与 `batch-platform` 概念兼容，但零代码/运行时耦合。
-
-### 2.2 稀疏行偏移索引与 Tail 预览
-
-- [ ] 首次巡检时按固定步长（如每 10,000 行）记录字节偏移索引，实现 10GB 文件任意行号毫秒级跳转。
-- [ ] 支持文件末尾 N 行（Tail）快速定位查看（用于核验汇总尾行/对账尾标）。
-
-### 2.3 性能与内存回归基准
-
-- [ ] 增加大文件流式吞吐与峰值内存基准测试（`cargo bench` / CI 性能基线记录）。
-- [ ] 探索 SIMD 行分隔符扫描（如 `memchr`）与并行摘要计算优化。
+- [x] **Header/Trailer 汇总核对与轻量 Schema 规则**：核对明细笔数与金额精确十进制累加和（`i128` 10^6 缩放零浮点误差）；支持列必填、长度、数值、ISO 日期与枚举规则校验。
+- [x] **双文件离线对账（Reconcile / Diff）**：流式按主键列或整行哈希比对两大文件，输出左多 / 右多 / 字段差异明细与导出。
+- [x] **敏感数据离线脱敏（Mask）**：按列规则本地脱敏手机号、身份证、银行卡、姓名、邮箱与 SHA-256 哈希。
+- [x] **Tail 末尾预览**：支持从 EOF 反向分块读取末尾 N 行（Tail）秒级核验汇总尾标。
+- [ ] **可选增强**：`memchr` SIMD 行扫描加速与大文件自动化性能回归基准。

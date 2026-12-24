@@ -1,8 +1,12 @@
-# <img src="assets/app-icon.png" alt="OtterFlow Toolkit" width="32" height="32" align="absmiddle" /> OtterFlow Toolkit (`batch-toolkit`)
+# <img src="assets/app-icon.png" alt="OttoK" width="32" height="32" align="absmiddle" /> OttoK (`batch-toolkit`)
 
-**OtterFlow Toolkit**（仓库 `batch-toolkit`）是纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + Vue 3 + Vite + TypeScript + Tailwind CSS v4 + shadcn-vue**），隶属 **OtterFlow** 产品家族（吉祥物 **Otto**），与 `batch-platform` / `batch-console` 完全解耦，通过独立 GitHub Releases 分发。
+**OttoK**（仓库 `batch-toolkit`，CLI 命令 `ottok`）是纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + Vue 3 + Vite + TypeScript + Tailwind CSS v4 + shadcn-vue**），隶属 **OtterFlow** 产品家族（AI / 吉祥物 **Otto**），与 `batch-platform` / `batch-console` 完全解耦，通过独立 GitHub Releases 分发。
 
-- 三阶段实施路线图：[docs/ROADMAP.md](./docs/ROADMAP.md)
+- Agent 开发指南与红线：[AGENTS.md](./AGENTS.md)
+- 产品需求规格（PRD）：[docs/PRD.md](./docs/PRD.md)
+- 业务蓝图与三阶段路线图：[docs/ROADMAP.md](./docs/ROADMAP.md)
+- Rust 编码规范：[docs/RUST_STANDARDS.md](./docs/RUST_STANDARDS.md)
+- UI 交互与设计语言规范：[docs/UI_DESIGN_STANDARDS.md](./docs/UI_DESIGN_STANDARDS.md)
 - 工程规范与集成指南：[docs/ENGINEERING.md](./docs/ENGINEERING.md)
 
 ## 目录结构
@@ -12,7 +16,7 @@ batch-toolkit/
 ├── Cargo.toml                 # Rust Workspace（core + cli + src-tauri）
 ├── crates/
 │   ├── core/                  # 纯 Rust 流式引擎：SHA-256、行数、UTF-8 坏行、分隔符/定长校验、.chk 生成与验签、流式预览
-│   └── cli/                   # 独立命令行工具 batch-toolkit-cli
+│   └── cli/                   # 独立命令行工具 ottok（crate: batch-toolkit-cli）
 ├── src/                       # 极简 Vue 3 + Vite 桌面端界面
 ├── src-tauri/                 # Tauri 2 原生壳（调用 batch-toolkit-core）
 └── .github/workflows/
@@ -57,3 +61,7 @@ npm run tauri build
 ```bash
 VITE_BATCH_TOOLKIT_DOWNLOAD_URL=https://github.com/pinpols/batch-toolkit/releases/latest
 ```
+
+## 开源协议
+
+本项目基于 [Apache-2.0](LICENSE) 协议开源，第三方声明见 [NOTICE](NOTICE)。
