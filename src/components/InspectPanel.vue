@@ -208,7 +208,7 @@ async function exportReport(kind: 'json' | 'md') {
         </label>
         <div class="ml-auto flex flex-wrap gap-2">
           <UiButton variant="primary" :disabled="busy || !filePath" @click="runInspect">
-            <Play class="h-3.5 w-3.5" /> 开始流式预检
+            <Play class="h-3.5 w-3.5" /> 开始预检
           </UiButton>
           <UiButton v-if="report" size="sm" @click="exportReport('md')">
             <Download class="h-3.5 w-3.5" /> 导出 MD
@@ -326,17 +326,22 @@ async function exportReport(kind: 'json' | 'md') {
     </section>
 
     <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-3 flex items-center justify-between">
-        <h2 class="text-xs font-semibold text-[var(--foreground)]">
-          精确十进制金额 & 尾标笔数汇总核对
-        </h2>
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+            尾标汇总核对（精确十进制金额 & 笔数）
+          </h2>
+          <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+            采用整数缩放累加（零浮点误差），核对明细记录数与金额总和
+          </p>
+        </div>
         <UiButton size="sm" :disabled="busy || !filePath" @click="runRulesValidate">
-          <ShieldCheck class="h-3.5 w-3.5" /> 执行汇总核对
+          <ShieldCheck class="h-3.5 w-3.5" /> 执行核对
         </UiButton>
       </div>
       <div class="flex flex-wrap gap-3">
         <label class="flex w-36 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>金额列索引（0 起）</span>
+          <span>金额列序号（0 起）</span>
           <input
             v-model="amountCol"
             class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"

@@ -149,7 +149,7 @@ onUnmounted(() => {
             <input
               v-model="filePath"
               class="w-full select-text rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 pr-8 font-mono text-xs text-[var(--foreground)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-              placeholder="拖入任意本地大文件至此窗口，或粘贴绝对路径后按回车嗅探"
+              placeholder="拖入本地大文件，或粘贴绝对路径后按回车嗅探"
               @keyup.enter="filePath.trim() && applyFilePath(filePath.trim())"
             />
             <button

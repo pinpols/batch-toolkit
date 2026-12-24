@@ -62,9 +62,7 @@ const navItems: Array<{
           <div class="truncate text-sm font-semibold tracking-tight text-[var(--foreground)]">
             OttoK
           </div>
-          <div class="truncate text-[11px] text-[var(--muted-foreground)]">
-            OtterFlow 离线工具箱
-          </div>
+          <div class="truncate text-[11px] text-[var(--muted-foreground)]">离线大文件工具箱</div>
         </div>
       </div>
 
@@ -87,8 +85,10 @@ const navItems: Array<{
           />
           <component :is="item.icon" class="h-4 w-4 shrink-0" />
           <div class="min-w-0">
-            <div class="truncate text-xs font-medium">{{ item.label }}</div>
-            <div class="truncate text-[11px] text-[var(--muted-foreground)]">{{ item.hint }}</div>
+            <div class="truncate text-[13px] font-medium leading-tight">{{ item.label }}</div>
+            <div class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+              {{ item.hint }}
+            </div>
           </div>
         </button>
       </nav>

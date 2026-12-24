@@ -112,11 +112,14 @@ async function runVerifyDirectory() {
     <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 class="text-xs font-semibold text-[var(--foreground)]">
-            file-sidecar-manifest-v1 生成与单文件验签
-          </h2>
+          <div class="flex items-center gap-2">
+            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+              .chk 伴随清单生成与验签
+            </h2>
+            <UiBadge tone="primary">file-sidecar-manifest-v1</UiBadge>
+          </div>
           <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-            对齐 batch-platform 交接契约：强制 SHA-256，拦截 MD5 与路径穿越。
+            遵循 batch-platform 交接契约：强制 SHA-256 校验，自动拦截 MD5 与路径穿越
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
