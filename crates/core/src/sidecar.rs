@@ -46,7 +46,10 @@ pub fn default_chk_path(data_file: &Path) -> PathBuf {
 }
 
 /// 为数据文件生成 `<file>.chk` 伴随校验文件（JSON 格式，含文件名、字节数、行数与 SHA-256）。
-pub fn generate_chk_file(data_file: &Path, output_path: Option<&Path>) -> Result<(PathBuf, ChkManifest), SidecarError> {
+pub fn generate_chk_file(
+    data_file: &Path,
+    output_path: Option<&Path>,
+) -> Result<(PathBuf, ChkManifest), SidecarError> {
     let report = inspect_file(data_file, &FileInspectOptions::default())?;
     let manifest = ChkManifest {
         file_name: report.file_name,
@@ -67,7 +70,10 @@ pub fn generate_chk_file(data_file: &Path, output_path: Option<&Path>) -> Result
 }
 
 /// 核验数据文件与其 `.chk` 伴随文件的 SHA-256、字节数及行数是否完全一致。
-pub fn verify_chk_file(data_file: &Path, chk_file: Option<&Path>) -> Result<ChkVerifyResult, SidecarError> {
+pub fn verify_chk_file(
+    data_file: &Path,
+    chk_file: Option<&Path>,
+) -> Result<ChkVerifyResult, SidecarError> {
     let chk_path = chk_file
         .map(Path::to_path_buf)
         .unwrap_or_else(|| default_chk_path(data_file));
@@ -88,13 +94,22 @@ pub fn verify_chk_file(data_file: &Path, chk_file: Option<&Path>) -> Result<ChkV
 
     let mut mismatches = Vec::new();
     if expected.sha256 != actual.sha256 {
-        mismatches.push(format!("sha256 不一致: expected={}, actual={}", expected.sha256, actual.sha256));
+        mismatches.push(format!(
+            "sha256 不一致: expected={}, actual={}",
+            expected.sha256, actual.sha256
+        ));
     }
     if expected.byte_size != actual.byte_size {
-        mismatches.push(format!("byteSize 不一致: expected={}, actual={}", expected.byte_size, actual.byte_size));
+        mismatches.push(format!(
+            "byteSize 不一致: expected={}, actual={}",
+            expected.byte_size, actual.byte_size
+        ));
     }
     if expected.line_count != actual.line_count {
-        mismatches.push(format!("lineCount 不一致: expected={}, actual={}", expected.line_count, actual.line_count));
+        mismatches.push(format!(
+            "lineCount 不一致: expected={}, actual={}",
+            expected.line_count, actual.line_count
+        ));
     }
 
     Ok(ChkVerifyResult {

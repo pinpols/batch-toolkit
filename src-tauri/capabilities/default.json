@@ -3,8 +3,5 @@
   "identifier": "default",
   "description": "Default offline file toolkit capabilities",
   "windows": ["main"],
-  "permissions": [
-    "core:default",
-    "dialog:allow-open"
-  ]
+  "permissions": ["core:default", "dialog:allow-open"]
 }

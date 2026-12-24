@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   build-tauri:
+    name: Desktop (${{ matrix.platform }} ${{ matrix.args }})
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +29,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
@@ -37,14 +39,63 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - run: npm ci
-      - run: cargo test -p batch-toolkit-core -p batch-toolkit-cli
+      - run: npm run check:fe
+      - run: cargo test --workspace
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Batch Toolkit ${{ github.ref_name }}'
-          releaseBody: '纯离线大文件预检、.chk 校验与预览工具（macOS / Windows / Linux）。'
+          releaseBody: '纯离线大文件预检、.chk 校验与预览工具（macOS / Windows / Linux 桌面端 + CLI）。'
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  build-cli:
+    name: CLI (${{ matrix.target }})
+    needs: build-tauri
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            ext: tar.gz
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+            ext: tar.gz
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            ext: tar.gz
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: zip
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release -p batch-toolkit-cli --target ${{ matrix.target }}
+      - name: Package CLI (Unix)
+        if: matrix.ext == 'tar.gz'
+        shell: bash
+        run: |
+          ASSET="batch-toolkit-cli-${{ github.ref_name }}-${{ matrix.target }}.tar.gz"
+          tar -czf "$ASSET" -C "target/${{ matrix.target }}/release" batch-toolkit-cli
+          shasum -a 256 "$ASSET" > "$ASSET.sha256"
+      - name: Package CLI (Windows)
+        if: matrix.ext == 'zip'
+        shell: pwsh
+        run: |
+          $asset = "batch-toolkit-cli-${{ github.ref_name }}-${{ matrix.target }}.zip"
+          Compress-Archive -Path "target/${{ matrix.target }}/release/batch-toolkit-cli.exe" -DestinationPath $asset
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
+          "$hash  $asset" | Out-File -Encoding ascii "$asset.sha256"
+      - name: Upload CLI assets to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          gh release upload "${{ github.ref_name }}" batch-toolkit-cli-* --clobber

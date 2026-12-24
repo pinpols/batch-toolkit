@@ -16,7 +16,11 @@ pub struct FilePreview {
 }
 
 /// 按起始行与条数流式预览大文件片段，不把整文件加载进内存。
-pub fn preview_lines(path: &Path, start_line: u64, limit: usize) -> Result<FilePreview, InspectError> {
+pub fn preview_lines(
+    path: &Path,
+    start_line: u64,
+    limit: usize,
+) -> Result<FilePreview, InspectError> {
     let file = File::open(path).map_err(|source| InspectError::Io {
         path: path.display().to_string(),
         source,
@@ -32,10 +36,12 @@ pub fn preview_lines(path: &Path, start_line: u64, limit: usize) -> Result<FileP
 
     loop {
         buf.clear();
-        let n = reader.read_until(b'\n', &mut buf).map_err(|source| InspectError::Io {
-            path: path.display().to_string(),
-            source,
-        })?;
+        let n = reader
+            .read_until(b'\n', &mut buf)
+            .map_err(|source| InspectError::Io {
+                path: path.display().to_string(),
+                source,
+            })?;
         if n == 0 {
             break;
         }

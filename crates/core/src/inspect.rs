@@ -52,7 +52,10 @@ pub struct FileInspectReport {
 }
 
 /// 流式扫描任意大小的文件，常驻内存 O(单行大小)，输出 SHA-256、行数与编码/格式异常定位。
-pub fn inspect_file(path: &Path, options: &FileInspectOptions) -> Result<FileInspectReport, InspectError> {
+pub fn inspect_file(
+    path: &Path,
+    options: &FileInspectOptions,
+) -> Result<FileInspectReport, InspectError> {
     let file = File::open(path).map_err(|source| InspectError::Io {
         path: path.display().to_string(),
         source,
@@ -71,10 +74,12 @@ pub fn inspect_file(path: &Path, options: &FileInspectOptions) -> Result<FileIns
 
     loop {
         buf.clear();
-        let n = reader.read_until(b'\n', &mut buf).map_err(|source| InspectError::Io {
-            path: path.display().to_string(),
-            source,
-        })?;
+        let n = reader
+            .read_until(b'\n', &mut buf)
+            .map_err(|source| InspectError::Io {
+                path: path.display().to_string(),
+                source,
+            })?;
         if n == 0 {
             break;
         }
@@ -90,7 +95,11 @@ pub fn inspect_file(path: &Path, options: &FileInspectOptions) -> Result<FileIns
                     issues.push(LineIssue {
                         line_number: line_count,
                         kind: "FIXED_WIDTH_MISMATCH".to_string(),
-                        detail: format!("期望 {} 字节，实际 {} 字节", expected_width, content_bytes.len()),
+                        detail: format!(
+                            "期望 {} 字节，实际 {} 字节",
+                            expected_width,
+                            content_bytes.len()
+                        ),
                     });
                 }
             }
@@ -160,8 +169,10 @@ mod tests {
     #[test]
     fn inspects_csv_and_detects_bad_columns_and_utf8() {
         let mut tmp = NamedTempFile::new().unwrap();
-        tmp.write_all(b"id,name,amount\n1,alice,100\n2,bob\n").unwrap();
-        tmp.write_all(&[b'3', b',', 0xff, 0xfe, b',', b'5', b'\n']).unwrap();
+        tmp.write_all(b"id,name,amount\n1,alice,100\n2,bob\n")
+            .unwrap();
+        tmp.write_all(&[b'3', b',', 0xff, 0xfe, b',', b'5', b'\n'])
+            .unwrap();
         tmp.flush().unwrap();
 
         let report = inspect_file(

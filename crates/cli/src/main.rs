@@ -7,7 +7,11 @@ use batch_toolkit_core::{
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "batch-toolkit-cli", version, about = "批处理大文件离线预检、.chk 校验与流式预览工具")]
+#[command(
+    name = "batch-toolkit-cli",
+    version,
+    about = "批处理大文件离线预检、.chk 校验与流式预览工具"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,

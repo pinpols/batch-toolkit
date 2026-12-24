@@ -6,7 +6,10 @@ use batch_toolkit_core::{
 };
 
 #[tauri::command]
-fn cmd_inspect_file(path: String, options: FileInspectOptions) -> Result<FileInspectReport, String> {
+fn cmd_inspect_file(
+    path: String,
+    options: FileInspectOptions,
+) -> Result<FileInspectReport, String> {
     inspect_file(&PathBuf::from(path), &options).map_err(|e| e.to_string())
 }
 

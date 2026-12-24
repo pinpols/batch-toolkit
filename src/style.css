@@ -1,10 +1,13 @@
 @import 'tailwindcss';
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --background: #f5f5f7;
   --foreground: #18181b;
   --card: #ffffff;
+  --muted: #f4f4f5;
   --muted-foreground: #71717a;
   --border: #e4e4e7;
   --primary: #0071e3;
@@ -12,17 +15,17 @@
   --destructive: #dc2626;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0f1012;
-    --foreground: #f4f4f5;
-    --card: #18191d;
-    --muted-foreground: #a1a1aa;
-    --border: #27272a;
-    --primary: #0a84ff;
-    --success: #22c55e;
-    --destructive: #ef4444;
-  }
+.dark {
+  color-scheme: dark;
+  --background: #0f1012;
+  --foreground: #f4f4f5;
+  --card: #18191d;
+  --muted: #22242a;
+  --muted-foreground: #a1a1aa;
+  --border: #27272a;
+  --primary: #0a84ff;
+  --success: #22c55e;
+  --destructive: #ef4444;
 }
 
 body {
@@ -30,8 +33,78 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
   background: var(--background);
   color: var(--foreground);
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
 }
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+.otter-mascot {
+  user-select: none;
+  pointer-events: none;
+  transform-origin: 50% 88%;
+}
+
+.otter-brand-tile:hover .otter-brand-img {
+  animation: otter-celebrate 0.58s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.otter-enter {
+  animation: otter-enter 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.otter-breathe {
+  animation: otter-breathe 2.2s ease-in-out infinite;
+}
+
+.otter-celebrate {
+  animation: otter-celebrate 0.58s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes otter-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes otter-breathe {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.02);
+  }
+}
+
+@keyframes otter-celebrate {
+  0% {
+    transform: translateY(3px) scale(0.94);
+  }
+  45% {
+    transform: translateY(-5px) scale(1.06) rotate(-3deg);
+  }
+  75% {
+    transform: translateY(1px) scale(0.98) rotate(2deg);
+  }
+  100% {
+    transform: translateY(0) scale(1) rotate(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .otter-brand-tile:hover .otter-brand-img,
+  .otter-enter,
+  .otter-breathe,
+  .otter-celebrate {
+    animation: none;
+  }
 }

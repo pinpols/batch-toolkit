@@ -1,6 +1,9 @@
-# batch-toolkit
+# <img src="assets/app-icon.png" alt="OtterFlow Toolkit" width="32" height="32" align="absmiddle" /> OtterFlow Toolkit (`batch-toolkit`)
 
-纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + Vue 3 + Vite + TypeScript + Tailwind CSS v4 + shadcn-vue**），与 `file-batch-system` / `batch-console` 完全解耦，通过独立 GitHub Releases 分发。
+**OtterFlow Toolkit**（仓库 `batch-toolkit`）是纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + Vue 3 + Vite + TypeScript + Tailwind CSS v4 + shadcn-vue**），隶属 **OtterFlow** 产品家族（吉祥物 **Otto**），与 `batch-platform` / `batch-console` 完全解耦，通过独立 GitHub Releases 分发。
+
+- 三阶段实施路线图：[docs/ROADMAP.md](./docs/ROADMAP.md)
+- 工程规范与集成指南：[docs/ENGINEERING.md](./docs/ENGINEERING.md)
 
 ## 目录结构
 
@@ -19,6 +22,7 @@ batch-toolkit/
 ## 本地开发与构建
 
 ### 1. 运行核心库测试与 CLI
+
 ```bash
 cargo test -p batch-toolkit-core -p batch-toolkit-cli
 cargo run -p batch-toolkit-cli -- inspect ./sample.csv --delimiter ,
@@ -26,13 +30,22 @@ cargo run -p batch-toolkit-cli -- chk-gen ./sample.csv
 cargo run -p batch-toolkit-cli -- chk-verify ./sample.csv
 ```
 
-### 2. 启动 Tauri 2 桌面端开发模式
+### 2. 一键全量工程校验（与 CI 门禁一致）
+
 ```bash
 npm install
+git config core.hooksPath .githooks
+npm run check
+```
+
+### 3. 启动 Tauri 2 桌面端开发模式
+
+```bash
 npm run tauri dev
 ```
 
-### 3. 打生产安装包
+### 4. 打生产安装包
+
 ```bash
 npm run tauri build
 ```
