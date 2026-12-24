@@ -1,0 +1,380 @@
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::inspect::{split_delimited_fields, InspectError};
+use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+
+const DEFAULT_MAX_DIFFS: usize = 100;
+/// 防止极端大基数文件吃光内存的键数量上限保护（默认 2,000,000 键）。
+const DEFAULT_MAX_KEYS: usize = 2_000_000;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconcileOptions {
+    pub delimiter: Option<char>,
+    #[serde(default = "default_true")]
+    pub csv_quoted: bool,
+    /// 可选主键列（0-based）；为空时按整行内容哈希比对。
+    pub key_column: Option<usize>,
+    #[serde(default)]
+    pub skip_header: bool,
+    pub max_diffs: Option<usize>,
+    pub max_keys: Option<usize>,
+    pub export_diff_path: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for ReconcileOptions {
+    fn default() -> Self {
+        Self {
+            delimiter: Some(','),
+            csv_quoted: true,
+            key_column: Some(0),
+            skip_header: true,
+            max_diffs: Some(DEFAULT_MAX_DIFFS),
+            max_keys: Some(DEFAULT_MAX_KEYS),
+            export_diff_path: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DiffKind {
+    LeftOnly,
+    RightOnly,
+    ValueMismatch,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconcileDiffItem {
+    pub kind: DiffKind,
+    pub key: String,
+    pub left_line: Option<u64>,
+    pub right_line: Option<u64>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconcileReport {
+    pub left_file: String,
+    pub right_file: String,
+    pub left_records: u64,
+    pub right_records: u64,
+    pub matched_count: u64,
+    pub left_only_count: u64,
+    pub right_only_count: u64,
+    pub mismatch_count: u64,
+    pub identical: bool,
+    pub key_limit_reached: bool,
+    pub elapsed_ms: u64,
+    pub exported_path: Option<String>,
+    pub diffs: Vec<ReconcileDiffItem>,
+}
+
+/// 双文件流式离线对账：按主键列（或整行哈希）比对左右文件，输出左多 / 右多 / 字段不一致统计与样本。
+pub fn reconcile_files_with_progress<F>(
+    left_path: &Path,
+    right_path: &Path,
+    options: &ReconcileOptions,
+    cancel: Option<&AtomicBool>,
+    on_progress: F,
+) -> Result<ReconcileReport, InspectError>
+where
+    F: FnMut(TaskProgress),
+{
+    let left_file = File::open(left_path).map_err(|source| InspectError::Io {
+        path: left_path.display().to_string(),
+        source,
+    })?;
+    let right_file = File::open(right_path).map_err(|source| InspectError::Io {
+        path: right_path.display().to_string(),
+        source,
+    })?;
+    let total_bytes = left_file
+        .metadata()
+        .map_err(|source| InspectError::Io {
+            path: left_path.display().to_string(),
+            source,
+        })?
+        .len()
+        + right_file
+            .metadata()
+            .map_err(|source| InspectError::Io {
+                path: right_path.display().to_string(),
+                source,
+            })?
+            .len();
+
+    let max_diffs = options
+        .max_diffs
+        .unwrap_or(DEFAULT_MAX_DIFFS)
+        .clamp(1, 5000);
+    let max_keys = options.max_keys.unwrap_or(DEFAULT_MAX_KEYS).max(100);
+    let mut emitter = ProgressEmitter::new(total_bytes, on_progress);
+
+    // 第一趟：流式扫描左侧文件，用紧凑 32 字节 SHA-256 哈希索引每条记录
+    let mut left_index: HashMap<String, (u64, [u8; 32], bool)> = HashMap::new();
+    let mut left_reader = BufReader::with_capacity(256 * 1024, left_file);
+    let mut buf = Vec::with_capacity(4096);
+    let mut bytes_processed: u64 = 0;
+    let mut left_line: u64 = 0;
+    let mut left_records: u64 = 0;
+    let mut key_limit_reached = false;
+
+    loop {
+        if left_line.is_multiple_of(256) && is_cancelled(cancel) {
+            return Err(InspectError::Cancelled);
+        }
+        buf.clear();
+        let n = left_reader
+            .read_until(b'\n', &mut buf)
+            .map_err(|source| InspectError::Io {
+                path: left_path.display().to_string(),
+                source,
+            })?;
+        if n == 0 {
+            break;
+        }
+        bytes_processed += n as u64;
+        left_line += 1;
+        if options.skip_header && left_line == 1 {
+            continue;
+        }
+        let content = strip_bom_if_first(left_line, trim_crlf(&buf));
+        if content.is_empty() {
+            continue;
+        }
+        left_records += 1;
+        let row_hash = sha256_bytes(content);
+        let key = extract_key(content, row_hash, options);
+        if left_index.len() < max_keys {
+            left_index.insert(key, (left_line, row_hash, false));
+        } else {
+            key_limit_reached = true;
+        }
+        emitter.maybe_emit(bytes_processed, left_line);
+    }
+
+    // 第二趟：流式扫描右侧文件，实时比对并记录差异
+    let mut right_reader = BufReader::with_capacity(256 * 1024, right_file);
+    let mut right_line: u64 = 0;
+    let mut right_records: u64 = 0;
+    let mut matched_count: u64 = 0;
+    let mut right_only_count: u64 = 0;
+    let mut mismatch_count: u64 = 0;
+    let mut diffs = Vec::new();
+
+    loop {
+        if right_line.is_multiple_of(256) && is_cancelled(cancel) {
+            return Err(InspectError::Cancelled);
+        }
+        buf.clear();
+        let n = right_reader
+            .read_until(b'\n', &mut buf)
+            .map_err(|source| InspectError::Io {
+                path: right_path.display().to_string(),
+                source,
+            })?;
+        if n == 0 {
+            break;
+        }
+        bytes_processed += n as u64;
+        right_line += 1;
+        if options.skip_header && right_line == 1 {
+            continue;
+        }
+        let content = strip_bom_if_first(right_line, trim_crlf(&buf));
+        if content.is_empty() {
+            continue;
+        }
+        right_records += 1;
+        let row_hash = sha256_bytes(content);
+        let key = extract_key(content, row_hash, options);
+
+        match left_index.get_mut(&key) {
+            Some((l_line, l_hash, seen)) => {
+                *seen = true;
+                if *l_hash == row_hash {
+                    matched_count += 1;
+                } else {
+                    mismatch_count += 1;
+                    if diffs.len() < max_diffs {
+                        diffs.push(ReconcileDiffItem {
+                            kind: DiffKind::ValueMismatch,
+                            key,
+                            left_line: Some(*l_line),
+                            right_line: Some(right_line),
+                            detail: "同主键但字段内容不一致".to_string(),
+                        });
+                    }
+                }
+            }
+            None => {
+                right_only_count += 1;
+                if diffs.len() < max_diffs {
+                    diffs.push(ReconcileDiffItem {
+                        kind: DiffKind::RightOnly,
+                        key,
+                        left_line: None,
+                        right_line: Some(right_line),
+                        detail: "仅存在于右侧文件".to_string(),
+                    });
+                }
+            }
+        }
+        emitter.maybe_emit(bytes_processed, left_line + right_line);
+    }
+
+    // 统计左侧独有记录
+    let mut left_only_count: u64 = 0;
+    for (key, (l_line, _, seen)) in left_index {
+        if !seen {
+            left_only_count += 1;
+            if diffs.len() < max_diffs {
+                diffs.push(ReconcileDiffItem {
+                    kind: DiffKind::LeftOnly,
+                    key,
+                    left_line: Some(l_line),
+                    right_line: None,
+                    detail: "仅存在于左侧文件".to_string(),
+                });
+            }
+        }
+    }
+
+    let exported_path = if let Some(out) = options
+        .export_diff_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let mut writer = BufWriter::new(File::create(out).map_err(|source| InspectError::Io {
+            path: out.to_string(),
+            source,
+        })?);
+        writeln!(writer, "kind,key,leftLine,rightLine,detail").map_err(|source| {
+            InspectError::Io {
+                path: out.to_string(),
+                source,
+            }
+        })?;
+        for item in &diffs {
+            writeln!(
+                writer,
+                "{:?},{},{},{},{}",
+                item.kind,
+                item.key,
+                item.left_line.map_or_else(String::new, |v| v.to_string()),
+                item.right_line.map_or_else(String::new, |v| v.to_string()),
+                item.detail
+            )
+            .map_err(|source| InspectError::Io {
+                path: out.to_string(),
+                source,
+            })?;
+        }
+        writer.flush().map_err(|source| InspectError::Io {
+            path: out.to_string(),
+            source,
+        })?;
+        Some(out.to_string())
+    } else {
+        None
+    };
+
+    emitter.finish(bytes_processed, left_line + right_line);
+    let (elapsed_ms, _) = emitter.elapsed_and_throughput(bytes_processed);
+
+    Ok(ReconcileReport {
+        left_file: left_path.display().to_string(),
+        right_file: right_path.display().to_string(),
+        left_records,
+        right_records,
+        matched_count,
+        left_only_count,
+        right_only_count,
+        mismatch_count,
+        identical: left_only_count == 0 && right_only_count == 0 && mismatch_count == 0,
+        key_limit_reached,
+        elapsed_ms,
+        exported_path,
+        diffs,
+    })
+}
+
+fn extract_key(content: &[u8], row_hash: [u8; 32], options: &ReconcileOptions) -> String {
+    if let (Some(col_idx), Some(delim)) = (options.key_column, options.delimiter) {
+        let text = String::from_utf8_lossy(content);
+        let fields = split_delimited_fields(&text, delim, options.csv_quoted);
+        if let Some(cell) = fields.get(col_idx) {
+            return cell.clone();
+        }
+    }
+    row_hash
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher.finalize().into()
+}
+
+fn strip_bom_if_first(line: u64, bytes: &[u8]) -> &[u8] {
+    if line == 1 && bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        &bytes[3..]
+    } else {
+        bytes
+    }
+}
+
+fn trim_crlf(buf: &[u8]) -> &[u8] {
+    let without_lf = buf.strip_suffix(b"\n").unwrap_or(buf);
+    without_lf.strip_suffix(b"\r").unwrap_or(without_lf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[test]
+    fn reconciles_two_csv_files_by_key_column() {
+        let dir = tempdir().unwrap();
+        let left = dir.path().join("left.csv");
+        let right = dir.path().join("right.csv");
+        fs::write(&left, "id,amt\n1,100\n2,200\n3,300\n").unwrap();
+        fs::write(&right, "id,amt\n1,100\n2,250\n4,400\n").unwrap();
+
+        let report = reconcile_files_with_progress(
+            &left,
+            &right,
+            &ReconcileOptions::default(),
+            None,
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(report.matched_count, 1);
+        assert_eq!(report.mismatch_count, 1);
+        assert_eq!(report.left_only_count, 1);
+        assert_eq!(report.right_only_count, 1);
+        assert!(!report.identical);
+    }
+}

@@ -58,7 +58,9 @@ version = "0.1.0"
 dependencies = [
  "batch-toolkit-core",
  "clap",
+ "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
