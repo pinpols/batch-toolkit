@@ -4,7 +4,6 @@ import {
   FileCheck2,
   FileSearch,
   GitCompareArrows,
-  Monitor,
   Moon,
   Scissors,
   ShieldAlert,
@@ -13,7 +12,7 @@ import {
   WifiOff,
 } from 'lucide-vue-next'
 
-import { type ThemeMode, useTheme } from '@/composables/useTheme'
+import { useTheme } from '@/composables/useTheme'
 import type { WorkbenchModule } from '@/types/toolkit'
 
 defineProps<{
@@ -24,17 +23,15 @@ const emit = defineEmits<{
   select: [module: WorkbenchModule]
 }>()
 
-const { mode, isDark, setThemeMode } = useTheme()
+const { isDark, setThemeMode } = useTheme()
 
 const brandIcon = computed(() =>
   isDark.value ? '/icons/otter-toolkit-dark.png' : '/icons/otter-toolkit-light.png',
 )
 
-const themeOptions: Array<{ id: ThemeMode; label: string; icon: typeof Sun }> = [
-  { id: 'light', label: '明亮', icon: Sun },
-  { id: 'dark', label: '暗黑', icon: Moon },
-  { id: 'system', label: '自动', icon: Monitor },
-]
+function toggleLightDark() {
+  setThemeMode(isDark.value ? 'light' : 'dark')
+}
 
 const navItems: Array<{
   id: WorkbenchModule
@@ -94,36 +91,24 @@ const navItems: Array<{
       </nav>
     </div>
 
-    <div class="flex flex-col gap-2.5 border-t border-[var(--border)] pt-3">
-      <div
-        class="grid grid-cols-3 gap-0.5 rounded-lg bg-[var(--muted)] p-0.5"
-        role="group"
-        aria-label="主题切换"
-      >
-        <button
-          v-for="opt in themeOptions"
-          :key="opt.id"
-          type="button"
-          class="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          :class="
-            mode === opt.id
-              ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
-              : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-          "
-          :title="`切换为${opt.label}主题`"
-          @click="setThemeMode(opt.id)"
-        >
-          <component :is="opt.icon" class="h-3 w-3" />
-          <span>{{ opt.label }}</span>
-        </button>
-      </div>
-
-      <div
-        class="flex items-center justify-between px-1 text-[11px] text-[var(--muted-foreground)]"
-      >
-        <span class="inline-flex items-center gap-1"> <WifiOff class="h-3 w-3" /> 纯离线 </span>
+    <div
+      class="flex items-center justify-between border-t border-[var(--border)] pt-3 text-[11px] text-[var(--muted-foreground)]"
+    >
+      <span class="inline-flex items-center gap-1.5 px-1" title="纯离线零外联">
+        <WifiOff class="h-3.5 w-3.5" />
         <span class="font-mono tabular">v0.1.0</span>
-      </div>
+      </span>
+
+      <button
+        type="button"
+        class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] transition duration-150 hover:bg-[var(--muted)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+        :title="isDark ? '单击切换为明亮模式' : '单击切换为暗黑模式'"
+        :aria-label="isDark ? '切换为明亮模式' : '切换为暗黑模式'"
+        @click="toggleLightDark"
+      >
+        <Sun v-if="isDark" class="h-3.5 w-3.5" />
+        <Moon v-else class="h-3.5 w-3.5" />
+      </button>
     </div>
   </aside>
 </template>
