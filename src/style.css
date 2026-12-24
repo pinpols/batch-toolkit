@@ -12,6 +12,7 @@
   --border: #e4e4e7;
   --primary: #0071e3;
   --success: #16a34a;
+  --warning: #d97706;
   --destructive: #dc2626;
 }
 
@@ -25,6 +26,7 @@
   --border: #27272a;
   --primary: #0a84ff;
   --success: #22c55e;
+  --warning: #f59e0b;
   --destructive: #ef4444;
 }
 
@@ -40,6 +42,17 @@ body {
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 .otter-mascot {
