@@ -1,6 +1,6 @@
 # batch-toolkit
 
-纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（Rust + Tauri 2 + Vue 3），与 `file-batch-system` / `batch-console` 完全解耦，通过独立 GitHub Releases 分发。
+纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + Vue 3 + Vite + TypeScript + Tailwind CSS v4 + shadcn-vue**），与 `file-batch-system` / `batch-console` 完全解耦，通过独立 GitHub Releases 分发。
 
 ## 目录结构
 
