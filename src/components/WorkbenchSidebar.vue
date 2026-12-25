@@ -37,6 +37,7 @@ function toggleLightDark() {
 interface NavItem {
   id: WorkbenchModule
   label: string
+  shortcut: string
   icon: typeof FileSearch
 }
 
@@ -44,22 +45,22 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
   {
     title: '巡检与契约',
     items: [
-      { id: 'inspect', label: '文件预检', icon: ScanSearch },
-      { id: 'sidecar', label: '清单验签', icon: ShieldCheck },
-      { id: 'explore', label: '浏览检索', icon: FileSearch },
+      { id: 'inspect', label: '文件预检', shortcut: '⌘1', icon: ScanSearch },
+      { id: 'sidecar', label: '清单验签', shortcut: '⌘2', icon: ShieldCheck },
+      { id: 'explore', label: '浏览检索', shortcut: '⌘3', icon: FileSearch },
     ],
   },
   {
     title: '加工与对账',
     items: [
-      { id: 'transform', label: '清洗转码', icon: Scissors },
-      { id: 'reconcile', label: '离线对账', icon: GitCompareArrows },
-      { id: 'maskMock', label: '脱敏造数', icon: Sparkles },
+      { id: 'transform', label: '清洗转码', shortcut: '⌘4', icon: Scissors },
+      { id: 'reconcile', label: '离线对账', shortcut: '⌘5', icon: GitCompareArrows },
+      { id: 'maskMock', label: '脱敏造数', shortcut: '⌘6', icon: Sparkles },
     ],
   },
   {
     title: '批量自动化',
-    items: [{ id: 'recipe', label: '流程编排', icon: Workflow }],
+    items: [{ id: 'recipe', label: '流程编排', shortcut: '⌘7', icon: Workflow }],
   },
 ]
 </script>
@@ -90,6 +91,7 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
                   ? 'bg-[var(--card)] font-medium text-[var(--foreground)] ring-1 ring-[var(--border)] dark:bg-[var(--muted)]'
                   : 'text-[var(--foreground)]/80 hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]'
               "
+              :title="`${item.label} (${item.shortcut})`"
               @click="emit('select', item.id)"
             >
               <span
@@ -102,7 +104,12 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
               >
                 <component :is="item.icon" class="h-3.5 w-3.5" />
               </span>
-              <span class="truncate">{{ item.label }}</span>
+              <span class="flex-1 truncate">{{ item.label }}</span>
+              <span
+                class="font-mono text-[10px] text-[var(--muted-foreground)]/60 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+              >
+                {{ item.shortcut }}
+              </span>
             </button>
             <div
               class="mx-2 my-0.5 h-px transition-opacity duration-150"

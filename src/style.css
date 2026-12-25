@@ -156,6 +156,16 @@ main section:hover {
   transform: translateY(-4px);
 }
 
+.overlay-fade-enter-active,
+.overlay-fade-leave-active {
+  transition: opacity 150ms ease;
+}
+
+.overlay-fade-enter-from,
+.overlay-fade-leave-to {
+  opacity: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

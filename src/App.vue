@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { FolderOpen, History, PanelLeft, Sparkles, X } from 'lucide-vue-next'
+import { AlertCircle, CheckCircle2, Sparkles, Upload, X } from 'lucide-vue-next'
 
 import EmptyWorkbenchState from '@/components/EmptyWorkbenchState.vue'
 import ExplorePanel from '@/components/ExplorePanel.vue'
@@ -13,11 +13,22 @@ import TaskProgressBar from '@/components/TaskProgressBar.vue'
 import TransformPanel from '@/components/TransformPanel.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import WorkbenchSidebar from '@/components/WorkbenchSidebar.vue'
-import { formatBytes } from '@/lib/format'
+import WorkbenchTopbar from '@/components/WorkbenchTopbar.vue'
+import { useTheme } from '@/composables/useTheme'
 import { cancelTask, listenFileDrop, pickLocalFile, sniffFile } from '@/lib/ipc'
 import type { FileSniffResult, TaskProgress, WorkbenchModule } from '@/types/toolkit'
 
 const RECENT_STORAGE_KEY = 'ottok.recentFiles'
+
+const MODULE_ORDER: WorkbenchModule[] = [
+  'inspect',
+  'sidecar',
+  'explore',
+  'transform',
+  'reconcile',
+  'maskMock',
+  'recipe',
+]
 
 const MODULE_TITLES: Record<WorkbenchModule, string> = {
   inspect: '文件预检',
@@ -29,6 +40,8 @@ const MODULE_TITLES: Record<WorkbenchModule, string> = {
   recipe: '流程编排',
 }
 
+const { isDark, setThemeMode } = useTheme()
+
 const activeModule = ref<WorkbenchModule>('inspect')
 const sidebarOpen = ref(true)
 const filePath = ref('')
@@ -36,7 +49,32 @@ const sniff = ref<FileSniffResult | null>(null)
 const isDragging = ref(false)
 const jumpTargetLine = ref<number | null>(null)
 const recentFiles = ref<string[]>(loadRecentFiles())
-const recentMenuOpen = ref(false)
+
+const activeTaskId = ref<string | null>(null)
+const activeTaskLabel = ref('')
+const activeProgress = ref<TaskProgress | null>(null)
+const notice = ref<{ kind: 'info' | 'error'; message: string } | null>(null)
+let noticeTimer: number | null = null
+let unlistenDrop: (() => void) | null = null
+
+const busy = computed(() => activeTaskId.value !== null)
+const detectedDelimiter = computed(() => sniff.value?.suggestedDelimiter ?? ',')
+const activeTitle = computed(() => MODULE_TITLES[activeModule.value])
+const showEmptyGuide = computed(
+  () =>
+    !filePath.value &&
+    (activeModule.value === 'inspect' ||
+      activeModule.value === 'explore' ||
+      activeModule.value === 'reconcile'),
+)
+const showNeedsFileHint = computed(
+  () =>
+    !filePath.value &&
+    !showEmptyGuide.value &&
+    (activeModule.value === 'sidecar' ||
+      activeModule.value === 'transform' ||
+      activeModule.value === 'recipe'),
+)
 
 function loadRecentFiles(): string[] {
   try {
@@ -59,27 +97,39 @@ function recordRecentFile(path: string) {
   }
 }
 
-const activeTaskId = ref<string | null>(null)
-const activeTaskLabel = ref('')
-const activeProgress = ref<TaskProgress | null>(null)
-const notice = ref<{ kind: 'info' | 'error'; message: string } | null>(null)
+function clearRecentFiles() {
+  recentFiles.value = []
+  try {
+    window.localStorage.removeItem(RECENT_STORAGE_KEY)
+  } catch {
+    // 忽略受限环境存储异常
+  }
+}
 
-const busy = computed(() => activeTaskId.value !== null)
-const detectedDelimiter = computed(() => sniff.value?.suggestedDelimiter ?? ',')
-const activeTitle = computed(() => MODULE_TITLES[activeModule.value])
-const showEmptyGuide = computed(
-  () =>
-    !filePath.value &&
-    (activeModule.value === 'inspect' ||
-      activeModule.value === 'explore' ||
-      activeModule.value === 'reconcile'),
-)
+function clearNoticeTimer() {
+  if (noticeTimer !== null) {
+    window.clearTimeout(noticeTimer)
+    noticeTimer = null
+  }
+}
 
-let unlistenDrop: (() => void) | null = null
+function scheduleNoticeAutoDismiss() {
+  clearNoticeTimer()
+  if (notice.value?.kind === 'info') {
+    noticeTimer = window.setTimeout(() => {
+      notice.value = null
+      noticeTimer = null
+    }, 5000)
+  }
+}
+
+function handleNotify(kind: 'info' | 'error', message: string) {
+  notice.value = { kind, message }
+  scheduleNoticeAutoDismiss()
+}
 
 async function applyFilePath(nextPath: string) {
   filePath.value = nextPath
-  recentMenuOpen.value = false
   notice.value = null
   recordRecentFile(nextPath)
   try {
@@ -90,15 +140,15 @@ async function applyFilePath(nextPath: string) {
       activeModule.value = 'sidecar'
       if (res.pairedDataPath) {
         filePath.value = res.pairedDataPath
-        notice.value = {
-          kind: 'info',
-          message: `智能嗅探到 .chk 文件，已自动关联同目录数据文件：${res.pairedDataPath}`,
-        }
+        handleNotify(
+          'info',
+          `智能嗅探到 .chk 文件，已自动关联同目录数据文件：${res.pairedDataPath}`,
+        )
       }
     }
   } catch (e) {
     sniff.value = null
-    notice.value = { kind: 'error', message: String(e) }
+    handleNotify('error', String(e))
   }
 }
 
@@ -143,11 +193,40 @@ function handleJumpToLine(lineNumber: number) {
   activeModule.value = 'explore'
 }
 
-function handleNotify(kind: 'info' | 'error', message: string) {
-  notice.value = { kind, message }
+function handleGlobalKeydown(event: KeyboardEvent) {
+  const meta = event.metaKey || event.ctrlKey
+  const target = event.target as HTMLElement | null
+  const inInput =
+    target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT'
+
+  if (event.key === 'Escape' && notice.value) {
+    clearNoticeTimer()
+    notice.value = null
+    return
+  }
+
+  if (!meta) return
+  const key = event.key.toLowerCase()
+  if (key === 'o') {
+    event.preventDefault()
+    if (!busy.value) void handlePickFile()
+  } else if (key === '\\' || (key === 'b' && !inInput)) {
+    event.preventDefault()
+    sidebarOpen.value = !sidebarOpen.value
+  } else if (event.shiftKey && key === 'd') {
+    event.preventDefault()
+    setThemeMode(isDark.value ? 'light' : 'dark')
+  } else if (!event.shiftKey && key >= '1' && key <= '7') {
+    const mod = MODULE_ORDER[Number(key) - 1]
+    if (mod) {
+      event.preventDefault()
+      activeModule.value = mod
+    }
+  }
 }
 
 onMounted(async () => {
+  window.addEventListener('keydown', handleGlobalKeydown)
   unlistenDrop = await listenFileDrop(
     (paths) => {
       if (paths[0]) {
@@ -161,6 +240,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  clearNoticeTimer()
+  window.removeEventListener('keydown', handleGlobalKeydown)
   unlistenDrop?.()
 })
 </script>
@@ -169,105 +250,20 @@ onUnmounted(() => {
   <div
     class="flex h-screen select-none flex-col overflow-hidden bg-[var(--shell)] text-[var(--foreground)]"
   >
-    <!-- 统一 macOS 原生一体式顶栏：内容区 28px 居中对齐 y=14px 红绿灯中轴，底留 8px 与右侧画布外边距等距 -->
-    <header data-tauri-drag-region class="flex h-9 shrink-0 items-start">
-      <div
-        data-tauri-drag-region
-        class="flex h-7 shrink-0 items-center gap-1 pl-[76px] pr-2"
-        :class="sidebarOpen ? 'w-52' : 'w-auto'"
-      >
-        <button
-          type="button"
-          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          :title="sidebarOpen ? '收起侧栏' : '展开侧栏'"
-          :aria-label="sidebarOpen ? '收起侧栏' : '展开侧栏'"
-          @click="sidebarOpen = !sidebarOpen"
-        >
-          <PanelLeft class="h-4 w-4" />
-        </button>
-
-        <button
-          type="button"
-          :disabled="busy"
-          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          title="打开本地文件"
-          aria-label="打开本地文件"
-          @click="handlePickFile"
-        >
-          <FolderOpen class="h-4 w-4" />
-        </button>
-
-        <div v-if="recentFiles.length > 0" class="relative">
-          <button
-            type="button"
-            :disabled="busy"
-            class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            title="最近打开的文件"
-            aria-label="最近打开的文件"
-            @click="recentMenuOpen = !recentMenuOpen"
-          >
-            <History class="h-4 w-4" />
-          </button>
-          <div
-            v-if="recentMenuOpen"
-            class="absolute left-0 top-8 z-30 w-72 rounded-xl border border-[var(--border)] bg-[var(--card)] p-1.5 shadow-lg"
-          >
-            <div class="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)]">
-              最近打开的文件
-            </div>
-            <button
-              v-for="item in recentFiles"
-              :key="item"
-              type="button"
-              class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left font-mono text-[11px] text-[var(--foreground)] transition hover:bg-[var(--muted)]"
-              :title="item"
-              @click="applyFilePath(item)"
-            >
-              <span class="truncate">{{ item.split(/[\\/]/).pop() || item }}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div
-        data-tauri-drag-region
-        class="flex h-7 min-w-0 flex-1 items-center justify-between gap-3 pr-3"
-        :class="sidebarOpen ? 'pl-0.5' : 'pl-2'"
-      >
-        <div
-          data-tauri-drag-region
-          class="flex min-w-0 items-center gap-1.5 text-xs leading-none text-[var(--muted-foreground)]"
-        >
-          <span class="font-medium text-[var(--foreground)]">OttoK</span>
-          <span>/</span>
-          <span class="truncate text-[var(--foreground)]">{{ activeTitle }}</span>
-        </div>
-
-        <div class="flex min-w-0 items-center gap-2">
-          <div
-            v-if="filePath"
-            class="flex max-w-md items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5 text-[11px]"
-          >
-            <FolderOpen class="h-3 w-3 shrink-0 text-[var(--primary)]" />
-            <span class="truncate font-mono text-[var(--foreground)]" :title="filePath">
-              {{ sniff?.fileName || filePath }}
-            </span>
-            <span v-if="sniff" class="shrink-0 font-mono tabular text-[var(--muted-foreground)]">
-              {{ formatBytes(sniff.byteSize) }}
-            </span>
-            <button
-              v-if="!busy"
-              type="button"
-              class="ml-0.5 inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-              title="关闭当前文件"
-              @click="clearFile"
-            >
-              <X class="h-3 w-3" />
-            </button>
-          </div>
-        </div>
-      </div>
-    </header>
+    <WorkbenchTopbar
+      :sidebar-open="sidebarOpen"
+      :active-title="activeTitle"
+      :file-path="filePath"
+      :sniff="sniff"
+      :busy="busy"
+      :recent-files="recentFiles"
+      @toggle-sidebar="sidebarOpen = !sidebarOpen"
+      @pick-file="handlePickFile"
+      @select-recent="applyFilePath"
+      @clear-recent="clearRecentFiles"
+      @clear-file="clearFile"
+      @notify="handleNotify"
+    />
 
     <!-- 主体区：左侧克制导航 + 右侧内嵌圆角画布（统一单一布局） -->
     <div class="flex min-h-0 flex-1 overflow-hidden">
@@ -278,12 +274,50 @@ onUnmounted(() => {
       />
 
       <main
-        class="mb-2 mr-2 flex min-h-0 min-w-0 flex-1 select-text flex-col overflow-hidden rounded-[10px] border bg-[var(--canvas)] transition duration-150"
+        class="relative mb-2 mr-2 flex min-h-0 min-w-0 flex-1 select-text flex-col overflow-hidden rounded-[10px] border bg-[var(--canvas)] transition duration-150"
         :class="[
           sidebarOpen ? 'ml-0' : 'ml-2',
           isDragging ? 'border-dashed border-[var(--primary)]' : 'border-[var(--border)]',
         ]"
       >
+        <!-- 全画布拖放毛玻璃引导浮层 -->
+        <Transition name="overlay-fade">
+          <div
+            v-if="isDragging"
+            class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[var(--canvas)]/80 backdrop-blur-xs"
+          >
+            <div
+              class="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[var(--primary)]/70 bg-[var(--card)]/95 px-8 py-6 text-center shadow-lg"
+            >
+              <span
+                class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--primary)]/14 text-[var(--primary)]"
+              >
+                <Upload class="h-5 w-5" />
+              </span>
+              <div class="text-sm font-semibold text-[var(--foreground)]">
+                松手打开并自动嗅探文件
+              </div>
+              <div class="text-xs text-[var(--muted-foreground)]">
+                支持 CSV / 定长 / .gz / JSONL / .chk，纯本地流式处理
+              </div>
+            </div>
+          </div>
+        </Transition>
+
+        <div
+          v-if="showNeedsFileHint"
+          class="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)]/60 bg-[var(--card)]/60 px-5 py-2 text-xs text-[var(--muted-foreground)]"
+        >
+          <span>当前未选中源文件：可拖入文件到窗口，或按 <kbd class="font-mono">⌘O</kbd> 选择</span>
+          <button
+            type="button"
+            class="cursor-pointer rounded-md border border-[var(--primary)]/40 bg-[var(--primary)]/12 px-2.5 py-0.5 text-[11px] font-medium text-[var(--primary)] transition hover:bg-[var(--primary)]/20"
+            @click="handlePickFile"
+          >
+            选择文件
+          </button>
+        </div>
+
         <div
           v-if="sniff"
           class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border)]/70 px-5 py-2 text-[11px]"
@@ -325,18 +359,24 @@ onUnmounted(() => {
           <Transition name="notice-slide">
             <div
               v-if="notice"
-              class="flex items-center justify-between gap-2 rounded-lg px-3.5 py-2 text-xs"
+              class="flex items-center justify-between gap-2 rounded-lg border px-3.5 py-2 text-xs"
               :class="
                 notice.kind === 'error'
-                  ? 'bg-[var(--destructive)]/12 text-[var(--destructive)]'
-                  : 'bg-[var(--primary)]/12 text-[var(--primary)]'
+                  ? 'border-[var(--destructive)]/30 bg-[var(--destructive)]/10 text-[var(--destructive)]'
+                  : 'border-[var(--primary)]/25 bg-[var(--primary)]/10 text-[var(--primary)]'
               "
+              @mouseenter="clearNoticeTimer"
+              @mouseleave="scheduleNoticeAutoDismiss"
             >
-              <span>{{ notice.message }}</span>
+              <div class="flex min-w-0 items-center gap-2">
+                <AlertCircle v-if="notice.kind === 'error'" class="h-3.5 w-3.5 shrink-0" />
+                <CheckCircle2 v-else class="h-3.5 w-3.5 shrink-0" />
+                <span class="truncate">{{ notice.message }}</span>
+              </div>
               <button
                 type="button"
                 class="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-70 transition hover:opacity-100"
-                title="关闭提示"
+                title="关闭提示 (Esc)"
                 @click="notice = null"
               >
                 <X class="h-3 w-3" />
