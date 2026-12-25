@@ -263,9 +263,15 @@ enum Commands {
 }
 
 fn print_json<T: Serialize>(value: &T) -> ExitCode {
+    use std::io::Write;
     match serde_json::to_string_pretty(value) {
         Ok(text) => {
-            println!("{text}");
+            if let Err(err) = writeln!(std::io::stdout(), "{text}") {
+                if err.kind() != std::io::ErrorKind::BrokenPipe {
+                    eprintln!("error: 写出标准输出失败: {err}");
+                    return ExitCode::from(2);
+                }
+            }
             ExitCode::SUCCESS
         }
         Err(err) => {
