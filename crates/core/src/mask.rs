@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::atomic::AtomicOutputFile;
 use sha2::{Digest, Sha256};
 
-use crate::inspect::{join_delimited_fields, split_delimited_fields, InspectError};
+use crate::inspect::{for_each_delimited_field, write_delimited_field, InspectError};
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::sidecar::{generate_chk_file, SidecarError};
 
@@ -125,24 +125,40 @@ where
 
         let trimmed = trim_crlf(&buf);
         let text = String::from_utf8_lossy(trimmed);
-        let mut fields = split_delimited_fields(&text, options.delimiter, options.csv_quoted);
+        let mut delim_buf = [0u8; 4];
+        let delim_bytes = options.delimiter.encode_utf8(&mut delim_buf).as_bytes();
+        let mut write_err: Option<std::io::Error> = None;
 
-        for rule in &options.rules {
-            if let Some(cell) = fields.get_mut(rule.column_index) {
-                if !cell.is_empty() {
-                    *cell = apply_mask(cell, rule.strategy);
-                    masked_cells += 1;
+        for_each_delimited_field(&text, options.delimiter, options.csv_quoted, |idx, cell| {
+            if write_err.is_some() {
+                return;
+            }
+            if idx > 0 {
+                if let Err(e) = writer.write_all(delim_bytes) {
+                    write_err = Some(e);
+                    return;
                 }
             }
-        }
-
-        let out_line = join_delimited_fields(&fields, options.delimiter);
-        writer
-            .write_all(out_line.as_bytes())
-            .map_err(|source| SidecarError::Io {
+            if !cell.is_empty() {
+                if let Some(rule) = options.rules.iter().find(|r| r.column_index == idx) {
+                    let masked = apply_mask(cell, rule.strategy);
+                    masked_cells += 1;
+                    if let Err(e) = write_delimited_field(writer, &masked, options.delimiter) {
+                        write_err = Some(e);
+                    }
+                    return;
+                }
+            }
+            if let Err(e) = write_delimited_field(writer, cell, options.delimiter) {
+                write_err = Some(e);
+            }
+        });
+        if let Some(source) = write_err {
+            return Err(SidecarError::Io {
                 path: options.output_path.clone(),
                 source,
-            })?;
+            });
+        }
         writer.write_all(b"\n").map_err(|source| SidecarError::Io {
             path: options.output_path.clone(),
             source,
@@ -175,6 +191,59 @@ where
 }
 
 pub fn apply_mask(value: &str, strategy: MaskStrategy) -> String {
+    // 手机号、身份证、银行卡等 99% 场景为纯 ASCII，直接走字节切片避免 Vec<char> 分配
+    if value.is_ascii() {
+        let len = value.len();
+        return match strategy {
+            MaskStrategy::Phone => {
+                if len >= 7 {
+                    format!("{}****{}", &value[..3], &value[len - 4..])
+                } else {
+                    "***".to_string()
+                }
+            }
+            MaskStrategy::IdCard => {
+                if len >= 10 {
+                    format!("{}**********{}", &value[..6], &value[len - 4..])
+                } else {
+                    "***".to_string()
+                }
+            }
+            MaskStrategy::BankCard => {
+                if len >= 8 {
+                    format!("{} **** **** {}", &value[..4], &value[len - 4..])
+                } else {
+                    "****".to_string()
+                }
+            }
+            MaskStrategy::Name => {
+                if len <= 1 {
+                    "*".to_string()
+                } else {
+                    let mut out = String::with_capacity(len);
+                    out.push_str(&value[..1]);
+                    for _ in 1..len {
+                        out.push('*');
+                    }
+                    out
+                }
+            }
+            MaskStrategy::Email => {
+                if let Some(at_pos) = value.find('@') {
+                    let prefix = &value[..at_pos.min(1)];
+                    format!("{prefix}***{}", &value[at_pos..])
+                } else {
+                    "***".to_string()
+                }
+            }
+            MaskStrategy::HashSha256 => {
+                let digest = Sha256::digest(value.as_bytes());
+                digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+            }
+            MaskStrategy::Redact => "***".to_string(),
+        };
+    }
+
     let chars: Vec<char> = value.chars().collect();
     let len = chars.len();
     match strategy {

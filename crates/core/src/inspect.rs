@@ -121,9 +121,13 @@ pub struct FileInspectReport {
     pub healthy: bool,
 }
 
-/// 按 RFC 4180（可选引号感知）统计单行字段数。
+/// 按 RFC 4180（可选引号感知）统计单行字段数；无引号行自动走高速字节扫描路径。
 pub fn count_delimited_fields(text: &str, delimiter: char, csv_quoted: bool) -> usize {
-    if !csv_quoted {
+    if !csv_quoted || !text.as_bytes().contains(&b'"') {
+        if delimiter.is_ascii() {
+            let delim_byte = delimiter as u8;
+            return text.as_bytes().iter().filter(|&&b| b == delim_byte).count() + 1;
+        }
         return text.split(delimiter).count();
     }
     let mut fields = 1usize;
@@ -142,6 +146,73 @@ pub fn count_delimited_fields(text: &str, delimiter: char, csv_quoted: bool) -> 
         }
     }
     fields
+}
+
+/// 零堆分配流式遍历单行字段（无引号行 0 次 Vec/String 分配），供画像、对账、脱敏等热路径复用。
+pub fn for_each_delimited_field<F>(text: &str, delimiter: char, csv_quoted: bool, mut on_field: F)
+where
+    F: FnMut(usize, &str),
+{
+    if !csv_quoted || !text.as_bytes().contains(&b'"') {
+        for (idx, part) in text.split(delimiter).enumerate() {
+            on_field(idx, part);
+        }
+        return;
+    }
+    let mut idx = 0usize;
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '"' {
+            if in_quotes && chars.peek() == Some(&'"') {
+                current.push('"');
+                chars.next();
+            } else {
+                in_quotes = !in_quotes;
+            }
+        } else if ch == delimiter && !in_quotes {
+            on_field(idx, &current);
+            current.clear();
+            idx += 1;
+        } else {
+            current.push(ch);
+        }
+    }
+    on_field(idx, &current);
+}
+
+/// 将单个字段按 RFC 4180 安全直写到输出缓冲，避免每行额外拼装中间 `String`。
+pub fn write_delimited_field<W: std::io::Write>(
+    writer: &mut W,
+    field: &str,
+    delimiter: char,
+) -> std::io::Result<()> {
+    let needs_quote = if delimiter.is_ascii() {
+        let d = delimiter as u8;
+        field
+            .as_bytes()
+            .iter()
+            .any(|&b| b == d || b == b'"' || b == b'\n' || b == b'\r')
+    } else {
+        field.contains(delimiter)
+            || field.contains('"')
+            || field.contains('\n')
+            || field.contains('\r')
+    };
+    if !needs_quote {
+        return writer.write_all(field.as_bytes());
+    }
+    writer.write_all(b"\"")?;
+    for ch in field.chars() {
+        if ch == '"' {
+            writer.write_all(b"\"\"")?;
+        } else {
+            let mut buf = [0u8; 4];
+            writer.write_all(ch.encode_utf8(&mut buf).as_bytes())?;
+        }
+    }
+    writer.write_all(b"\"")
 }
 
 /// 按 RFC 4180（可选引号感知）将单行拆分为字段列表，供检索、对账、脱敏与规则校验复用。

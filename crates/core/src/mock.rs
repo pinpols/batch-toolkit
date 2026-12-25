@@ -90,10 +90,12 @@ where
         total_lines += 1;
     }
 
+    let mut line_buf = Vec::with_capacity(128);
     for i in 1..=options.row_count {
         if i.is_multiple_of(1024) && is_cancelled(cancel) {
             return Err(SidecarError::Inspect(InspectError::Cancelled));
         }
+        line_buf.clear();
         let inject_bad = options.bad_row_every > 0 && i.is_multiple_of(options.bad_row_every);
         let written = match options.format {
             MockFormat::Csv => {
@@ -102,23 +104,11 @@ where
                     injected_bad_lines += 1;
                     // 交替注入缺列坏行与非法 UTF-8 坏行
                     if injected_bad_lines.is_multiple_of(2) {
-                        let mut bad = format!("ORD{i:010}{d}2026-12-24{d}").into_bytes();
-                        bad.extend_from_slice(&[0xFF, 0xFE]);
-                        bad.extend_from_slice(format!("{d}100.00{d}BAD\n").as_bytes());
-                        writer.write_all(&bad).map_err(|source| SidecarError::Io {
-                            path: options.output_path.clone(),
-                            source,
-                        })?;
-                        bad.len() as u64
+                        let _ = write!(&mut line_buf, "ORD{i:010}{d}2026-12-24{d}");
+                        line_buf.extend_from_slice(&[0xFF, 0xFE]);
+                        let _ = writeln!(&mut line_buf, "{d}100.00{d}BAD");
                     } else {
-                        let bad = format!("ORD{i:010}{d}2026-12-24{d}MISSING_COLS\n");
-                        writer
-                            .write_all(bad.as_bytes())
-                            .map_err(|source| SidecarError::Io {
-                                path: options.output_path.clone(),
-                                source,
-                            })?;
-                        bad.len() as u64
+                        let _ = writeln!(&mut line_buf, "ORD{i:010}{d}2026-12-24{d}MISSING_COLS");
                     }
                 } else {
                     let cents = (i % 100_000) * 17 + 99;
@@ -127,47 +117,42 @@ where
                     } else {
                         "SETTLED"
                     };
-                    let line = format!(
-                        "ORD{i:010}{d}2026-12-24{d}622202{:010}{d}{}.{:02}{d}{status}\n",
+                    let _ = writeln!(
+                        &mut line_buf,
+                        "ORD{i:010}{d}2026-12-24{d}622202{:010}{d}{}.{:02}{d}{status}",
                         i % 10_000_000_000,
                         cents / 100,
                         cents % 100,
                     );
-                    writer
-                        .write_all(line.as_bytes())
-                        .map_err(|source| SidecarError::Io {
-                            path: options.output_path.clone(),
-                            source,
-                        })?;
-                    line.len() as u64
                 }
+                writer
+                    .write_all(&line_buf)
+                    .map_err(|source| SidecarError::Io {
+                        path: options.output_path.clone(),
+                        source,
+                    })?;
+                line_buf.len() as u64
             }
             MockFormat::FixedWidth => {
                 if inject_bad {
                     injected_bad_lines += 1;
-                    let bad = format!("ORD{i:010}SHORT\n");
-                    writer
-                        .write_all(bad.as_bytes())
-                        .map_err(|source| SidecarError::Io {
-                            path: options.output_path.clone(),
-                            source,
-                        })?;
-                    bad.len() as u64
+                    let _ = writeln!(&mut line_buf, "ORD{i:010}SHORT");
                 } else {
                     // 固定 48 字节行宽
-                    let line = format!(
-                        "ORD{i:010}20261224622202{:010}{:010}OK\n",
+                    let _ = writeln!(
+                        &mut line_buf,
+                        "ORD{i:010}20261224622202{:010}{:010}OK",
                         i % 10_000_000_000,
                         (i % 100_000) * 100,
                     );
-                    writer
-                        .write_all(line.as_bytes())
-                        .map_err(|source| SidecarError::Io {
-                            path: options.output_path.clone(),
-                            source,
-                        })?;
-                    line.len() as u64
                 }
+                writer
+                    .write_all(&line_buf)
+                    .map_err(|source| SidecarError::Io {
+                        path: options.output_path.clone(),
+                        source,
+                    })?;
+                line_buf.len() as u64
             }
         };
 

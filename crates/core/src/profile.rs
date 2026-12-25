@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
-use crate::inspect::{split_delimited_fields, InspectError};
+use crate::inspect::{for_each_delimited_field, InspectError};
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::rules::{format_decimal_scaled, parse_decimal_scaled};
 
@@ -194,32 +194,30 @@ where
             continue;
         }
 
-        let fields = split_delimited_fields(text, options.delimiter, options.csv_quoted);
         if line_no == 1 && options.has_header {
-            accs = fields
-                .into_iter()
-                .enumerate()
-                .map(|(i, h)| {
-                    let label = if h.trim().is_empty() {
-                        format!("列 {i}")
-                    } else {
-                        h.trim().to_string()
-                    };
-                    ColAcc::new(label)
-                })
-                .collect();
+            for_each_delimited_field(text, options.delimiter, options.csv_quoted, |i, h| {
+                let label = if h.trim().is_empty() {
+                    format!("列 {i}")
+                } else {
+                    h.trim().to_string()
+                };
+                accs.push(ColAcc::new(label));
+            });
             continue;
         }
 
-        while accs.len() < fields.len() {
-            let idx = accs.len();
-            accs.push(ColAcc::new(format!("列 {idx}")));
-        }
-
         total_rows += 1;
-        for (i, acc) in accs.iter_mut().enumerate() {
-            let val = fields.get(i).map_or("", String::as_str);
-            acc.push(val);
+        let mut seen_cols = 0usize;
+        for_each_delimited_field(text, options.delimiter, options.csv_quoted, |idx, cell| {
+            while accs.len() <= idx {
+                accs.push(ColAcc::new(format!("列 {}", accs.len())));
+            }
+            accs[idx].push(cell);
+            seen_cols = idx + 1;
+        });
+        // 补齐缺列行的空值统计
+        for acc in accs.iter_mut().skip(seen_cols) {
+            acc.push("");
         }
 
         emitter.maybe_emit(bytes_read, total_rows);
