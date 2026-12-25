@@ -22,6 +22,7 @@ import type {
   GzipInspectOptions,
   GzipInspectReport,
   GzipTransformReport,
+  InterruptedTask,
   JsonlInspectReport,
   MaskOptions,
   MaskReport,
@@ -42,6 +43,7 @@ import type {
   SchemaValidateReport,
   SplitOptions,
   SplitReport,
+  TaskHistoryRecord,
   TaskProgress,
   TranscodeOptions,
   TranscodeReport,
@@ -471,6 +473,42 @@ export async function takeInitialLaunchFile(): Promise<string | null> {
 
 export async function revealInFolder(path: string): Promise<void> {
   return invoke<void>('cmd_reveal_in_folder', { path })
+}
+
+export async function listTaskHistory(limit = 100): Promise<TaskHistoryRecord[]> {
+  try {
+    return await invoke<TaskHistoryRecord[]>('cmd_list_task_history', { limit })
+  } catch {
+    return []
+  }
+}
+
+export async function appendTaskHistory(record: TaskHistoryRecord): Promise<void> {
+  try {
+    await invoke<void>('cmd_append_task_history', { record })
+  } catch {
+    // 非 Tauri 环境安全忽略
+  }
+}
+
+export async function clearTaskHistory(): Promise<void> {
+  await invoke<void>('cmd_clear_task_history')
+}
+
+export async function syncActiveTasks(tasks: InterruptedTask[]): Promise<void> {
+  try {
+    await invoke<void>('cmd_sync_active_tasks', { tasks })
+  } catch {
+    // 非 Tauri 环境安全忽略
+  }
+}
+
+export async function takeInterruptedTasks(): Promise<InterruptedTask[]> {
+  try {
+    return await invoke<InterruptedTask[]>('cmd_take_interrupted_tasks')
+  } catch {
+    return []
+  }
 }
 
 export async function syncWindowTheme(mode: 'system' | 'light' | 'dark'): Promise<void> {

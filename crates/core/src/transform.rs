@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
+use crate::atomic::AtomicOutputFile;
 use crate::inspect::{count_delimited_fields, FileInspectOptions, InspectError};
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::sidecar::{generate_chk_file, SidecarError};
@@ -264,13 +265,17 @@ where
         .len();
 
     let mut reader = BufReader::with_capacity(256 * 1024, file);
-    let mut writer = BufWriter::with_capacity(
-        256 * 1024,
-        File::create(&options.output_path).map_err(|source| InspectError::Io {
-            path: options.output_path.clone(),
-            source,
-        })?,
-    );
+    let mut atomic_out =
+        AtomicOutputFile::create(Path::new(&options.output_path)).map_err(|source| {
+            InspectError::Io {
+                path: options.output_path.clone(),
+                source,
+            }
+        })?;
+    let writer = atomic_out.writer_mut().map_err(|source| InspectError::Io {
+        path: options.output_path.clone(),
+        source,
+    })?;
 
     let eol: &[u8] = match options.target_line_ending {
         TargetLineEnding::Lf => b"\n",
@@ -321,7 +326,7 @@ where
         emitter.maybe_emit(bytes_read, total_lines);
     }
 
-    writer.flush().map_err(|source| InspectError::Io {
+    atomic_out.commit().map_err(|source| InspectError::Io {
         path: options.output_path.clone(),
         source,
     })?;
