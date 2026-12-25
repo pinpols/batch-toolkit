@@ -67,7 +67,10 @@ fn locate_source_binary() -> Option<PathBuf> {
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join(name));
-            // macOS .app/Contents/MacOS/../Resources/ottok
+            // Windows / Linux 安装包内嵌资源目录：<install_dir>/resources/ottok(.exe)
+            candidates.push(dir.join("resources").join(name));
+            // macOS .app/Contents/MacOS/../Resources/(resources/)ottok
+            candidates.push(dir.join("../Resources/resources").join(name));
             candidates.push(dir.join("../Resources").join(name));
             // 开发模式：src-tauri/target/debug/batch-toolkit → workspace target/debug/ottok
             candidates.push(dir.join("../../../target/release").join(name));

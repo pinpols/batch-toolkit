@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { AlertCircle, CheckCircle2, Sparkles, Upload, X } from 'lucide-vue-next'
+import { computed, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue'
+import { AlertCircle, CheckCircle2, ExternalLink, Sparkles, Upload, X } from 'lucide-vue-next'
 
 import CommandPalette from '@/components/CommandPalette.vue'
 import EmptyWorkbenchState from '@/components/EmptyWorkbenchState.vue'
@@ -18,20 +18,16 @@ import WorkbenchSidebar from '@/components/WorkbenchSidebar.vue'
 import WorkbenchTopbar from '@/components/WorkbenchTopbar.vue'
 import { useTaskQueue } from '@/composables/useTaskQueue'
 import { useTheme } from '@/composables/useTheme'
-import { cancelTask, listenFileDrop, pickLocalFile, sniffFile } from '@/lib/ipc'
+import { extractOutputPath, MODULE_ORDER, useWorkbenchPrefs } from '@/composables/useWorkbenchPrefs'
+import {
+  cancelTask,
+  listenFileDrop,
+  pickLocalFile,
+  revealInFolder,
+  sniffFile,
+  takeInitialLaunchFile,
+} from '@/lib/ipc'
 import type { FileSniffResult, TaskProgress, WorkbenchModule } from '@/types/toolkit'
-
-const RECENT_STORAGE_KEY = 'ottok.recentFiles'
-
-const MODULE_ORDER: WorkbenchModule[] = [
-  'inspect',
-  'sidecar',
-  'explore',
-  'transform',
-  'reconcile',
-  'maskMock',
-  'recipe',
-]
 
 const MODULE_TITLES: Record<WorkbenchModule, string> = {
   inspect: '文件预检',
@@ -54,22 +50,23 @@ const {
   endTask,
 } = useTaskQueue()
 
-const activeModule = ref<WorkbenchModule>('inspect')
+const { activeModule, sidebarOpen, recentFiles, recordRecentFile, clearRecentFiles } =
+  useWorkbenchPrefs()
 // 惰性挂载 + 保活已访问面板：切页不销毁组件，后台任务可继续运行且不丢结果
-const visitedModules = ref<Set<WorkbenchModule>>(new Set(['inspect']))
-const sidebarOpen = ref(true)
+const visitedModules = ref<Set<WorkbenchModule>>(new Set([activeModule.value]))
 const paletteOpen = ref(false)
 const tipsOpen = ref(false)
 const filePath = ref('')
 const sniff = ref<FileSniffResult | null>(null)
 const isDragging = ref(false)
 const jumpTargetLine = ref<number | null>(null)
-const recentFiles = ref<string[]>(loadRecentFiles())
+const fatalError = ref<string | null>(null)
 
 const notice = ref<{
   kind: 'info' | 'error'
   message: string
   targetModule?: WorkbenchModule
+  revealPath?: string
 } | null>(null)
 let noticeTimer: number | null = null
 let unlistenDrop: (() => void) | null = null
@@ -96,36 +93,6 @@ const showNeedsFileHint = computed(
     (activeModule.value === 'sidecar' || activeModule.value === 'transform'),
 )
 
-function loadRecentFiles(): string[] {
-  try {
-    const raw = window.localStorage.getItem(RECENT_STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw) as unknown
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
-  } catch {
-    return []
-  }
-}
-
-function recordRecentFile(path: string) {
-  const next = [path, ...recentFiles.value.filter((p) => p !== path)].slice(0, 8)
-  recentFiles.value = next
-  try {
-    window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next))
-  } catch {
-    // 忽略受限环境存储异常
-  }
-}
-
-function clearRecentFiles() {
-  recentFiles.value = []
-  try {
-    window.localStorage.removeItem(RECENT_STORAGE_KEY)
-  } catch {
-    // 忽略受限环境存储异常
-  }
-}
-
 function clearNoticeTimer() {
   if (noticeTimer !== null) {
     window.clearTimeout(noticeTimer)
@@ -144,8 +111,17 @@ function scheduleNoticeAutoDismiss() {
 }
 
 function handleNotify(kind: 'info' | 'error', message: string, targetModule?: WorkbenchModule) {
-  notice.value = { kind, message, targetModule }
+  const revealPath = kind === 'info' ? extractOutputPath(message) : undefined
+  notice.value = { kind, message, targetModule, revealPath }
   scheduleNoticeAutoDismiss()
+}
+
+async function handleRevealPath(path: string) {
+  try {
+    await revealInFolder(path)
+  } catch (e) {
+    handleNotify('error', String(e))
+  }
 }
 
 async function applyFilePath(nextPath: string) {
@@ -252,8 +228,17 @@ function handleGlobalKeydown(event: KeyboardEvent) {
   }
 }
 
+onErrorCaptured((err) => {
+  fatalError.value = err instanceof Error ? err.message : String(err)
+  return false
+})
+
 onMounted(async () => {
   window.addEventListener('keydown', handleGlobalKeydown)
+  const initialFile = await takeInitialLaunchFile()
+  if (initialFile) {
+    void applyFilePath(initialFile)
+  }
   unlistenDrop = await listenFileDrop(
     (paths) => {
       if (paths[0]) {
@@ -291,6 +276,7 @@ onUnmounted(() => {
       @clear-file="clearFile"
       @open-palette="paletteOpen = true"
       @open-tips="tipsOpen = true"
+      @reveal-file="handleRevealPath"
       @notify="handleNotify"
     />
 
@@ -391,6 +377,19 @@ onUnmounted(() => {
                 选择文件
               </button>
             </div>
+            <div
+              v-if="fatalError"
+              class="flex items-center justify-between gap-3 rounded-xl border border-[var(--destructive)]/40 bg-[var(--destructive)]/10 px-4 py-3 text-xs text-[var(--destructive)]"
+            >
+              <span class="truncate">界面发生意外异常：{{ fatalError }}</span>
+              <button
+                type="button"
+                class="shrink-0 cursor-pointer rounded-lg border border-[var(--destructive)]/40 px-2.5 py-1 text-[11px] font-medium transition hover:bg-[var(--destructive)]/15"
+                @click="fatalError = null"
+              >
+                忽略并恢复
+              </button>
+            </div>
             <div v-if="hasRunningTasks" class="flex shrink-0 flex-col gap-2">
               <TaskProgressBar
                 v-for="task in runningTasks"
@@ -420,6 +419,14 @@ onUnmounted(() => {
                   <AlertCircle v-if="notice.kind === 'error'" class="h-3.5 w-3.5 shrink-0" />
                   <CheckCircle2 v-else class="h-3.5 w-3.5 shrink-0" />
                   <span class="truncate">{{ notice.message }}</span>
+                  <button
+                    v-if="notice.revealPath"
+                    type="button"
+                    class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--primary)]/14 px-2 py-0.5 text-[11px] font-medium text-[var(--primary)] transition hover:opacity-85"
+                    @click="notice?.revealPath && handleRevealPath(notice.revealPath)"
+                  >
+                    <ExternalLink class="h-3 w-3" /> 打开位置
+                  </button>
                   <button
                     v-if="notice.targetModule && notice.targetModule !== activeModule"
                     type="button"

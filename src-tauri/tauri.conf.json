@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; img-src 'self' data: asset: https://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'"
     }
   },
   "bundle": {
@@ -35,6 +35,14 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["chk"],
+        "name": "OttoK Sidecar Manifest",
+        "description": "OtterFlow 批处理伴随校验清单 (.chk)",
+        "role": "Viewer"
+      }
     ],
     "windows": {
       "nsis": {

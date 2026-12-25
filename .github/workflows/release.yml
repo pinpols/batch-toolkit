@@ -16,13 +16,17 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            args: '--target aarch64-apple-darwin'
+            target: aarch64-apple-darwin
+            args: '--target aarch64-apple-darwin --config src-tauri/tauri.release.conf.json'
           - platform: macos-latest
-            args: '--target x86_64-apple-darwin'
+            target: x86_64-apple-darwin
+            args: '--target x86_64-apple-darwin --config src-tauri/tauri.release.conf.json'
           - platform: ubuntu-22.04
-            args: ''
+            target: x86_64-unknown-linux-gnu
+            args: '--config src-tauri/tauri.release.conf.json'
           - platform: windows-latest
-            args: ''
+            target: x86_64-pc-windows-msvc
+            args: '--config src-tauri/tauri.release.conf.json'
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +45,21 @@ jobs:
       - run: npm ci
       - run: npm run check:fe
       - run: cargo test --workspace
+      - name: Stage bundled ottok CLI binary (Unix)
+        if: matrix.platform != 'windows-latest'
+        shell: bash
+        run: |
+          cargo build --release -p batch-toolkit-cli --target ${{ matrix.target }}
+          mkdir -p src-tauri/resources
+          cp "target/${{ matrix.target }}/release/ottok" src-tauri/resources/ottok
+          chmod +x src-tauri/resources/ottok
+      - name: Stage bundled ottok CLI binary (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          cargo build --release -p batch-toolkit-cli --target ${{ matrix.target }}
+          New-Item -ItemType Directory -Force -Path src-tauri/resources | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/ottok.exe" src-tauri/resources/ottok.exe -Force
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -116,3 +135,21 @@ jobs:
         shell: bash
         run: |
           gh release upload "${{ github.ref_name }}" ottok-* --clobber
+
+  publish-checksums:
+    name: Generate Desktop SHA-256 Checksums
+    needs: [build-tauri, build-cli]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download release assets and upload SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          gh release download "${{ github.ref_name }}" --dir release-assets --pattern '*.dmg' --pattern '*.exe' --pattern '*.msi' --pattern '*.AppImage' --pattern '*.deb' --pattern '*.tar.gz' --pattern '*.zip' || true
+          cd release-assets
+          if ls -1 * >/dev/null 2>&1; then
+            sha256sum * > SHA256SUMS.txt
+            gh release upload "${{ github.ref_name }}" SHA256SUMS.txt --clobber
+          fi

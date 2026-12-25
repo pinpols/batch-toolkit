@@ -461,6 +461,18 @@ export async function uninstallCli(): Promise<CliInstallResult> {
   return invoke<CliInstallResult>('cmd_uninstall_cli')
 }
 
+export async function takeInitialLaunchFile(): Promise<string | null> {
+  try {
+    return await invoke<string | null>('cmd_take_initial_file')
+  } catch {
+    return null
+  }
+}
+
+export async function revealInFolder(path: string): Promise<void> {
+  return invoke<void>('cmd_reveal_in_folder', { path })
+}
+
 export async function syncWindowTheme(mode: 'system' | 'light' | 'dark'): Promise<void> {
   try {
     await invoke<void>('cmd_set_window_theme', { mode })

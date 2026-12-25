@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { Check, Copy, FolderOpen, HelpCircle, History, PanelLeft, Search, X } from 'lucide-vue-next'
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  FolderOpen,
+  HelpCircle,
+  History,
+  PanelLeft,
+  Search,
+  X,
+} from 'lucide-vue-next'
 
 import { formatBytes } from '@/lib/format'
 import type { FileSniffResult } from '@/types/toolkit'
@@ -22,6 +32,7 @@ const emit = defineEmits<{
   clearFile: []
   openPalette: []
   openTips: []
+  revealFile: [path: string]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -196,6 +207,14 @@ onUnmounted(() => {
           <span v-if="sniff" class="shrink-0 font-mono tabular text-[var(--muted-foreground)]">
             {{ formatBytes(sniff.byteSize) }}
           </span>
+          <button
+            type="button"
+            class="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            title="在访达 / 资源管理器中显示"
+            @click="emit('revealFile', filePath)"
+          >
+            <ExternalLink class="h-3 w-3" />
+          </button>
           <button
             type="button"
             class="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
