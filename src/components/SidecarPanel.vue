@@ -39,6 +39,12 @@ const generatedManifest = ref<ChkManifest | null>(null)
 const verifyResult = ref<ChkVerifyResult | null>(null)
 const dirReport = ref<DirectoryChkVerifyReport | null>(null)
 
+function arrivalStatusLabel(status: string): string {
+  if (status === 'VERIFIED') return '校验通过'
+  if (status === 'MISSING_CHK') return '缺少 .chk'
+  return '完整性失败'
+}
+
 async function runGenerate() {
   if (!props.filePath || props.busy) return
   const taskId = createTaskId('chk-gen')
@@ -194,9 +200,32 @@ async function runVerifyDirectory() {
         </div>
         <div class="rounded-lg bg-[var(--muted)] p-3 font-mono">
           <div class="mb-1 text-[11px] text-[var(--muted-foreground)]">实测值</div>
-          <div>sizeBytes: {{ verifyResult.actual.sizeBytes.toLocaleString() }}</div>
-          <div class="break-all">sha256: {{ verifyResult.actual.checksumValue }}</div>
-          <div v-if="verifyResult.actual.recordCount != null">
+          <div
+            :class="{
+              'font-semibold text-[var(--destructive)]':
+                verifyResult.expected.sizeBytes !== verifyResult.actual.sizeBytes,
+            }"
+          >
+            sizeBytes: {{ verifyResult.actual.sizeBytes.toLocaleString() }}
+          </div>
+          <div
+            class="break-all"
+            :class="{
+              'font-semibold text-[var(--destructive)]':
+                verifyResult.expected.checksumValue.toLowerCase() !==
+                verifyResult.actual.checksumValue.toLowerCase(),
+            }"
+          >
+            sha256: {{ verifyResult.actual.checksumValue }}
+          </div>
+          <div
+            v-if="verifyResult.actual.recordCount != null"
+            :class="{
+              'font-semibold text-[var(--destructive)]':
+                verifyResult.expected.recordCount != null &&
+                verifyResult.expected.recordCount !== verifyResult.actual.recordCount,
+            }"
+          >
             recordCount: {{ verifyResult.actual.recordCount.toLocaleString() }}
           </div>
         </div>
@@ -257,8 +286,9 @@ async function runVerifyDirectory() {
                         ? 'warning'
                         : 'destructive'
                   "
+                  :title="item.status"
                 >
-                  {{ item.status }}
+                  {{ arrivalStatusLabel(item.status) }}
                 </UiBadge>
               </td>
               <td class="py-1.5">{{ item.detail }}</td>

@@ -134,7 +134,6 @@ onUnmounted(() => {
 
     <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
       <header
-        v-if="!showEmptyGuide"
         class="shrink-0 border-b px-5 py-3 transition duration-150"
         :class="
           isDragging
@@ -143,8 +142,12 @@ onUnmounted(() => {
         "
       >
         <div class="flex flex-wrap items-center gap-2">
-          <UiButton variant="primary" :disabled="busy" @click="handlePickFile">
-            <FolderOpen class="h-3.5 w-3.5" /> 选择本地文件
+          <UiButton
+            :variant="filePath ? 'secondary' : 'primary'"
+            :disabled="busy"
+            @click="handlePickFile"
+          >
+            <FolderOpen class="h-3.5 w-3.5" /> {{ filePath ? '更换文件' : '选择本地文件' }}
           </UiButton>
           <div class="relative flex min-w-64 flex-1 items-center">
             <input

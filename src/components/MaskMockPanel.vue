@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Shield, Sparkles } from 'lucide-vue-next'
+import { Plus, Shield, Sparkles, Trash2 } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { deriveSiblingPath, formatBytes } from '@/lib/format'
 import { createTaskId, generateMockFile, maskFile, pickSavePath } from '@/lib/ipc'
 import type {
+  ColumnMaskRule,
   MaskReport,
-  MaskStrategy,
   MockFormat,
   MockGenerateReport,
   TaskProgress,
@@ -27,25 +27,39 @@ const emit = defineEmits<{
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
-// 离线脱敏参数
-const maskColumnIndex = ref(2)
-const maskStrategy = ref<MaskStrategy>('BANK_CARD')
+// 离线脱敏多列规则
+const maskRules = ref<ColumnMaskRule[]>([
+  { columnIndex: 2, strategy: 'NAME' },
+  { columnIndex: 3, strategy: 'PHONE' },
+  { columnIndex: 4, strategy: 'BANK_CARD' },
+])
 const maskGenChk = ref(true)
 const maskReport = ref<MaskReport | null>(null)
 
 // 仿真造数参数
 const mockFormat = ref<MockFormat>('CSV')
-const mockRows = ref(100000)
+const mockRows = ref(10000)
 const mockBadEvery = ref(0)
 const mockGenChk = ref(true)
 const mockReport = ref<MockGenerateReport | null>(null)
 
+function addMaskRule() {
+  const nextCol =
+    maskRules.value.length > 0 ? maskRules.value[maskRules.value.length - 1].columnIndex + 1 : 0
+  maskRules.value.push({ columnIndex: nextCol, strategy: 'REDACT' })
+}
+
+function removeMaskRule(index: number) {
+  if (maskRules.value.length <= 1) return
+  maskRules.value.splice(index, 1)
+}
+
 async function runMask() {
-  if (!props.filePath || props.busy) return
+  if (!props.filePath || props.busy || maskRules.value.length === 0) return
   const out = await pickSavePath(deriveSiblingPath(props.filePath, 'masked'))
   if (!out) return
   const taskId = createTaskId('mask')
-  emit('taskStart', taskId, '正在流式执行敏感列离线脱敏…')
+  emit('taskStart', taskId, '正在流式执行多列敏感字段离线脱敏…')
   try {
     maskReport.value = await maskFile(
       taskId,
@@ -55,7 +69,10 @@ async function runMask() {
         delimiter: props.delimiter ? props.delimiter[0] : ',',
         csvQuoted: true,
         hasHeader: true,
-        rules: [{ columnIndex: Math.max(0, maskColumnIndex.value), strategy: maskStrategy.value }],
+        rules: maskRules.value.map((r) => ({
+          columnIndex: Math.max(0, Number(r.columnIndex) || 0),
+          strategy: r.strategy,
+        })),
         generateChk: maskGenChk.value,
       },
       (p) => emit('taskProgress', p),
@@ -78,7 +95,7 @@ async function runMock() {
   const out = await pickSavePath(defaultName)
   if (!out) return
   const taskId = createTaskId('mock')
-  emit('taskStart', taskId, `正在流式生成 ${mockRows.value.toLocaleString()} 行仿真大文件…`)
+  emit('taskStart', taskId, `正在流式生成 ${mockRows.value.toLocaleString()} 行仿真测试文件…`)
   try {
     mockReport.value = await generateMockFile(
       taskId,
@@ -108,43 +125,68 @@ async function runMock() {
 <template>
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
     <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-2 flex items-center justify-between">
-        <h2 class="text-xs font-semibold">离线敏感字段脱敏（数据不出本机）</h2>
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-[13px] font-semibold tracking-tight">离线敏感字段脱敏</h2>
+          <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+            支持单趟多列组合脱敏，数据不出本机
+          </p>
+        </div>
         <UiButton variant="primary" size="sm" :disabled="busy || !filePath" @click="runMask">
           <Shield class="h-3.5 w-3.5" /> 选择输出并脱敏
         </UiButton>
       </div>
-      <div class="mt-2 flex flex-wrap items-center gap-3 text-xs">
-        <label class="inline-flex items-center gap-1.5">
-          <span class="text-[var(--muted-foreground)]">列索引（0 起）</span>
-          <input
-            v-model.number="maskColumnIndex"
-            type="number"
-            min="0"
-            class="w-20 rounded-lg border border-[var(--border)] bg-transparent px-2 py-1 font-mono text-xs tabular"
-          />
-        </label>
-        <label class="inline-flex items-center gap-1.5">
-          <span class="text-[var(--muted-foreground)]">策略</span>
+
+      <div class="flex flex-col gap-2">
+        <div
+          v-for="(rule, idx) in maskRules"
+          :key="idx"
+          class="flex flex-wrap items-center gap-2 text-xs"
+        >
+          <label class="inline-flex items-center gap-1.5">
+            <span class="text-[var(--muted-foreground)]">列</span>
+            <input
+              v-model.number="rule.columnIndex"
+              type="number"
+              min="0"
+              class="w-16 rounded-lg border border-[var(--border)] bg-transparent px-2 py-1 font-mono text-xs tabular focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+            />
+          </label>
           <select
-            v-model="maskStrategy"
-            class="rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 py-1 font-mono text-xs"
+            v-model="rule.strategy"
+            class="flex-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 py-1 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
           >
-            <option value="BANK_CARD">银行卡 (BANK_CARD)</option>
-            <option value="PHONE">手机号 (PHONE)</option>
-            <option value="ID_CARD">身份证 (ID_CARD)</option>
-            <option value="NAME">姓名 (NAME)</option>
-            <option value="EMAIL">邮箱 (EMAIL)</option>
+            <option value="NAME">姓名 (张*)</option>
+            <option value="PHONE">手机号 (138****5678)</option>
+            <option value="BANK_CARD">银行卡 (6222 **** **** 7890)</option>
+            <option value="ID_CARD">身份证 (1101**********1234)</option>
+            <option value="EMAIL">邮箱 (a***@domain.com)</option>
             <option value="HASH_SHA256">SHA-256 哈希</option>
             <option value="REDACT">全遮蔽 (***)</option>
           </select>
-        </label>
+          <button
+            type="button"
+            class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--destructive)] disabled:opacity-30"
+            :disabled="maskRules.length <= 1"
+            title="删除规则"
+            @click="removeMaskRule(idx)"
+          >
+            <Trash2 class="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <UiButton size="sm" variant="ghost" @click="addMaskRule">
+          <Plus class="h-3.5 w-3.5" /> 添加脱敏列
+        </UiButton>
         <label class="inline-flex cursor-pointer items-center gap-1.5">
           <input v-model="maskGenChk" type="checkbox" class="accent-[var(--primary)]" />
-          <span>生成 .chk</span>
+          <span>同时生成 .chk</span>
         </label>
       </div>
-      <div v-if="maskReport" class="mt-3 flex flex-wrap gap-2 text-xs">
+
+      <div v-if="maskReport" class="mt-3 flex flex-wrap items-center gap-2 text-xs">
         <UiBadge tone="success">脱敏 {{ maskReport.maskedCells.toLocaleString() }} 处</UiBadge>
         <span class="truncate font-mono text-[11px] text-[var(--muted-foreground)]">
           {{ maskReport.outputPath }}
@@ -153,13 +195,18 @@ async function runMock() {
     </section>
 
     <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-2 flex items-center justify-between">
-        <h2 class="text-xs font-semibold">仿真大文件造数 & 坏行注入</h2>
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-[13px] font-semibold tracking-tight">仿真大文件造数 & 坏行注入</h2>
+          <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+            流式生成测试样本，支持可控坏行注入与 .chk
+          </p>
+        </div>
         <UiButton variant="primary" size="sm" :disabled="busy" @click="runMock">
           <Sparkles class="h-3.5 w-3.5" /> 生成测试文件
         </UiButton>
       </div>
-      <div class="mt-2 flex flex-wrap items-center gap-3 text-xs">
+      <div class="flex flex-wrap items-center gap-3 text-xs">
         <label class="inline-flex items-center gap-1.5">
           <span class="text-[var(--muted-foreground)]">格式</span>
           <select

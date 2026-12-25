@@ -49,9 +49,21 @@ const expectedCount = ref('')
 const expectedSum = ref('')
 const rulesReport = ref<RulesValidateReport | null>(null)
 
+const ISSUE_LABELS: Record<string, string> = {
+  COLUMN_COUNT_MISMATCH: '列数不匹配',
+  FIXED_WIDTH_MISMATCH: '定长不匹配',
+  INVALID_UTF8: '非法 UTF-8',
+}
+
+function issueLabel(kind: string): string {
+  return ISSUE_LABELS[kind] ?? kind
+}
+
 watch(
   () => props.sniff,
   (next) => {
+    report.value = null
+    rulesReport.value = null
     if (!next) return
     if (next.suggestedDelimiter) {
       delimiter.value = next.suggestedDelimiter
@@ -59,6 +71,10 @@ watch(
     } else if (next.suggestedFixedByteWidth) {
       delimiter.value = ''
       fixedWidth.value = String(next.suggestedFixedByteWidth)
+    }
+    // 小文件（<= 20 MB）选中后自动执行预检，大文件交由用户手动确认后再扫描
+    if (!next.isChkFile && next.byteSize <= 20 * 1024 * 1024) {
+      void runInspect()
     }
   },
 )
@@ -314,7 +330,11 @@ async function exportReport(kind: 'json' | 'md') {
                   <ExternalLink class="h-3 w-3" />
                 </button>
               </td>
-              <td class="py-1.5 pr-4 font-mono">{{ issue.kind }}</td>
+              <td class="py-1.5 pr-4">
+                <UiBadge tone="destructive" :title="issue.kind">
+                  {{ issueLabel(issue.kind) }}
+                </UiBadge>
+              </td>
               <td class="py-1.5">{{ issue.detail }}</td>
             </tr>
           </tbody>

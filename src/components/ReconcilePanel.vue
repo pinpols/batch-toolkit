@@ -26,6 +26,12 @@ const keyColumn = ref('0')
 const skipHeader = ref(true)
 const report = ref<ReconcileReport | null>(null)
 
+function diffKindLabel(kind: string): string {
+  if (kind === 'VALUE_MISMATCH') return '内容不一致'
+  if (kind === 'LEFT_ONLY') return '仅左侧存在'
+  return '仅右侧存在'
+}
+
 async function pickRightFile() {
   const selected = await pickLocalFile()
   if (selected) rightPath.value = selected
@@ -164,8 +170,11 @@ async function runReconcile(withExport = false) {
               class="border-b border-[var(--border)]/60"
             >
               <td class="py-1.5 pr-3">
-                <UiBadge :tone="item.kind === 'VALUE_MISMATCH' ? 'destructive' : 'warning'">
-                  {{ item.kind }}
+                <UiBadge
+                  :tone="item.kind === 'VALUE_MISMATCH' ? 'destructive' : 'warning'"
+                  :title="item.kind"
+                >
+                  {{ diffKindLabel(item.kind) }}
                 </UiBadge>
               </td>
               <td class="py-1.5 pr-3 font-mono">{{ item.key }}</td>

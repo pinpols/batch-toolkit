@@ -50,6 +50,10 @@ const tableRows = computed(() => {
   }))
 })
 
+const maxTableCols = computed(() =>
+  tableRows.value.reduce((max, row) => Math.max(max, row.cells.length), 0),
+)
+
 async function loadPage(targetStart: number, highlight: number | null = null) {
   if (!props.filePath) return
   try {
@@ -215,6 +219,18 @@ watch(
           </div>
         </div>
         <table v-else class="w-full border-collapse text-left font-mono text-xs">
+          <thead class="sticky top-0 bg-[var(--muted)]">
+            <tr class="border-b border-[var(--border)] text-[11px] text-[var(--muted-foreground)]">
+              <th class="w-12 py-1.5 pr-3 text-right font-medium">#</th>
+              <th
+                v-for="colIdx in maxTableCols"
+                :key="colIdx"
+                class="whitespace-nowrap px-2 py-1.5 font-medium"
+              >
+                列 {{ colIdx - 1 }}
+              </th>
+            </tr>
+          </thead>
           <tbody>
             <tr
               v-for="row in tableRows"
