@@ -1,255 +1,539 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
-import { open } from '@tauri-apps/plugin-dialog'
-import { CheckCircle2, FileCheck2, FileSearch, FolderOpen, RefreshCw, ShieldCheck } from 'lucide-vue-next'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { AlertCircle, CheckCircle2, Sparkles, Upload, X } from 'lucide-vue-next'
 
-interface LineIssue {
-  lineNumber: number
-  kind: string
-  detail: string
+import CommandPalette from '@/components/CommandPalette.vue'
+import EmptyWorkbenchState from '@/components/EmptyWorkbenchState.vue'
+import ExplorePanel from '@/components/ExplorePanel.vue'
+import InspectPanel from '@/components/InspectPanel.vue'
+import MaskMockPanel from '@/components/MaskMockPanel.vue'
+import QuickTipsModal from '@/components/QuickTipsModal.vue'
+import RecipePanel from '@/components/RecipePanel.vue'
+import ReconcilePanel from '@/components/ReconcilePanel.vue'
+import SidecarPanel from '@/components/SidecarPanel.vue'
+import TaskProgressBar from '@/components/TaskProgressBar.vue'
+import TransformPanel from '@/components/TransformPanel.vue'
+import UiBadge from '@/components/ui/UiBadge.vue'
+import WorkbenchSidebar from '@/components/WorkbenchSidebar.vue'
+import WorkbenchTopbar from '@/components/WorkbenchTopbar.vue'
+import { useTaskQueue } from '@/composables/useTaskQueue'
+import { useTheme } from '@/composables/useTheme'
+import { cancelTask, listenFileDrop, pickLocalFile, sniffFile } from '@/lib/ipc'
+import type { FileSniffResult, TaskProgress, WorkbenchModule } from '@/types/toolkit'
+
+const RECENT_STORAGE_KEY = 'ottok.recentFiles'
+
+const MODULE_ORDER: WorkbenchModule[] = [
+  'inspect',
+  'sidecar',
+  'explore',
+  'transform',
+  'reconcile',
+  'maskMock',
+  'recipe',
+]
+
+const MODULE_TITLES: Record<WorkbenchModule, string> = {
+  inspect: '文件预检',
+  sidecar: '清单验签',
+  explore: '浏览检索',
+  transform: '清洗转码',
+  reconcile: '离线对账',
+  maskMock: '脱敏造数',
+  recipe: '流程编排',
 }
 
-interface FileInspectReport {
-  fileName: string
-  byteSize: number
-  lineCount: number
-  sha256: string
-  invalidUtf8Lines: number
-  formatMismatchLines: number
-  expectedColumns: number | null
-  issues: LineIssue[]
-  healthy: boolean
-}
+const { isDark, setThemeMode } = useTheme()
+const {
+  runningTasks,
+  runningModules,
+  hasRunningTasks,
+  isModuleBusy,
+  startTask,
+  updateProgress,
+  endTask,
+} = useTaskQueue()
 
-interface FilePreview {
-  fileName: string
-  startLine: number
-  lines: string[]
-  hasMore: boolean
-}
-
+const activeModule = ref<WorkbenchModule>('inspect')
+// 惰性挂载 + 保活已访问面板：切页不销毁组件，后台任务可继续运行且不丢结果
+const visitedModules = ref<Set<WorkbenchModule>>(new Set(['inspect']))
+const sidebarOpen = ref(true)
+const paletteOpen = ref(false)
+const tipsOpen = ref(false)
 const filePath = ref('')
-const delimiter = ref(',')
-const fixedWidth = ref('')
-const busy = ref(false)
-const error = ref('')
-const statusMessage = ref('')
-const report = ref<FileInspectReport | null>(null)
-const preview = ref<FilePreview | null>(null)
+const sniff = ref<FileSniffResult | null>(null)
+const isDragging = ref(false)
+const jumpTargetLine = ref<number | null>(null)
+const recentFiles = ref<string[]>(loadRecentFiles())
 
-async function pickFile() {
-  error.value = ''
-  const selected = await open({ multiple: false, directory: false })
-  if (typeof selected === 'string') {
-    filePath.value = selected
-    await runInspect()
+const notice = ref<{
+  kind: 'info' | 'error'
+  message: string
+  targetModule?: WorkbenchModule
+} | null>(null)
+let noticeTimer: number | null = null
+let unlistenDrop: (() => void) | null = null
+
+const detectedDelimiter = computed(() => sniff.value?.suggestedDelimiter ?? ',')
+
+watch(activeModule, (mod) => {
+  if (!visitedModules.value.has(mod)) {
+    visitedModules.value = new Set([...visitedModules.value, mod])
   }
-}
+})
+const activeTitle = computed(() => MODULE_TITLES[activeModule.value])
+const showEmptyGuide = computed(
+  () =>
+    !filePath.value &&
+    (activeModule.value === 'inspect' ||
+      activeModule.value === 'explore' ||
+      activeModule.value === 'reconcile'),
+)
+const showNeedsFileHint = computed(
+  () =>
+    !filePath.value &&
+    !showEmptyGuide.value &&
+    (activeModule.value === 'sidecar' || activeModule.value === 'transform'),
+)
 
-async function runInspect() {
-  if (!filePath.value) return
-  busy.value = true
-  error.value = ''
-  statusMessage.value = ''
+function loadRecentFiles(): string[] {
   try {
-    const fw = fixedWidth.value.trim() ? Number(fixedWidth.value.trim()) : null
-    report.value = await invoke<FileInspectReport>('cmd_inspect_file', {
-      path: filePath.value,
-      options: {
-        delimiter: delimiter.value ? delimiter.value[0] : null,
-        fixedByteWidth: fw && fw > 0 ? fw : null,
-        maxIssues: 50,
-      },
-    })
-    preview.value = await invoke<FilePreview>('cmd_preview_lines', {
-      path: filePath.value,
-      startLine: 1,
-      limit: 50,
-    })
-  } catch (e) {
-    error.value = String(e)
-  } finally {
-    busy.value = false
+    const raw = window.localStorage.getItem(RECENT_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
   }
 }
 
-async function runGenerateChk() {
-  if (!filePath.value) return
-  busy.value = true
-  error.value = ''
+function recordRecentFile(path: string) {
+  const next = [path, ...recentFiles.value.filter((p) => p !== path)].slice(0, 8)
+  recentFiles.value = next
   try {
-    const [chkPath] = await invoke<[string, unknown]>('cmd_generate_chk', { path: filePath.value })
-    statusMessage.value = `已生成校验文件：${chkPath}`
-  } catch (e) {
-    error.value = String(e)
-  } finally {
-    busy.value = false
+    window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next))
+  } catch {
+    // 忽略受限环境存储异常
   }
 }
 
-async function runVerifyChk() {
-  if (!filePath.value) return
-  busy.value = true
-  error.value = ''
+function clearRecentFiles() {
+  recentFiles.value = []
   try {
-    const res = await invoke<{ valid: boolean; mismatches: string[] }>('cmd_verify_chk', {
-      path: filePath.value,
-      chkPath: null,
-    })
-    statusMessage.value = res.valid ? '校验通过：.chk 与数据文件完全一致' : `校验失败：${res.mismatches.join('；')}`
-  } catch (e) {
-    error.value = String(e)
-  } finally {
-    busy.value = false
+    window.localStorage.removeItem(RECENT_STORAGE_KEY)
+  } catch {
+    // 忽略受限环境存储异常
   }
 }
+
+function clearNoticeTimer() {
+  if (noticeTimer !== null) {
+    window.clearTimeout(noticeTimer)
+    noticeTimer = null
+  }
+}
+
+function scheduleNoticeAutoDismiss() {
+  clearNoticeTimer()
+  if (notice.value?.kind === 'info') {
+    noticeTimer = window.setTimeout(() => {
+      notice.value = null
+      noticeTimer = null
+    }, 5000)
+  }
+}
+
+function handleNotify(kind: 'info' | 'error', message: string, targetModule?: WorkbenchModule) {
+  notice.value = { kind, message, targetModule }
+  scheduleNoticeAutoDismiss()
+}
+
+async function applyFilePath(nextPath: string) {
+  filePath.value = nextPath
+  notice.value = null
+  recordRecentFile(nextPath)
+  try {
+    const res = await sniffFile(nextPath)
+    sniff.value = res
+    // 借鉴 DevToys Smart Detection：拖入 .chk 时自动切至验签并关联配对数据文件
+    if (res.isChkFile) {
+      activeModule.value = 'sidecar'
+      if (res.pairedDataPath) {
+        filePath.value = res.pairedDataPath
+        handleNotify(
+          'info',
+          `智能嗅探到 .chk 文件，已自动关联同目录数据文件：${res.pairedDataPath}`,
+        )
+      }
+    }
+  } catch (e) {
+    sniff.value = null
+    handleNotify('error', String(e))
+  }
+}
+
+async function handlePickFile() {
+  const selected = await pickLocalFile()
+  if (selected) {
+    await applyFilePath(selected)
+  }
+}
+
+function clearFile() {
+  filePath.value = ''
+  sniff.value = null
+  notice.value = null
+  jumpTargetLine.value = null
+}
+
+function handleTaskStart(module: WorkbenchModule, taskId: string, label: string) {
+  startTask(module, taskId, label)
+  notice.value = null
+}
+
+function handleTaskProgress(module: WorkbenchModule, progress: TaskProgress) {
+  updateProgress(module, progress)
+}
+
+function handleTaskEnd(module: WorkbenchModule) {
+  const finished = endTask(module)
+  if (finished && activeModule.value !== module) {
+    handleNotify('info', `「${MODULE_TITLES[module]}」${finished.label}已完成`, module)
+  }
+}
+
+async function handleCancelTask(taskId: string) {
+  await cancelTask(taskId)
+}
+
+function handleJumpToLine(lineNumber: number) {
+  jumpTargetLine.value = lineNumber
+  activeModule.value = 'explore'
+}
+
+function handleGlobalKeydown(event: KeyboardEvent) {
+  const meta = event.metaKey || event.ctrlKey
+  const target = event.target as HTMLElement | null
+  const inInput =
+    target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT'
+
+  if (event.key === 'Escape') {
+    if (tipsOpen.value) {
+      tipsOpen.value = false
+      return
+    }
+    if (notice.value) {
+      clearNoticeTimer()
+      notice.value = null
+      return
+    }
+  }
+
+  if (!meta) return
+  const key = event.key.toLowerCase()
+  if (key === 'k') {
+    event.preventDefault()
+    paletteOpen.value = !paletteOpen.value
+  } else if (key === 'o') {
+    event.preventDefault()
+    void handlePickFile()
+  } else if (key === '\\' || (key === 'b' && !inInput)) {
+    event.preventDefault()
+    sidebarOpen.value = !sidebarOpen.value
+  } else if (event.shiftKey && key === 'd') {
+    event.preventDefault()
+    setThemeMode(isDark.value ? 'light' : 'dark')
+  } else if (!event.shiftKey && key >= '1' && key <= '7') {
+    const mod = MODULE_ORDER[Number(key) - 1]
+    if (mod) {
+      event.preventDefault()
+      activeModule.value = mod
+    }
+  }
+}
+
+onMounted(async () => {
+  window.addEventListener('keydown', handleGlobalKeydown)
+  unlistenDrop = await listenFileDrop(
+    (paths) => {
+      if (paths[0]) {
+        void applyFilePath(paths[0])
+      }
+    },
+    (hovering) => {
+      isDragging.value = hovering
+    },
+  )
+})
+
+onUnmounted(() => {
+  clearNoticeTimer()
+  window.removeEventListener('keydown', handleGlobalKeydown)
+  unlistenDrop?.()
+})
 </script>
 
 <template>
-  <main class="mx-auto flex max-w-5xl flex-col gap-4 p-5">
-    <header class="flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <h1 class="text-xl font-semibold tracking-tight">Batch Toolkit</h1>
-        <p class="mt-0.5 text-xs text-[var(--muted-foreground)]">
-          纯离线大文件流式预检、.chk 校验与预览工具（零后端依赖）
-        </p>
-      </div>
-      <div class="flex flex-wrap gap-2">
-        <button
-          class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-2 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-50"
-          :disabled="busy"
-          @click="pickFile"
-        >
-          <FolderOpen class="h-3.5 w-3.5" /> 选择本地文件
-        </button>
-        <button
-          class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs font-medium transition hover:opacity-80 disabled:opacity-50"
-          :disabled="busy || !filePath"
-          @click="runInspect"
-        >
-          <RefreshCw class="h-3.5 w-3.5" /> 重新预检
-        </button>
-        <button
-          class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs font-medium transition hover:opacity-80 disabled:opacity-50"
-          :disabled="busy || !filePath"
-          @click="runGenerateChk"
-        >
-          <FileCheck2 class="h-3.5 w-3.5" /> 生成 .chk
-        </button>
-        <button
-          class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs font-medium transition hover:opacity-80 disabled:opacity-50"
-          :disabled="busy || !filePath"
-          @click="runVerifyChk"
-        >
-          <ShieldCheck class="h-3.5 w-3.5" /> 校验 .chk
-        </button>
-      </div>
-    </header>
+  <div
+    class="flex h-screen select-none flex-col overflow-hidden bg-[var(--shell)] text-[var(--foreground)]"
+  >
+    <WorkbenchTopbar
+      :sidebar-open="sidebarOpen"
+      :active-title="activeTitle"
+      :file-path="filePath"
+      :sniff="sniff"
+      :busy="false"
+      :recent-files="recentFiles"
+      @toggle-sidebar="sidebarOpen = !sidebarOpen"
+      @pick-file="handlePickFile"
+      @select-recent="applyFilePath"
+      @clear-recent="clearRecentFiles"
+      @clear-file="clearFile"
+      @open-palette="paletteOpen = true"
+      @open-tips="tipsOpen = true"
+      @notify="handleNotify"
+    />
 
-    <section class="flex flex-wrap gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <label class="flex min-w-[280px] flex-1 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-        <span>当前文件</span>
-        <input
-          v-model="filePath"
-          class="rounded-lg border border-[var(--border)] bg-transparent px-3 py-1.5 font-mono text-xs text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
-          placeholder="点击「选择本地文件」或粘贴绝对路径"
-        />
-      </label>
-      <label class="flex w-28 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-        <span>分隔符</span>
-        <input
-          v-model="delimiter"
-          maxlength="1"
-          class="rounded-lg border border-[var(--border)] bg-transparent px-3 py-1.5 font-mono text-xs text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
-          placeholder=","
-        />
-      </label>
-      <label class="flex w-40 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-        <span>定长字节宽（可选）</span>
-        <input
-          v-model="fixedWidth"
-          class="rounded-lg border border-[var(--border)] bg-transparent px-3 py-1.5 font-mono text-xs text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
-          placeholder="留空不检"
-        />
-      </label>
-    </section>
+    <QuickTipsModal :open="tipsOpen" @close="tipsOpen = false" />
 
-    <p v-if="error" class="rounded-lg bg-red-500/10 px-3.5 py-2.5 text-xs text-[var(--destructive)]">
-      {{ error }}
-    </p>
-    <p v-if="statusMessage" class="rounded-lg bg-blue-500/10 px-3.5 py-2.5 text-xs text-[var(--primary)]">
-      {{ statusMessage }}
-    </p>
+    <CommandPalette
+      :open="paletteOpen"
+      :is-dark="isDark"
+      :recent-files="recentFiles"
+      @close="paletteOpen = false"
+      @select-module="activeModule = $event"
+      @pick-file="handlePickFile"
+      @select-recent="applyFilePath"
+      @toggle-sidebar="sidebarOpen = !sidebarOpen"
+      @toggle-theme="setThemeMode(isDark ? 'light' : 'dark')"
+    />
 
-    <section v-if="report" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div class="rounded-lg bg-zinc-500/10 p-3">
-          <div class="text-xs text-[var(--muted-foreground)]">文件大小</div>
-          <div class="mt-1 font-mono text-lg font-semibold tabular">{{ report.byteSize.toLocaleString() }} B</div>
-        </div>
-        <div class="rounded-lg bg-zinc-500/10 p-3">
-          <div class="text-xs text-[var(--muted-foreground)]">总行数</div>
-          <div class="mt-1 font-mono text-lg font-semibold tabular">{{ report.lineCount.toLocaleString() }}</div>
-        </div>
-        <div class="rounded-lg bg-zinc-500/10 p-3">
-          <div class="text-xs text-[var(--muted-foreground)]">非法 UTF-8 行</div>
+    <!-- 主体区：左侧克制导航 + 右侧内嵌圆角画布（统一单一布局） -->
+    <div class="flex min-h-0 flex-1 overflow-hidden">
+      <WorkbenchSidebar
+        v-if="sidebarOpen"
+        :active-module="activeModule"
+        :running-modules="runningModules"
+        @select="activeModule = $event"
+      />
+
+      <main
+        class="relative mb-2 mr-2 flex min-h-0 min-w-0 flex-1 select-text flex-col overflow-hidden rounded-[10px] border bg-[var(--canvas)] transition duration-150"
+        :class="[
+          sidebarOpen ? 'ml-0' : 'ml-2',
+          isDragging ? 'border-dashed border-[var(--primary)]' : 'border-[var(--border)]',
+        ]"
+      >
+        <!-- 全画布拖放毛玻璃引导浮层 -->
+        <Transition name="overlay-fade">
           <div
-            class="mt-1 font-mono text-lg font-semibold tabular"
-            :class="{ 'text-[var(--destructive)]': report.invalidUtf8Lines > 0 }"
+            v-if="isDragging"
+            class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[var(--canvas)]/80 backdrop-blur-xs"
           >
-            {{ report.invalidUtf8Lines }}
-          </div>
-        </div>
-        <div class="rounded-lg bg-zinc-500/10 p-3">
-          <div class="text-xs text-[var(--muted-foreground)]">格式不匹配行</div>
-          <div
-            class="mt-1 font-mono text-lg font-semibold tabular"
-            :class="{ 'text-[var(--destructive)]': report.formatMismatchLines > 0 }"
-          >
-            {{ report.formatMismatchLines }}
-          </div>
-        </div>
-      </div>
-
-      <div class="mt-3 break-all font-mono text-xs text-[var(--muted-foreground)]">
-        SHA-256: {{ report.sha256 }}
-      </div>
-
-      <div v-if="report.issues.length > 0" class="mt-3 overflow-x-auto">
-        <table class="w-full border-collapse text-left text-xs">
-          <thead>
-            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
-              <th class="whitespace-nowrap py-2 pr-4 font-medium">行号</th>
-              <th class="whitespace-nowrap py-2 pr-4 font-medium">类型</th>
-              <th class="py-2 font-medium">详情</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="issue in report.issues"
-              :key="`${issue.lineNumber}-${issue.kind}`"
-              class="border-b border-[var(--border)]/60"
+            <div
+              class="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[var(--primary)]/70 bg-[var(--card)]/95 px-8 py-6 text-center shadow-lg"
             >
-              <td class="py-1.5 pr-4 font-mono tabular">{{ issue.lineNumber }}</td>
-              <td class="py-1.5 pr-4 font-mono">{{ issue.kind }}</td>
-              <td class="py-1.5">{{ issue.detail }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-else class="mt-3 inline-flex items-center gap-1.5 text-xs text-[var(--success)]">
-        <CheckCircle2 class="h-4 w-4" /> 未发现 UTF-8 编码或列数/定长格式异常。
-      </div>
-    </section>
+              <span
+                class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--primary)]/14 text-[var(--primary)]"
+              >
+                <Upload class="h-5 w-5" />
+              </span>
+              <div class="text-sm font-semibold text-[var(--foreground)]">松手打开文件</div>
+              <div class="text-xs text-[var(--muted-foreground)]">
+                自动识别文件格式，全程本地处理、不上传数据
+              </div>
+            </div>
+          </div>
+        </Transition>
 
-    <section v-if="preview" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-2 flex items-center gap-1.5 text-xs font-medium text-[var(--muted-foreground)]">
-        <FileSearch class="h-3.5 w-3.5" /> 前 {{ preview.lines.length }} 行流式预览
-      </div>
-      <pre class="max-h-64 overflow-auto rounded-lg bg-zinc-500/10 p-3 font-mono text-xs leading-relaxed">{{
-        preview.lines.join('\n')
-      }}</pre>
-    </section>
-  </main>
+        <div
+          v-if="sniff"
+          class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border)]/70 px-5 py-2 text-[11px]"
+        >
+          <span class="inline-flex items-center gap-1 text-[var(--muted-foreground)]">
+            <Sparkles class="h-3 w-3 text-[var(--primary)]" /> 已识别
+          </span>
+          <UiBadge :tone="sniff.lineEnding === 'MIXED' ? 'warning' : 'neutral'">
+            {{ sniff.lineEnding }}
+          </UiBadge>
+          <UiBadge v-if="sniff.hasUtf8Bom" tone="warning">UTF-8 BOM</UiBadge>
+          <UiBadge v-if="sniff.suggestedDelimiter" tone="primary">
+            分隔符 "{{ sniff.suggestedDelimiter === '\t' ? '\\t' : sniff.suggestedDelimiter }}" · 约
+            {{ sniff.estimatedColumns }} 列
+          </UiBadge>
+          <UiBadge v-else-if="sniff.suggestedFixedByteWidth" tone="primary">
+            定长 {{ sniff.suggestedFixedByteWidth }} B
+          </UiBadge>
+          <button
+            v-if="sniff.pairedChkPath && activeModule !== 'sidecar'"
+            type="button"
+            class="cursor-pointer rounded-md bg-[var(--success)]/12 px-2 py-0.5 text-[11px] font-medium text-[var(--success)] transition hover:opacity-85"
+            @click="activeModule = 'sidecar'"
+          >
+            发现配套 .chk，去核验 →
+          </button>
+        </div>
+
+        <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5">
+          <div class="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4">
+            <div
+              v-if="showNeedsFileHint"
+              class="flex shrink-0 items-center justify-between gap-3 rounded-xl border border-[var(--border)]/80 bg-[var(--card)]/75 px-4 py-2.5 text-xs text-[var(--muted-foreground)]"
+            >
+              <span>
+                还没有选择文件：把文件拖进窗口，或按 <kbd class="font-mono">⌘O</kbd> 选择
+              </span>
+              <button
+                type="button"
+                class="cursor-pointer rounded-lg border border-[var(--primary)]/40 bg-[var(--primary)]/12 px-2.5 py-1 text-[11px] font-medium text-[var(--primary)] transition hover:bg-[var(--primary)]/20"
+                @click="handlePickFile"
+              >
+                选择文件
+              </button>
+            </div>
+            <div v-if="hasRunningTasks" class="flex shrink-0 flex-col gap-2">
+              <TaskProgressBar
+                v-for="task in runningTasks"
+                :key="task.id"
+                :label="task.label"
+                :module-title="MODULE_TITLES[task.module]"
+                :is-current-module="activeModule === task.module"
+                :progress="task.progress"
+                @jump="activeModule = task.module"
+                @cancel="handleCancelTask(task.id)"
+              />
+            </div>
+
+            <Transition name="notice-slide">
+              <div
+                v-if="notice"
+                class="flex items-center justify-between gap-2 rounded-lg border px-3.5 py-2 text-xs"
+                :class="
+                  notice.kind === 'error'
+                    ? 'border-[var(--destructive)]/30 bg-[var(--destructive)]/10 text-[var(--destructive)]'
+                    : 'border-[var(--primary)]/25 bg-[var(--primary)]/10 text-[var(--primary)]'
+                "
+                @mouseenter="clearNoticeTimer"
+                @mouseleave="scheduleNoticeAutoDismiss"
+              >
+                <div class="flex min-w-0 items-center gap-2">
+                  <AlertCircle v-if="notice.kind === 'error'" class="h-3.5 w-3.5 shrink-0" />
+                  <CheckCircle2 v-else class="h-3.5 w-3.5 shrink-0" />
+                  <span class="truncate">{{ notice.message }}</span>
+                  <button
+                    v-if="notice.targetModule && notice.targetModule !== activeModule"
+                    type="button"
+                    class="shrink-0 cursor-pointer rounded-md bg-[var(--primary)]/14 px-2 py-0.5 text-[11px] font-medium text-[var(--primary)] transition hover:opacity-85"
+                    @click="
+                      () => {
+                        if (notice?.targetModule) activeModule = notice.targetModule
+                        notice = null
+                      }
+                    "
+                  >
+                    查看结果 →
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  class="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-70 transition hover:opacity-100"
+                  title="关闭提示 (Esc)"
+                  @click="notice = null"
+                >
+                  <X class="h-3 w-3" />
+                </button>
+              </div>
+            </Transition>
+
+            <div class="flex min-h-0 flex-1 flex-col gap-4">
+              <EmptyWorkbenchState
+                v-if="showEmptyGuide"
+                :dragging="isDragging"
+                @pick-file="handlePickFile"
+                @go-mock="activeModule = 'maskMock'"
+              />
+              <InspectPanel
+                v-if="visitedModules.has('inspect')"
+                v-show="!showEmptyGuide && activeModule === 'inspect'"
+                :file-path="filePath"
+                :sniff="sniff"
+                :busy="isModuleBusy('inspect')"
+                @task-start="(id, label) => handleTaskStart('inspect', id, label)"
+                @task-progress="(p) => handleTaskProgress('inspect', p)"
+                @task-end="handleTaskEnd('inspect')"
+                @jump-to-line="handleJumpToLine"
+                @notify="(k, m) => handleNotify(k, m, 'inspect')"
+              />
+              <SidecarPanel
+                v-if="visitedModules.has('sidecar')"
+                v-show="!showEmptyGuide && activeModule === 'sidecar'"
+                :file-path="filePath"
+                :busy="isModuleBusy('sidecar')"
+                @task-start="(id, label) => handleTaskStart('sidecar', id, label)"
+                @task-progress="(p) => handleTaskProgress('sidecar', p)"
+                @task-end="handleTaskEnd('sidecar')"
+                @notify="(k, m) => handleNotify(k, m, 'sidecar')"
+              />
+              <ExplorePanel
+                v-if="visitedModules.has('explore')"
+                v-show="!showEmptyGuide && activeModule === 'explore'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :highlight-line="jumpTargetLine"
+                :busy="isModuleBusy('explore')"
+                @task-start="(id, label) => handleTaskStart('explore', id, label)"
+                @task-progress="(p) => handleTaskProgress('explore', p)"
+                @task-end="handleTaskEnd('explore')"
+                @notify="(k, m) => handleNotify(k, m, 'explore')"
+              />
+              <TransformPanel
+                v-if="visitedModules.has('transform')"
+                v-show="!showEmptyGuide && activeModule === 'transform'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :busy="isModuleBusy('transform')"
+                @task-start="(id, label) => handleTaskStart('transform', id, label)"
+                @task-progress="(p) => handleTaskProgress('transform', p)"
+                @task-end="handleTaskEnd('transform')"
+                @notify="(k, m) => handleNotify(k, m, 'transform')"
+              />
+              <ReconcilePanel
+                v-if="visitedModules.has('reconcile')"
+                v-show="!showEmptyGuide && activeModule === 'reconcile'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :busy="isModuleBusy('reconcile')"
+                @task-start="(id, label) => handleTaskStart('reconcile', id, label)"
+                @task-progress="(p) => handleTaskProgress('reconcile', p)"
+                @task-end="handleTaskEnd('reconcile')"
+                @notify="(k, m) => handleNotify(k, m, 'reconcile')"
+              />
+              <MaskMockPanel
+                v-if="visitedModules.has('maskMock')"
+                v-show="!showEmptyGuide && activeModule === 'maskMock'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :busy="isModuleBusy('maskMock')"
+                @task-start="(id, label) => handleTaskStart('maskMock', id, label)"
+                @task-progress="(p) => handleTaskProgress('maskMock', p)"
+                @task-end="handleTaskEnd('maskMock')"
+                @notify="(k, m) => handleNotify(k, m, 'maskMock')"
+              />
+              <RecipePanel
+                v-if="visitedModules.has('recipe')"
+                v-show="!showEmptyGuide && activeModule === 'recipe'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :busy="isModuleBusy('recipe')"
+                @task-start="(id, label) => handleTaskStart('recipe', id, label)"
+                @task-progress="(p) => handleTaskProgress('recipe', p)"
+                @task-end="handleTaskEnd('recipe')"
+                @notify="(k, m) => handleNotify(k, m, 'recipe')"
+              />
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
 </template>
