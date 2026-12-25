@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::inspect::{split_delimited_fields, InspectError};
+use crate::inspect::{for_each_delimited_field, InspectError};
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::rules::parse_decimal_scaled;
 
@@ -146,8 +146,12 @@ where
         .map(i128::abs);
     let mut emitter = ProgressEmitter::new(total_bytes, on_progress);
 
+    let est_keys = (left_file.metadata().map(|m| m.len() / 64).unwrap_or(0) as usize)
+        .min(max_keys)
+        .min(262_144);
     // 第一趟：流式扫描左侧文件，用紧凑 16 字节非加密双路指纹索引每条记录（降 CPU 5~10x 并节省内存）
-    let mut left_index: HashMap<String, (u64, RowFingerprint, Option<i128>, bool)> = HashMap::new();
+    let mut left_index: HashMap<String, (u64, RowFingerprint, Option<i128>, bool)> =
+        HashMap::with_capacity(est_keys);
     let mut left_reader = BufReader::with_capacity(256 * 1024, left_file);
     let mut buf = Vec::with_capacity(4096);
     let mut bytes_processed: u64 = 0;
@@ -721,49 +725,54 @@ fn extract_row_signature(
 
     let delim = options.delimiter.unwrap_or(',');
     let text = String::from_utf8_lossy(content);
-    let fields = split_delimited_fields(&text, delim, options.csv_quoted);
+    let fast_whole_row_hash =
+        options.ignore_columns.is_empty() && !(use_tolerance && options.amount_column.is_some());
 
-    // 计算参与内容比对的规范指纹（跳过忽略列与启用容差时的金额列）
-    let row_hash = if options.ignore_columns.is_empty()
-        && !(use_tolerance && options.amount_column.is_some())
-    {
-        fingerprint_bytes(content)
+    let mut acc = FingerprintAcc::new();
+    let mut amount_val: Option<i128> = None;
+    let mut single_key: Option<String> = None;
+    let mut composite_parts: Vec<Option<String>> = if options.key_columns.is_empty() {
+        Vec::new()
     } else {
-        let mut acc = FingerprintAcc::new();
-        for (idx, cell) in fields.iter().enumerate() {
-            if options.ignore_columns.contains(&idx) {
-                continue;
-            }
-            if use_tolerance && options.amount_column == Some(idx) {
-                continue;
-            }
+        vec![None; options.key_columns.len()]
+    };
+
+    for_each_delimited_field(&text, delim, options.csv_quoted, |idx, cell| {
+        let skip_for_hash = fast_whole_row_hash
+            || options.ignore_columns.contains(&idx)
+            || (use_tolerance && options.amount_column == Some(idx));
+        if !skip_for_hash {
             acc.update(cell.as_bytes());
             acc.update(&[0x1F]);
         }
+        if use_tolerance && options.amount_column == Some(idx) {
+            amount_val = parse_decimal_scaled(cell.trim());
+        }
+        if !options.key_columns.is_empty() {
+            for (slot, &key_idx) in options.key_columns.iter().enumerate() {
+                if key_idx == idx {
+                    composite_parts[slot] = Some(cell.to_string());
+                }
+            }
+        } else if options.key_column == Some(idx) {
+            single_key = Some(cell.to_string());
+        }
+    });
+
+    let row_hash = if fast_whole_row_hash {
+        fingerprint_bytes(content)
+    } else {
         acc.finish()
     };
 
-    let amount_val = if use_tolerance {
-        options
-            .amount_column
-            .and_then(|idx| fields.get(idx))
-            .and_then(|s| parse_decimal_scaled(s.trim()))
-    } else {
-        None
-    };
-
     let key = if !options.key_columns.is_empty() {
-        options
-            .key_columns
-            .iter()
-            .map(|&idx| fields.get(idx).map_or("", String::as_str))
+        composite_parts
+            .into_iter()
+            .map(|p| p.unwrap_or_default())
             .collect::<Vec<_>>()
             .join("|")
-    } else if let Some(col_idx) = options.key_column {
-        fields
-            .get(col_idx)
-            .cloned()
-            .unwrap_or_else(|| format!("{:016x}", row_hash.0))
+    } else if let Some(k) = single_key {
+        k
     } else {
         format!("{:016x}", row_hash.0)
     };

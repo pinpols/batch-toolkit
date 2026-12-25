@@ -1,0 +1,2 @@
+# 强制所有平台（含 Windows CI runner）统一使用 LF 换行符，避免 Prettier 误报
+* text=auto eol=lf
