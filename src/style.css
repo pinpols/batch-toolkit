@@ -4,11 +4,11 @@
 
 :root {
   color-scheme: light;
-  --shell: #eef0f4;
-  --canvas: #ffffff;
+  --shell: #eceef2;
+  --canvas: #f6f7f9;
   --background: #f5f6f8;
   --foreground: #111827;
-  --card: #f8f9fb;
+  --card: #ffffff;
   --muted: #eef0f4;
   --muted-foreground: #5c6370;
   --border: #e2e5ec;
@@ -20,14 +20,14 @@
 
 .dark {
   color-scheme: dark;
-  --shell: #0c0d10;
-  --canvas: #131418;
-  --background: #0c0d10;
+  --shell: #0b0c0f;
+  --canvas: #121317;
+  --background: #0b0c0f;
   --foreground: #f3f4f6;
-  --card: #1a1c22;
-  --muted: #22252d;
-  --muted-foreground: #8f96a3;
-  --border: #262932;
+  --card: #1b1d23;
+  --muted: #242730;
+  --muted-foreground: #949ba8;
+  --border: #2b2e38;
   --primary: #2f8cff;
   --success: #22c55e;
   --warning: #f59e0b;
@@ -68,6 +68,23 @@ input::placeholder {
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* 统一桌面端卡片质感与克制交互反馈（零位移，靠描边与柔和阴影建立层级） */
+main section {
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease;
+}
+
+.dark main section {
+  box-shadow: 0 1px 3px rgb(0 0 0 / 28%);
+}
+
+main section:hover {
+  border-color: color-mix(in srgb, var(--primary) 28%, var(--border));
 }
 
 /* 模块切换与通知轻盈过渡（Apple HIG 克制动效，减弱动态效果模式下自动禁用） */

@@ -110,6 +110,7 @@ async function runReconcile(withExport = false) {
         <UiButton
           variant="primary"
           size="sm"
+          class="w-24 shrink-0 whitespace-nowrap"
           :disabled="busy || !filePath || !rightPath.trim()"
           @click="runReconcile(false)"
         >
@@ -117,10 +118,11 @@ async function runReconcile(withExport = false) {
         </UiButton>
         <UiButton
           size="sm"
+          class="w-24 shrink-0 whitespace-nowrap"
           :disabled="busy || !filePath || !rightPath.trim()"
           @click="runReconcile(true)"
         >
-          <Download class="h-3.5 w-3.5" /> 对账并导出差异
+          <Download class="h-3.5 w-3.5" /> 导出差异
         </UiButton>
       </div>
     </section>

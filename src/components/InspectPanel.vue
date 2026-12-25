@@ -223,7 +223,12 @@ async function exportReport(kind: 'json' | 'md') {
           <span>RFC 4180 引号感知</span>
         </label>
         <div class="ml-auto flex flex-wrap gap-2">
-          <UiButton variant="primary" :disabled="busy || !filePath" @click="runInspect">
+          <UiButton
+            variant="primary"
+            class="w-28 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath"
+            @click="runInspect"
+          >
             <Play class="h-3.5 w-3.5" /> 开始预检
           </UiButton>
           <UiButton v-if="report" size="sm" @click="exportReport('md')">
@@ -355,7 +360,12 @@ async function exportReport(kind: 'json' | 'md') {
             采用整数缩放累加（零浮点误差），核对明细记录数与金额总和
           </p>
         </div>
-        <UiButton size="sm" :disabled="busy || !filePath" @click="runRulesValidate">
+        <UiButton
+          size="sm"
+          class="w-28 shrink-0 whitespace-nowrap"
+          :disabled="busy || !filePath"
+          @click="runRulesValidate"
+        >
           <ShieldCheck class="h-3.5 w-3.5" /> 执行核对
         </UiButton>
       </div>

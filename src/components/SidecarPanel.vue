@@ -129,14 +129,30 @@ async function runVerifyDirectory() {
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
-          <UiButton variant="primary" :disabled="busy || !filePath" @click="runGenerate">
+          <UiButton
+            variant="primary"
+            size="sm"
+            class="w-24 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath"
+            @click="runGenerate"
+          >
             <FileCheck2 class="h-3.5 w-3.5" /> 生成 .chk
           </UiButton>
-          <UiButton :disabled="busy || !filePath" @click="runVerify">
+          <UiButton
+            size="sm"
+            class="w-24 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath"
+            @click="runVerify"
+          >
             <ShieldCheck class="h-3.5 w-3.5" /> 核验 .chk
           </UiButton>
-          <UiButton :disabled="busy" @click="runVerifyDirectory">
-            <FolderSearch class="h-3.5 w-3.5" /> 批量核验目录
+          <UiButton
+            size="sm"
+            class="w-24 shrink-0 whitespace-nowrap"
+            :disabled="busy"
+            @click="runVerifyDirectory"
+          >
+            <FolderSearch class="h-3.5 w-3.5" /> 核验目录
           </UiButton>
         </div>
       </div>

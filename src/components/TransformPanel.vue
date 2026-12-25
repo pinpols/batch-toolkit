@@ -173,16 +173,23 @@ async function runMerge() {
 
 <template>
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-    <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-2 flex items-center justify-between">
-        <h2 class="text-xs font-semibold">一键坏行剥离（*.clean / *.bad）</h2>
-        <UiButton variant="primary" size="sm" :disabled="busy || !filePath" @click="runClean">
+    <section
+      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+    >
+      <div class="mb-2.5 flex items-center justify-between gap-3">
+        <h2 class="text-[13px] font-semibold tracking-tight">一键坏行剥离（.clean / .bad）</h2>
+        <UiButton
+          variant="primary"
+          size="sm"
+          class="w-28 shrink-0 whitespace-nowrap"
+          :disabled="busy || !filePath"
+          @click="runClean"
+        >
           <Eraser class="h-3.5 w-3.5" /> 开始剥离
         </UiButton>
       </div>
-      <p class="text-[11px] text-[var(--muted-foreground)]">
-        单趟流式扫描当前文件，将合法行与非法 UTF-8 / 错列行分别输出到同目录 `.clean` 与 `.bad`
-        文件。
+      <p class="text-xs leading-relaxed text-[var(--muted-foreground)]">
+        单趟流式扫描当前文件，将合法行与非法 UTF-8 / 错列行分别输出到同目录 .clean 与 .bad 文件。
       </p>
       <div v-if="cleanReport" class="mt-3 flex flex-wrap gap-2 text-xs">
         <UiBadge tone="success">合法 {{ cleanReport.cleanLines.toLocaleString() }} 行</UiBadge>
@@ -192,11 +199,18 @@ async function runMerge() {
       </div>
     </section>
 
-    <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-2 flex items-center justify-between">
-        <h2 class="text-xs font-semibold">去 BOM 与换行符规范化</h2>
-        <UiButton size="sm" :disabled="busy || !filePath" @click="runNormalize">
-          <FileSliders class="h-3.5 w-3.5" /> 选择输出并转换
+    <section
+      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+    >
+      <div class="mb-2.5 flex items-center justify-between gap-3">
+        <h2 class="text-[13px] font-semibold tracking-tight">去 BOM 与换行符规范化</h2>
+        <UiButton
+          size="sm"
+          class="w-28 shrink-0 whitespace-nowrap"
+          :disabled="busy || !filePath"
+          @click="runNormalize"
+        >
+          <FileSliders class="h-3.5 w-3.5" /> 执行转换
         </UiButton>
       </div>
       <div class="mt-2 flex flex-wrap items-center gap-3 text-xs">
@@ -222,11 +236,18 @@ async function runMerge() {
       </div>
     </section>
 
-    <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-2 flex items-center justify-between">
-        <h2 class="text-xs font-semibold">大文件流式分片（Split）</h2>
-        <UiButton size="sm" :disabled="busy || !filePath" @click="runSplit">
-          <Scissors class="h-3.5 w-3.5" /> 选择目录分片
+    <section
+      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+    >
+      <div class="mb-2.5 flex items-center justify-between gap-3">
+        <h2 class="text-[13px] font-semibold tracking-tight">大文件流式分片（Split）</h2>
+        <UiButton
+          size="sm"
+          class="w-28 shrink-0 whitespace-nowrap"
+          :disabled="busy || !filePath"
+          @click="runSplit"
+        >
+          <Scissors class="h-3.5 w-3.5" /> 开始分片
         </UiButton>
       </div>
       <div class="mt-2 flex flex-wrap items-center gap-3 text-xs">
@@ -254,11 +275,18 @@ async function runMerge() {
       </div>
     </section>
 
-    <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-2 flex items-center justify-between">
-        <h2 class="text-xs font-semibold">多文件流式合并（Merge）</h2>
-        <UiButton size="sm" :disabled="busy" @click="runMerge">
-          <Combine class="h-3.5 w-3.5" /> 选择多个文件合并
+    <section
+      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+    >
+      <div class="mb-2.5 flex items-center justify-between gap-3">
+        <h2 class="text-[13px] font-semibold tracking-tight">多文件流式合并（Merge）</h2>
+        <UiButton
+          size="sm"
+          class="w-28 shrink-0 whitespace-nowrap"
+          :disabled="busy"
+          @click="runMerge"
+        >
+          <Combine class="h-3.5 w-3.5" /> 选择合并
         </UiButton>
       </div>
       <div class="mt-2 flex flex-wrap items-center gap-3 text-xs">

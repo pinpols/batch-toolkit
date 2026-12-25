@@ -132,8 +132,14 @@ async function runMock() {
             支持单趟多列组合脱敏，数据不出本机
           </p>
         </div>
-        <UiButton variant="primary" size="sm" :disabled="busy || !filePath" @click="runMask">
-          <Shield class="h-3.5 w-3.5" /> 选择输出并脱敏
+        <UiButton
+          variant="primary"
+          size="sm"
+          class="w-28 shrink-0 whitespace-nowrap"
+          :disabled="busy || !filePath"
+          @click="runMask"
+        >
+          <Shield class="h-3.5 w-3.5" /> 执行脱敏
         </UiButton>
       </div>
 
@@ -202,8 +208,14 @@ async function runMock() {
             流式生成测试样本，支持可控坏行注入与 .chk
           </p>
         </div>
-        <UiButton variant="primary" size="sm" :disabled="busy" @click="runMock">
-          <Sparkles class="h-3.5 w-3.5" /> 生成测试文件
+        <UiButton
+          variant="primary"
+          size="sm"
+          class="w-28 shrink-0 whitespace-nowrap"
+          :disabled="busy"
+          @click="runMock"
+        >
+          <Sparkles class="h-3.5 w-3.5" /> 生成样本
         </UiButton>
       </div>
       <div class="flex flex-wrap items-center gap-3 text-xs">
