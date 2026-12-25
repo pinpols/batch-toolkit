@@ -597,6 +597,89 @@ async fn cmd_uninstall_cli() -> Result<CliInstallResult, String> {
         .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
+/// 记录通过系统“打开方式”或命令行启动参数传入的首个文件路径（消费一次即清空）。
+#[derive(Default)]
+struct InitialLaunchFile {
+    path: Mutex<Option<String>>,
+}
+
+impl InitialLaunchFile {
+    fn from_env_args() -> Self {
+        let initial = std::env::args()
+            .skip(1)
+            .find(|arg| !arg.starts_with('-') && PathBuf::from(arg).is_file());
+        Self {
+            path: Mutex::new(initial),
+        }
+    }
+
+    fn take(&self) -> Option<String> {
+        self.path.lock().ok().and_then(|mut slot| slot.take())
+    }
+}
+
+#[tauri::command]
+fn cmd_take_initial_file(state: State<'_, InitialLaunchFile>) -> Option<String> {
+    state.take()
+}
+
+/// 在系统访达（macOS Finder）或资源管理器（Windows Explorer）中定位并高亮指定文件/目录。
+#[tauri::command]
+async fn cmd_reveal_in_folder(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = PathBuf::from(&path);
+        if !target.exists() {
+            return Err(format!("目标路径不存在: {path}"));
+        }
+        #[cfg(target_os = "macos")]
+        let status = std::process::Command::new("open")
+            .arg("-R")
+            .arg(&target)
+            .status();
+
+        #[cfg(target_os = "windows")]
+        let status = if target.is_dir() {
+            std::process::Command::new("explorer").arg(&target).status()
+        } else {
+            std::process::Command::new("explorer")
+                .arg(format!("/select,{}", target.display()))
+                .status()
+        };
+
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+        let status = {
+            let open_dir = if target.is_dir() {
+                target.as_path()
+            } else {
+                target.parent().unwrap_or(target.as_path())
+            };
+            std::process::Command::new("xdg-open")
+                .arg(open_dir)
+                .status()
+        };
+
+        let status = status.map_err(|e| format!("无法打开系统文件管理器: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            // Windows explorer /select 在部分系统上可能返回非零退出码但已正常打开窗口
+            #[cfg(target_os = "windows")]
+            {
+                Ok(())
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                Err(format!(
+                    "打开系统文件管理器失败（退出码 {:?}）",
+                    status.code()
+                ))
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
 #[tauri::command]
 fn cmd_set_window_theme(window: tauri::WebviewWindow, mode: String) -> Result<(), String> {
     let target = match mode.as_str() {
@@ -614,6 +697,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(TaskRegistry::default())
         .manage(SparseIndexCache::default())
+        .manage(InitialLaunchFile::from_env_args())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             cmd_sniff_file,
@@ -649,6 +733,8 @@ pub fn run() {
             cmd_cli_install_status,
             cmd_install_cli,
             cmd_uninstall_cli,
+            cmd_take_initial_file,
+            cmd_reveal_in_folder,
             cmd_set_window_theme,
         ])
         .run(tauri::generate_context!())
