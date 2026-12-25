@@ -156,6 +156,17 @@ onUnmounted(() => {
           <PanelLeft class="h-4 w-4" />
         </button>
 
+        <button
+          type="button"
+          :disabled="busy"
+          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          title="打开本地文件"
+          aria-label="打开本地文件"
+          @click="handlePickFile"
+        >
+          <FolderOpen class="h-4 w-4" />
+        </button>
+
         <div
           data-tauri-drag-region
           class="flex min-w-0 items-center gap-1.5 text-xs text-[var(--muted-foreground)]"
@@ -196,9 +207,7 @@ onUnmounted(() => {
       <WorkbenchSidebar
         v-if="sidebarOpen"
         :active-module="activeModule"
-        :busy="busy"
         @select="activeModule = $event"
-        @pick-file="handlePickFile"
       />
 
       <main
