@@ -294,11 +294,9 @@ onUnmounted(() => {
               >
                 <Upload class="h-5 w-5" />
               </span>
-              <div class="text-sm font-semibold text-[var(--foreground)]">
-                松手打开并自动嗅探文件
-              </div>
+              <div class="text-sm font-semibold text-[var(--foreground)]">松手打开文件</div>
               <div class="text-xs text-[var(--muted-foreground)]">
-                支持 CSV / 定长 / .gz / JSONL / .chk，纯本地流式处理
+                自动识别文件格式，全程本地处理、不上传数据
               </div>
             </div>
           </div>
@@ -308,7 +306,7 @@ onUnmounted(() => {
           v-if="showNeedsFileHint"
           class="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)]/60 bg-[var(--card)]/60 px-5 py-2 text-xs text-[var(--muted-foreground)]"
         >
-          <span>当前未选中源文件：可拖入文件到窗口，或按 <kbd class="font-mono">⌘O</kbd> 选择</span>
+          <span>还没有选择文件：把文件拖进窗口，或按 <kbd class="font-mono">⌘O</kbd> 选择</span>
           <button
             type="button"
             class="cursor-pointer rounded-md border border-[var(--primary)]/40 bg-[var(--primary)]/12 px-2.5 py-0.5 text-[11px] font-medium text-[var(--primary)] transition hover:bg-[var(--primary)]/20"
@@ -323,7 +321,7 @@ onUnmounted(() => {
           class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border)]/70 px-5 py-2 text-[11px]"
         >
           <span class="inline-flex items-center gap-1 text-[var(--muted-foreground)]">
-            <Sparkles class="h-3 w-3 text-[var(--primary)]" /> 嗅探
+            <Sparkles class="h-3 w-3 text-[var(--primary)]" /> 已识别
           </span>
           <UiBadge :tone="sniff.lineEnding === 'MIXED' ? 'warning' : 'neutral'">
             {{ sniff.lineEnding }}
@@ -342,7 +340,7 @@ onUnmounted(() => {
             class="cursor-pointer rounded-md bg-[var(--success)]/12 px-2 py-0.5 text-[11px] font-medium text-[var(--success)] transition hover:opacity-85"
             @click="activeModule = 'sidecar'"
           >
-            同目录存在 .chk，去验签 →
+            发现配套 .chk，去核验 →
           </button>
         </div>
 

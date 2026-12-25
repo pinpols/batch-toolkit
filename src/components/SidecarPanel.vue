@@ -126,17 +126,15 @@ async function runVerifyDirectory() {
         <div>
           <div class="flex items-center gap-2">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              .chk 伴随清单生成与验签
+              .chk 校验清单生成与核验
             </h2>
             <select v-model="schemaVersion" class="ot-select !h-6 !px-2 !text-[11px]">
-              <option value="file-sidecar-manifest-v1">入站 file-sidecar-manifest-v1</option>
-              <option value="dispatch-sidecar-manifest-v1">
-                出站 dispatch-sidecar-manifest-v1
-              </option>
+              <option value="file-sidecar-manifest-v1">接收校验 (v1)</option>
+              <option value="dispatch-sidecar-manifest-v1">发送回盘 (v1)</option>
             </select>
           </div>
           <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-            遵循 batch-platform 交接契约：强制 SHA-256 校验，自动拦截 MD5 与路径穿越
+            生成或核对配套 .chk 校验文件，统一使用 SHA-256 指纹，自动拦截不安全配置
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -170,20 +168,20 @@ async function runVerifyDirectory() {
 
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>业务日 bizDate</span>
+          <span>业务日期</span>
           <input v-model="bizDate" class="ot-input" placeholder="YYYY-MM-DD" />
         </label>
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>批次号 batchNo</span>
-          <input v-model="batchNo" class="ot-input" placeholder="可选" />
+          <span>批次号</span>
+          <input v-model="batchNo" class="ot-input" placeholder="选填" />
         </label>
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>到达组 fileGroupCode</span>
-          <input v-model="fileGroupCode" class="ot-input" placeholder="可选" />
+          <span>文件分组</span>
+          <input v-model="fileGroupCode" class="ot-input" placeholder="选填" />
         </label>
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>租户 tenantId</span>
-          <input v-model="tenantId" class="ot-input" placeholder="可选" />
+          <span>租户编号</span>
+          <input v-model="tenantId" class="ot-input" placeholder="选填" />
         </label>
       </div>
     </section>
@@ -194,7 +192,7 @@ async function runVerifyDirectory() {
     >
       <div class="mb-2 flex items-center gap-2">
         <UiBadge :tone="verifyResult.valid ? 'success' : 'destructive'">
-          {{ verifyResult.valid ? 'VERIFIED' : 'INTEGRITY_FAILED' }}
+          {{ verifyResult.valid ? '校验通过' : '校验不通过' }}
         </UiBadge>
         <span class="truncate font-mono text-xs text-[var(--muted-foreground)]">
           {{ verifyResult.chkPath }}
@@ -202,22 +200,22 @@ async function runVerifyDirectory() {
       </div>
       <div class="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
         <div class="ot-tile font-mono">
-          <div class="mb-1 text-[11px] text-[var(--muted-foreground)]">.chk 声明值</div>
-          <div>sizeBytes: {{ verifyResult.expected.sizeBytes.toLocaleString() }}</div>
-          <div class="break-all">sha256: {{ verifyResult.expected.checksumValue }}</div>
+          <div class="mb-1 text-[11px] text-[var(--muted-foreground)]">清单记录值</div>
+          <div>文件大小: {{ verifyResult.expected.sizeBytes.toLocaleString() }} B</div>
+          <div class="break-all">SHA-256: {{ verifyResult.expected.checksumValue }}</div>
           <div v-if="verifyResult.expected.recordCount != null">
-            recordCount: {{ verifyResult.expected.recordCount.toLocaleString() }}
+            记录行数: {{ verifyResult.expected.recordCount.toLocaleString() }}
           </div>
         </div>
         <div class="ot-tile font-mono">
-          <div class="mb-1 text-[11px] text-[var(--muted-foreground)]">实测值</div>
+          <div class="mb-1 text-[11px] text-[var(--muted-foreground)]">文件实际值</div>
           <div
             :class="{
               'font-semibold text-[var(--destructive)]':
                 verifyResult.expected.sizeBytes !== verifyResult.actual.sizeBytes,
             }"
           >
-            sizeBytes: {{ verifyResult.actual.sizeBytes.toLocaleString() }}
+            文件大小: {{ verifyResult.actual.sizeBytes.toLocaleString() }} B
           </div>
           <div
             class="break-all"
@@ -227,7 +225,7 @@ async function runVerifyDirectory() {
                 verifyResult.actual.checksumValue.toLowerCase(),
             }"
           >
-            sha256: {{ verifyResult.actual.checksumValue }}
+            SHA-256: {{ verifyResult.actual.checksumValue }}
           </div>
           <div
             v-if="verifyResult.actual.recordCount != null"
@@ -237,7 +235,7 @@ async function runVerifyDirectory() {
                 verifyResult.expected.recordCount !== verifyResult.actual.recordCount,
             }"
           >
-            recordCount: {{ verifyResult.actual.recordCount.toLocaleString() }}
+            记录行数: {{ verifyResult.actual.recordCount.toLocaleString() }}
           </div>
         </div>
       </div>
@@ -247,7 +245,7 @@ async function runVerifyDirectory() {
       v-if="generatedManifest"
       class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
     >
-      <div class="mb-2 text-xs font-semibold text-[var(--foreground)]">已生成 Manifest 预览</div>
+      <div class="mb-2 text-xs font-semibold text-[var(--foreground)]">已生成的 .chk 清单内容</div>
       <pre
         class="max-h-56 overflow-auto rounded-lg bg-[var(--muted)] p-3 font-mono text-xs leading-relaxed"
         >{{ JSON.stringify(generatedManifest, null, 2) }}</pre>
@@ -257,7 +255,7 @@ async function runVerifyDirectory() {
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
           <UiBadge :tone="dirReport.allVerified ? 'success' : 'warning'">
-            {{ dirReport.allVerified ? 'ALL_OF 全部就绪' : '存在未就绪/异常文件' }}
+            {{ dirReport.allVerified ? '全部校验通过' : '存在缺失或异常文件' }}
           </UiBadge>
           <span class="font-mono text-xs text-[var(--muted-foreground)]">
             {{ dirReport.directory }}

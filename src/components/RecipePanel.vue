@@ -46,13 +46,13 @@ const newStepKind = ref<RecipeStep['kind']>('TRANSCODE')
 const report = ref<RecipeRunReport | null>(null)
 
 const STEP_LABELS: Record<RecipeStep['kind'], string> = {
-  TRANSCODE: '字符集转码 (Auto/GB18030 → UTF-8)',
-  NORMALIZE: '去 BOM 与换行符规范化 (LF)',
-  CLEAN: '一键坏行剥离 (.clean / .bad)',
-  MASK: '敏感字段脱敏 (手机号/姓名)',
-  SPLIT: '流式分片 (每 100,000 行)',
-  COMPRESS_GZIP: 'Gzip 流式压缩 (.gz)',
-  GENERATE_CHK: '生成合规 .chk 清单 (SHA-256)',
+  TRANSCODE: '编码转换（自动/GB18030 → UTF-8）',
+  NORMALIZE: '清理文件头并统一换行（LF）',
+  CLEAN: '分离正常行与异常行（.clean / .bad）',
+  MASK: '敏感信息脱敏（姓名 / 手机号）',
+  SPLIT: '大文件拆分（每 100,000 行）',
+  COMPRESS_GZIP: '压缩为 .gz 文件',
+  GENERATE_CHK: '生成 .chk 校验清单（SHA-256）',
 }
 
 function applyPreset(kind: 'clean' | 'gbk' | 'maskSplit') {
@@ -228,20 +228,20 @@ async function executeRecipe() {
         <div class="min-w-0">
           <div class="flex items-center gap-2">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              离线批处理流水线（Recipe）
+              一键多步自动处理
             </h2>
-            <UiBadge tone="primary">ottok-recipe-v1</UiBadge>
+            <UiBadge tone="primary">流程模板 v1</UiBadge>
           </div>
           <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-            串联转码、清洗、脱敏、分片、压缩与 .chk 生成；导出 JSON 后可由 ottok run-recipe 复跑
+            把转码、清理、脱敏、拆分、压缩和生成 .chk 串成一条流程，保存后可反复使用
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
           <UiButton size="sm" @click="importRecipeFile">
-            <FolderOpen class="h-3.5 w-3.5" /> 导入配方
+            <FolderOpen class="h-3.5 w-3.5" /> 导入流程
           </UiButton>
           <UiButton size="sm" @click="exportRecipeFile">
-            <Download class="h-3.5 w-3.5" /> 导出配方
+            <Download class="h-3.5 w-3.5" /> 保存流程
           </UiButton>
           <UiButton
             variant="primary"
@@ -250,7 +250,7 @@ async function executeRecipe() {
             :disabled="busy || !filePath || steps.length === 0"
             @click="executeRecipe"
           >
-            <Play class="h-3.5 w-3.5" /> 执行流水线
+            <Play class="h-3.5 w-3.5" /> 开始执行
           </UiButton>
         </div>
       </div>
@@ -259,14 +259,16 @@ async function executeRecipe() {
         <label
           class="flex min-w-56 flex-1 items-center gap-2 text-xs text-[var(--muted-foreground)]"
         >
-          <span class="shrink-0">配方名称</span>
-          <input v-model="recipeName" class="ot-input flex-1" placeholder="输入流水线名称" />
+          <span class="shrink-0">流程名称</span>
+          <input v-model="recipeName" class="ot-input flex-1" placeholder="输入流程名称" />
         </label>
         <div class="flex flex-wrap items-center gap-1.5 text-xs">
-          <span class="text-[var(--muted-foreground)]">快捷模板：</span>
-          <UiButton size="sm" variant="ghost" @click="applyPreset('clean')">标准清洗出包</UiButton>
-          <UiButton size="sm" variant="ghost" @click="applyPreset('gbk')">GB18030 转码</UiButton>
-          <UiButton size="sm" variant="ghost" @click="applyPreset('maskSplit')">脱敏分片</UiButton>
+          <span class="text-[var(--muted-foreground)]">常用模板：</span>
+          <UiButton size="sm" variant="ghost" @click="applyPreset('clean')">标准清理出包</UiButton>
+          <UiButton size="sm" variant="ghost" @click="applyPreset('gbk')">旧编码转 UTF-8</UiButton>
+          <UiButton size="sm" variant="ghost" @click="applyPreset('maskSplit')"
+            >脱敏并拆分</UiButton
+          >
         </div>
       </div>
 

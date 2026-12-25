@@ -209,23 +209,23 @@ async function exportDirMarkdown() {
         <div>
           <div class="flex items-center gap-2">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              离线 Schema 契约与尾标自动核对
+              按规则模板核对
             </h2>
-            <UiBadge tone="primary">ottok-schema-v1</UiBadge>
+            <UiBadge tone="primary">规则模板 v1</UiBadge>
           </div>
           <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-            导入/推导 .ottok-schema.json 规则模板，一键全字段校验并支持从尾行自动提取笔数与总金额
+            导入或按表头自动生成字段规则，一键检查全文件，并可自动核对末行汇总
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
           <UiButton size="sm" :disabled="!filePath" @click="handleInferSchema">
-            <FileCode2 class="h-3.5 w-3.5" /> 从表头推导
+            <FileCode2 class="h-3.5 w-3.5" /> 按表头生成
           </UiButton>
           <UiButton size="sm" @click="handleImportSchema">
-            <FolderOpen class="h-3.5 w-3.5" /> 导入 JSON
+            <FolderOpen class="h-3.5 w-3.5" /> 导入规则
           </UiButton>
           <UiButton size="sm" :disabled="!schemaJson.trim()" @click="handleExportSchema">
-            <Download class="h-3.5 w-3.5" /> 导出 JSON
+            <Download class="h-3.5 w-3.5" /> 保存规则
           </UiButton>
           <UiButton
             variant="primary"
@@ -234,7 +234,7 @@ async function exportDirMarkdown() {
             :disabled="busy || !filePath || !schemaJson.trim()"
             @click="runSchemaValidate"
           >
-            <Play class="h-3.5 w-3.5" /> 执行校验
+            <Play class="h-3.5 w-3.5" /> 开始核对
           </UiButton>
         </div>
       </div>
@@ -242,7 +242,7 @@ async function exportDirMarkdown() {
       <div class="mb-3 flex flex-wrap items-center gap-3 text-xs">
         <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
           <input v-model="trailerEnabled" type="checkbox" class="accent-[var(--primary)]" />
-          <span>自动从尾行提取笔数与总金额（Trailer）</span>
+          <span>自动读取文件末行的总笔数与总金额</span>
         </label>
         <template v-if="trailerEnabled">
           <label class="inline-flex items-center gap-1.5 text-[var(--muted-foreground)]">
@@ -260,7 +260,7 @@ async function exportDirMarkdown() {
         v-model="schemaJson"
         rows="8"
         class="w-full rounded-lg border border-[var(--border)] bg-[var(--canvas)]/70 p-3 font-mono text-xs text-[var(--foreground)] focus-visible:border-[var(--primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/30"
-        placeholder='点击"从表头推导"或"导入 JSON"加载 .ottok-schema.json 规则契约…'
+        placeholder='点击"按表头生成"或"导入规则"加载字段核对模板…'
       />
     </section>
 
@@ -294,15 +294,15 @@ async function exportDirMarkdown() {
       >
         <div>
           <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-            单趟流式列级数据画像（Data Profiling）
+            各列数据统计概览
           </h2>
           <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-            统计每列空值率、字节长度范围、数值 Min/Max/Sum 与高频枚举 Top-K（恒定低内存有界跟踪）
+            快速查看每一列的空值比例、内容长度、数值大小合计以及最常出现的值
           </p>
         </div>
         <div class="flex items-center gap-2">
           <label class="inline-flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
-            <span>Top-K</span>
+            <span>展示前几项</span>
             <input
               v-model.number="profileTopK"
               type="number"
@@ -318,24 +318,24 @@ async function exportDirMarkdown() {
             :disabled="busy || !filePath"
             @click="runProfile"
           >
-            <BarChart3 class="h-3.5 w-3.5" /> 生成画像
+            <BarChart3 class="h-3.5 w-3.5" /> 开始统计
           </UiButton>
         </div>
       </div>
 
       <div v-if="profileReport" class="overflow-x-auto">
         <div class="mb-2 font-mono text-[11px] tabular text-[var(--muted-foreground)]">
-          已分析 {{ profileReport.totalRows.toLocaleString() }} 行 ·
+          已统计 {{ profileReport.totalRows.toLocaleString() }} 行 ·
           {{ profileReport.columnCount }} 列 · 耗时 {{ formatDuration(profileReport.elapsedMs) }}
         </div>
         <table class="w-full border-collapse text-left text-xs">
           <thead>
             <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
               <th class="py-2 pr-3 font-medium">列</th>
-              <th class="py-2 pr-3 font-medium">空值率</th>
-              <th class="py-2 pr-3 font-medium">字节长</th>
+              <th class="py-2 pr-3 font-medium">空值比例</th>
+              <th class="py-2 pr-3 font-medium">内容长度</th>
               <th class="py-2 pr-3 font-medium">数值范围 / 合计</th>
-              <th class="py-2 font-medium">高频 Top-K</th>
+              <th class="py-2 font-medium">常见取值</th>
             </tr>
           </thead>
           <tbody>
@@ -385,10 +385,10 @@ async function exportDirMarkdown() {
       >
         <div>
           <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-            目录级批量体检与汇总报告
+            整目录批量检查
           </h2>
           <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-            一键流式巡检目录下全部数据文件（自动跳过 .chk），输出汇总健康度并导出 Markdown 报告
+            一次检查文件夹内所有数据文件（自动跳过 .chk），生成健康度汇总并导出报告
           </p>
         </div>
         <div class="flex gap-2">

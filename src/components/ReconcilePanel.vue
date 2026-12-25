@@ -104,10 +104,10 @@ async function runReconcile(withExport = false) {
       >
         <div>
           <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-            双文件离线对账
+            两个文件对比
           </h2>
           <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-            左侧默认使用当前已选文件，流式对比主键增删与同键内容差异
+            将当前文件与右侧文件逐条核对，找出多出、缺少或内容不同的记录
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -118,7 +118,7 @@ async function runReconcile(withExport = false) {
             :disabled="busy || !filePath || !rightPath.trim()"
             @click="runReconcile(false)"
           >
-            <GitCompareArrows class="h-3.5 w-3.5" /> 开始对账
+            <GitCompareArrows class="h-3.5 w-3.5" /> 开始对比
           </UiButton>
           <UiButton
             size="sm"
@@ -146,20 +146,20 @@ async function runReconcile(withExport = false) {
           </div>
         </label>
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>主键列（支持复合如 0,1）</span>
-          <input v-model="keyColumn" class="ot-input w-full" placeholder="留空整行比" />
+          <span>匹配主键列（多列用逗号）</span>
+          <input v-model="keyColumn" class="ot-input w-full" placeholder="留空按整行对比" />
         </label>
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>忽略列（逗号分隔）</span>
-          <input v-model="ignoreColumnsRaw" class="ot-input w-full" placeholder="可选，如 5,6" />
+          <span>跳过不对比的列</span>
+          <input v-model="ignoreColumnsRaw" class="ot-input w-full" placeholder="选填，如 5,6" />
         </label>
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>容差金额列（0 起）</span>
-          <input v-model="amountColumnRaw" class="ot-input w-full" placeholder="可选，如 3" />
+          <span>允许误差的金额列</span>
+          <input v-model="amountColumnRaw" class="ot-input w-full" placeholder="选填，如 3" />
         </label>
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>允许金额容差</span>
-          <input v-model="amountTolerance" class="ot-input w-full" placeholder="可选，如 0.01" />
+          <span>最大允许误差</span>
+          <input v-model="amountTolerance" class="ot-input w-full" placeholder="选填，如 0.01" />
         </label>
         <div class="flex items-end">
           <label class="inline-flex h-8 cursor-pointer items-center gap-1.5 text-xs">
@@ -191,7 +191,7 @@ async function runReconcile(withExport = false) {
           </div>
         </div>
         <div class="ot-tile">
-          <div class="text-[11px] text-[var(--muted-foreground)]">同键内容差异</div>
+          <div class="text-[11px] text-[var(--muted-foreground)]">内容不一致</div>
           <div class="mt-1 font-mono text-base font-semibold tabular text-[var(--destructive)]">
             {{ report.mismatchCount.toLocaleString() }}
           </div>

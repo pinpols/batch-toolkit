@@ -285,7 +285,7 @@ async function exportReport(kind: 'json' | 'md') {
           :disabled="busy"
           @click="runGzipInspect"
         >
-          <FileArchive class="h-3.5 w-3.5" /> .gz 零落盘直检
+          <FileArchive class="h-3.5 w-3.5" /> 检查 .gz 压缩包
         </UiButton>
         <UiButton
           v-if="isJsonlFile"
@@ -294,7 +294,7 @@ async function exportReport(kind: 'json' | 'md') {
           :disabled="busy"
           @click="runJsonlInspect"
         >
-          <FileJson2 class="h-3.5 w-3.5" /> JSONL 结构直检
+          <FileJson2 class="h-3.5 w-3.5" /> 检查 JSONL 格式
         </UiButton>
       </div>
     </div>
@@ -358,10 +358,10 @@ async function exportReport(kind: 'json' | 'md') {
         >
           <div>
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              流式文件预检
+              文件格式体检
             </h2>
             <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              恒定低内存扫描 UTF-8 编码、列数/定长、BOM、换行符与 SHA-256
+              快速检查大文件的编码、列数、定长、换行符和文件指纹，大文件也不卡顿
             </p>
           </div>
           <div class="flex flex-wrap gap-2">
@@ -415,7 +415,7 @@ async function exportReport(kind: 'json' | 'md') {
               class="inline-flex h-8 cursor-pointer items-center gap-1.5 text-xs text-[var(--foreground)]"
             >
               <input v-model="csvQuoted" type="checkbox" class="accent-[var(--primary)]" />
-              <span>RFC 4180 引号感知</span>
+              <span>识别带引号字段</span>
             </label>
           </div>
         </div>
@@ -536,10 +536,10 @@ async function exportReport(kind: 'json' | 'md') {
         >
           <div>
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              尾标汇总核对（精确十进制金额 & 笔数）
+              金额与笔数汇总核对
             </h2>
             <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              采用整数缩放累加（零浮点误差），核对明细记录数与金额总和
+              精确累加每一笔金额，核对明细总条数与总金额（无小数误差）
             </p>
           </div>
           <UiButton
@@ -548,20 +548,20 @@ async function exportReport(kind: 'json' | 'md') {
             :disabled="busy || !filePath"
             @click="runRulesValidate"
           >
-            <ShieldCheck class="h-3.5 w-3.5" /> 执行核对
+            <ShieldCheck class="h-3.5 w-3.5" /> 开始核对
           </UiButton>
         </div>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-            <span>金额列序号（0 起）</span>
+            <span>金额列位置（从 0 开始）</span>
             <input v-model="amountCol" class="ot-input w-full" placeholder="例如 3" />
           </label>
           <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-            <span>期望明细笔数（可选）</span>
+            <span>预期总笔数（选填）</span>
             <input v-model="expectedCount" class="ot-input w-full" placeholder="例如 100000" />
           </label>
           <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-            <span>期望金额总和（可选）</span>
+            <span>预期总金额（选填）</span>
             <input v-model="expectedSum" class="ot-input w-full" placeholder="例如 12345.67" />
           </label>
         </div>

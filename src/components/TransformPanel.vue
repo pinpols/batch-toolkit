@@ -268,10 +268,10 @@ async function runMerge() {
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              一键坏行剥离（.clean / .bad）
+              分离正常行与异常行
             </h2>
             <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              单趟流式拆分合法行与非法 UTF-8 / 错列行
+              自动挑出乱码或列数不对的行，分别保存为 .clean 和 .bad
             </p>
           </div>
           <UiButton
@@ -281,12 +281,12 @@ async function runMerge() {
             :disabled="busy || !filePath"
             @click="runClean"
           >
-            <Eraser class="h-3.5 w-3.5" /> 开始剥离
+            <Eraser class="h-3.5 w-3.5" /> 开始分离
           </UiButton>
         </div>
         <p class="text-xs leading-relaxed text-[var(--muted-foreground)]">
-          扫描当前文件并在同目录生成 <code class="text-[var(--foreground)]">.clean</code> 与
-          <code class="text-[var(--foreground)]">.bad</code> 文件，不修改原文件。
+          处理完成后会在同目录生成正常文件（<code class="text-[var(--foreground)]">.clean</code
+          >）和异常文件（<code class="text-[var(--foreground)]">.bad</code>），不会改动原文件。
         </p>
       </div>
       <div v-if="cleanReport" class="mt-3 flex flex-wrap gap-2 text-xs">
@@ -306,10 +306,10 @@ async function runMerge() {
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              去 BOM 与换行符规范化
+              清理文件头并统一换行
             </h2>
             <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              流式清除 UTF-8 BOM 并统一输出 LF / CRLF
+              去掉隐藏的 UTF-8 BOM 标记，并将换行统一为 LF 或 CRLF
             </p>
           </div>
           <UiButton
@@ -351,10 +351,10 @@ async function runMerge() {
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              大文件流式分片（Split）
+              大文件拆分
             </h2>
             <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              按行数切分为多个分片，可选复制表头与伴随 .chk
+              按指定行数把大文件拆成多个小文件，可自动带上表头和 .chk
             </p>
           </div>
           <UiButton
@@ -363,7 +363,7 @@ async function runMerge() {
             :disabled="busy || !filePath"
             @click="runSplit"
           >
-            <Scissors class="h-3.5 w-3.5" /> 开始分片
+            <Scissors class="h-3.5 w-3.5" /> 开始拆分
           </UiButton>
         </div>
         <div class="flex flex-wrap items-center gap-3 text-xs">
@@ -401,10 +401,10 @@ async function runMerge() {
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              多文件流式合并（Merge）
+              多文件合并
             </h2>
             <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              按顺序合并多个分片，自动去除重复表头并生成 .chk
+              将多个文件按顺序合并为一个，自动跳过重复表头并生成 .chk
             </p>
           </div>
           <UiButton
@@ -442,10 +442,10 @@ async function runMerge() {
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              多字符集流式转码（→ UTF-8）
+              文件编码转换（转为 UTF-8）
             </h2>
             <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              自动探测或指定 GB18030 / GBK / UTF-16 流式转为标准 UTF-8
+              将 GBK / GB18030 / UTF-16 等旧编码文件安全转为通用 UTF-8
             </p>
           </div>
           <UiButton
@@ -494,10 +494,10 @@ async function runMerge() {
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              Gzip 流式压缩 / 解压（.gz）
+              .gz 压缩与解压
             </h2>
             <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              恒定低内存流式压缩或解压大文件，可选自动伴随 .chk
+              直接压缩或解压大体积 .gz 文件，支持同步生成 .chk
             </p>
           </div>
           <div class="flex gap-1.5">

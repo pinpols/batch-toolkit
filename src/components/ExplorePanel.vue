@@ -197,7 +197,7 @@ watch(
             下一页 <ChevronRight class="h-3.5 w-3.5" />
           </UiButton>
           <UiButton size="sm" :disabled="!filePath" @click="loadTail">
-            <ArrowDownToLine class="h-3.5 w-3.5" /> 末尾 Tail
+            <ArrowDownToLine class="h-3.5 w-3.5" /> 跳到末尾
           </UiButton>
         </div>
 
@@ -242,7 +242,7 @@ watch(
       </div>
 
       <div v-if="viewMode === 'ruler'" class="mt-2.5 flex items-center gap-2 text-xs">
-        <span class="text-[var(--muted-foreground)]">定长列宽（逗号分隔）</span>
+        <span class="text-[var(--muted-foreground)]">每列宽度（用逗号隔开）</span>
         <input v-model="rulerWidthsRaw" class="ot-input w-48" placeholder="例如 12,10,10,16" />
       </div>
 
@@ -333,10 +333,10 @@ watch(
       >
         <div>
           <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-            流式关键词检索
+            全文内容搜索
           </h2>
           <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-            支持按整行或指定列流式搜索大文件并导出命中行
+            按关键字在整行或指定列中快速查找，并可将匹配行另存导出
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -347,7 +347,7 @@ watch(
             :disabled="busy || !filePath || !searchQuery.trim()"
             @click="runSearch(false)"
           >
-            <Search class="h-3.5 w-3.5" /> 检索
+            <Search class="h-3.5 w-3.5" /> 搜索
           </UiButton>
           <UiButton
             size="sm"
@@ -355,14 +355,14 @@ watch(
             :disabled="busy || !filePath || !searchQuery.trim()"
             @click="runSearch(true)"
           >
-            <Download class="h-3.5 w-3.5" /> 检索导出
+            <Download class="h-3.5 w-3.5" /> 搜索导出
           </UiButton>
         </div>
       </div>
 
       <div class="mb-3 flex flex-wrap items-end gap-3">
         <label class="flex min-w-48 flex-1 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>检索关键词</span>
+          <span>搜索关键词</span>
           <input
             v-model="searchQuery"
             class="ot-input w-full"
@@ -370,9 +370,9 @@ watch(
             @keyup.enter="runSearch(false)"
           />
         </label>
-        <label class="flex w-28 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>限定列（0 起）</span>
-          <input v-model="searchCol" class="ot-input w-full" placeholder="全行" />
+        <label class="flex w-32 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+          <span>仅查指定列（从 0 起）</span>
+          <input v-model="searchCol" class="ot-input w-full" placeholder="默认整行" />
         </label>
         <label class="inline-flex h-8 cursor-pointer items-center gap-1.5 text-xs">
           <input v-model="caseSensitive" type="checkbox" class="accent-[var(--primary)]" />

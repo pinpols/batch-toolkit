@@ -161,10 +161,10 @@ async function runMock() {
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              离线敏感字段脱敏
+              敏感信息脱敏
             </h2>
             <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              支持单趟多列组合脱敏，数据不出本机
+              本地一键隐藏姓名、手机号、银行卡等隐私内容，数据不上传
             </p>
           </div>
           <UiButton
@@ -174,7 +174,7 @@ async function runMock() {
             :disabled="busy || !filePath"
             @click="runMask"
           >
-            <Shield class="h-3.5 w-3.5" /> 执行脱敏
+            <Shield class="h-3.5 w-3.5" /> 开始脱敏
           </UiButton>
         </div>
 
@@ -252,10 +252,10 @@ async function runMock() {
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              仿真大文件造数 & 坏行注入
+              生成测试样本文件
             </h2>
             <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              流式生成测试样本，支持可控坏行注入与 .chk
+              快速生成指定行数的模拟数据，可选按比例插入异常行和 .chk
             </p>
           </div>
           <UiButton
@@ -287,7 +287,7 @@ async function runMock() {
             />
           </label>
           <label class="col-span-2 flex flex-col gap-1 text-[var(--muted-foreground)]">
-            <span>每 N 行注入坏行（0 表示不注入）</span>
+            <span>每隔多少行插入 1 条异常行（0 为不插入）</span>
             <input
               v-model.number="mockBadEvery"
               type="number"
