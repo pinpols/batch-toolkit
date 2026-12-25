@@ -140,64 +140,70 @@ onUnmounted(() => {
   <div
     class="flex h-screen select-none flex-col overflow-hidden bg-[var(--shell)] text-[var(--foreground)]"
   >
-    <!-- 统一 macOS 原生一体式顶栏（左侧留出红绿灯空间，全条可拖拽移动窗口） -->
-    <header
-      data-tauri-drag-region
-      class="flex h-10 shrink-0 items-center justify-between gap-3 pl-20 pr-3"
-    >
-      <div class="flex min-w-0 items-center gap-2">
+    <!-- 统一 macOS 原生一体式顶栏：高度 36px 对齐红绿灯中轴，面包屑左沿与主画布严格齐平 -->
+    <header data-tauri-drag-region class="flex h-9 shrink-0 items-center">
+      <div
+        data-tauri-drag-region
+        class="flex h-full shrink-0 items-center gap-1 pl-[76px] pr-2"
+        :class="sidebarOpen ? 'w-52' : 'w-auto'"
+      >
         <button
           type="button"
-          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
           :title="sidebarOpen ? '收起侧栏' : '展开侧栏'"
           :aria-label="sidebarOpen ? '收起侧栏' : '展开侧栏'"
           @click="sidebarOpen = !sidebarOpen"
         >
-          <PanelLeft class="h-4 w-4" />
+          <PanelLeft class="h-3.5 w-3.5" />
         </button>
 
         <button
           type="button"
           :disabled="busy"
-          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
           title="打开本地文件"
           aria-label="打开本地文件"
           @click="handlePickFile"
         >
-          <FolderOpen class="h-4 w-4" />
+          <FolderOpen class="h-3.5 w-3.5" />
         </button>
+      </div>
 
+      <div
+        data-tauri-drag-region
+        class="flex h-full min-w-0 flex-1 items-center justify-between gap-3 pl-2 pr-3"
+      >
         <div
           data-tauri-drag-region
-          class="flex min-w-0 items-center gap-1.5 text-xs text-[var(--muted-foreground)]"
+          class="flex min-w-0 items-center gap-1.5 text-xs leading-none text-[var(--muted-foreground)]"
         >
           <span class="font-medium text-[var(--foreground)]">OttoK</span>
           <span>/</span>
           <span class="truncate text-[var(--foreground)]">{{ activeTitle }}</span>
         </div>
-      </div>
 
-      <div class="flex min-w-0 items-center gap-2">
-        <div
-          v-if="filePath"
-          class="flex max-w-md items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--canvas)]/80 px-2.5 py-1 text-[11px]"
-        >
-          <FolderOpen class="h-3 w-3 shrink-0 text-[var(--primary)]" />
-          <span class="truncate font-mono text-[var(--foreground)]" :title="filePath">
-            {{ sniff?.fileName || filePath }}
-          </span>
-          <span v-if="sniff" class="shrink-0 font-mono tabular text-[var(--muted-foreground)]">
-            {{ formatBytes(sniff.byteSize) }}
-          </span>
-          <button
-            v-if="!busy"
-            type="button"
-            class="ml-0.5 inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-            title="关闭当前文件"
-            @click="clearFile"
+        <div class="flex min-w-0 items-center gap-2">
+          <div
+            v-if="filePath"
+            class="flex max-w-md items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5 text-[11px]"
           >
-            <X class="h-3 w-3" />
-          </button>
+            <FolderOpen class="h-3 w-3 shrink-0 text-[var(--primary)]" />
+            <span class="truncate font-mono text-[var(--foreground)]" :title="filePath">
+              {{ sniff?.fileName || filePath }}
+            </span>
+            <span v-if="sniff" class="shrink-0 font-mono tabular text-[var(--muted-foreground)]">
+              {{ formatBytes(sniff.byteSize) }}
+            </span>
+            <button
+              v-if="!busy"
+              type="button"
+              class="ml-0.5 inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+              title="关闭当前文件"
+              @click="clearFile"
+            >
+              <X class="h-3 w-3" />
+            </button>
+          </div>
         </div>
       </div>
     </header>
