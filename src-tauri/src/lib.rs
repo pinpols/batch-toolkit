@@ -1,3 +1,5 @@
+mod cli_installer;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -23,6 +25,10 @@ use batch_toolkit_core::{
     OttokSchemaContract, ProfileOptions, RecipeRunReport, ReconcileOptions, ReconcileReport,
     RulesValidateOptions, RulesValidateReport, SchemaValidateReport, SparseLineIndex, SplitOptions,
     SplitReport, TaskProgress, TranscodeOptions, TranscodeReport,
+};
+use cli_installer::{
+    get_cli_install_status, install_cli_to_path, uninstall_cli_from_path, CliInstallResult,
+    CliInstallStatus,
 };
 use tauri::ipc::Channel;
 use tauri::State;
@@ -653,6 +659,27 @@ async fn cmd_write_text_file(path: String, content: String) -> Result<(), String
 }
 
 #[tauri::command]
+async fn cmd_cli_install_status() -> Result<CliInstallStatus, String> {
+    tauri::async_runtime::spawn_blocking(get_cli_install_status)
+        .await
+        .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_install_cli() -> Result<CliInstallResult, String> {
+    tauri::async_runtime::spawn_blocking(install_cli_to_path)
+        .await
+        .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_uninstall_cli() -> Result<CliInstallResult, String> {
+    tauri::async_runtime::spawn_blocking(uninstall_cli_from_path)
+        .await
+        .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
 fn cmd_set_window_theme(window: tauri::WebviewWindow, mode: String) -> Result<(), String> {
     let target = match mode.as_str() {
         "light" => Some(tauri::Theme::Light),
@@ -701,6 +728,9 @@ pub fn run() {
             cmd_read_text_file,
             cmd_cancel_task,
             cmd_write_text_file,
+            cmd_cli_install_status,
+            cmd_install_cli,
+            cmd_uninstall_cli,
             cmd_set_window_theme,
         ])
         .run(tauri::generate_context!())

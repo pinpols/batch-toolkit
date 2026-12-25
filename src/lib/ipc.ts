@@ -7,6 +7,8 @@ import type {
   ChkManifest,
   ChkVerifyResult,
   CleanFileReport,
+  CliInstallResult,
+  CliInstallStatus,
   DirectoryChkVerifyReport,
   DirectoryInspectReport,
   EncodingDetectResult,
@@ -445,6 +447,18 @@ export async function readTextFile(path: string): Promise<string> {
 
 export async function writeTextFile(path: string, content: string): Promise<void> {
   return invoke<void>('cmd_write_text_file', { path, content })
+}
+
+export async function getCliInstallStatus(): Promise<CliInstallStatus> {
+  return invoke<CliInstallStatus>('cmd_cli_install_status')
+}
+
+export async function installCli(): Promise<CliInstallResult> {
+  return invoke<CliInstallResult>('cmd_install_cli')
+}
+
+export async function uninstallCli(): Promise<CliInstallResult> {
+  return invoke<CliInstallResult>('cmd_uninstall_cli')
 }
 
 export async function syncWindowTheme(mode: 'system' | 'light' | 'dark'): Promise<void> {

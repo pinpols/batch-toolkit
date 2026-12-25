@@ -556,3 +556,19 @@ export interface RecipeRunReport {
   stepResults: RecipeStepResult[]
   elapsedMs: number
 }
+
+export interface CliInstallStatus {
+  platform: string
+  targetDir: string
+  targetBin: string
+  installed: boolean
+  inPath: boolean
+  sourceFound: boolean
+}
+
+export interface CliInstallResult {
+  installed: boolean
+  targetBin: string
+  pathUpdated: boolean
+  message: string
+}
