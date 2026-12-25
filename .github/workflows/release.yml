@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   build-tauri:
+    name: Desktop (${{ matrix.platform }} ${{ matrix.args }})
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +29,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
@@ -37,14 +39,80 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - run: npm ci
-      - run: cargo test -p batch-toolkit-core -p batch-toolkit-cli
+      - run: npm run check:fe
+      - run: cargo test --workspace
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: 'Batch Toolkit ${{ github.ref_name }}'
-          releaseBody: '纯离线大文件预检、.chk 校验与预览工具（macOS / Windows / Linux）。'
+          releaseName: 'OttoK ${{ github.ref_name }}'
+          releaseBody: |
+            ## OttoK ${{ github.ref_name }}
+            纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（macOS / Windows / Linux 桌面端 + `ottok` 命令行），免装任何语言运行时。
+
+            ### macOS 安装与首次打开提示
+            1. 下载对应芯片安装包（Apple Silicon 选 `aarch64.dmg`，Intel 选 `x64.dmg`），双击拖入「应用程序」。
+            2. 如首次打开提示「无法验证开发者 / 已损坏」，在终端复制执行一次即可：
+            ```bash
+            xattr -cr /Applications/OttoK.app
+            ```
+
+            ### Windows 安装与首次打开提示
+            1. 下载 `OttoK_*_x64-setup.exe`（简体中文向导，支持自定义安装目录）。
+            2. 如需一键自动选盘安装（有 D 盘装 `D:\OttoK`，无 D 盘自动装 `C:\OttoK`），在安装包所在目录运行：
+            ```powershell
+            $dir = if (Test-Path "D:\") { "D:\OttoK" } else { "C:\OttoK" }; Start-Process .\OttoK_*_x64-setup.exe -ArgumentList "/S /D=$dir" -Wait
+            ```
+            3. 如首次运行弹出 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」。
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  build-cli:
+    name: CLI (${{ matrix.target }})
+    needs: build-tauri
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            ext: tar.gz
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+            ext: tar.gz
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            ext: tar.gz
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: zip
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release -p batch-toolkit-cli --target ${{ matrix.target }}
+      - name: Package CLI (Unix)
+        if: matrix.ext == 'tar.gz'
+        shell: bash
+        run: |
+          ASSET="ottok-${{ github.ref_name }}-${{ matrix.target }}.tar.gz"
+          tar -czf "$ASSET" -C "target/${{ matrix.target }}/release" ottok
+          shasum -a 256 "$ASSET" > "$ASSET.sha256"
+      - name: Package CLI (Windows)
+        if: matrix.ext == 'zip'
+        shell: pwsh
+        run: |
+          $asset = "ottok-${{ github.ref_name }}-${{ matrix.target }}.zip"
+          Compress-Archive -Path "target/${{ matrix.target }}/release/ottok.exe" -DestinationPath $asset
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
+          "$hash  $asset" | Out-File -Encoding ascii "$asset.sha256"
+      - name: Upload CLI assets to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          gh release upload "${{ github.ref_name }}" ottok-* --clobber

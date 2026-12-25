@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "[pre-commit] Checking engineering standards & redlines..."
+npm run check:standards
+
+echo "[pre-commit] Checking Rust formatting..."
+cargo fmt --all -- --check
+cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+
+echo "[pre-commit] Checking Frontend formatting, lint, and types..."
+npm run format:check
+npm run lint
+npm run typecheck

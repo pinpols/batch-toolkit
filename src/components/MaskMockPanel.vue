@@ -1,0 +1,324 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { Download, Plus, Shield, Sparkles, Trash2 } from 'lucide-vue-next'
+
+import UiBadge from '@/components/ui/UiBadge.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+import { deriveSiblingPath, formatBytes } from '@/lib/format'
+import { createTaskId, generateMockFile, maskFile, pickSavePath, writeTextFile } from '@/lib/ipc'
+import type {
+  ColumnMaskRule,
+  MaskReport,
+  MockFormat,
+  MockGenerateReport,
+  TaskProgress,
+} from '@/types/toolkit'
+
+const props = defineProps<{
+  filePath: string
+  delimiter: string
+  busy: boolean
+}>()
+
+const emit = defineEmits<{
+  taskStart: [taskId: string, label: string]
+  taskProgress: [progress: TaskProgress]
+  taskEnd: []
+  notify: [kind: 'info' | 'error', message: string]
+}>()
+
+// 离线脱敏多列规则
+const maskRules = ref<ColumnMaskRule[]>([
+  { columnIndex: 2, strategy: 'NAME' },
+  { columnIndex: 3, strategy: 'PHONE' },
+  { columnIndex: 4, strategy: 'BANK_CARD' },
+])
+const maskGenChk = ref(true)
+const maskReport = ref<MaskReport | null>(null)
+
+// 仿真造数参数
+const mockFormat = ref<MockFormat>('CSV')
+const mockRows = ref(10000)
+const mockBadEvery = ref(0)
+const mockGenChk = ref(true)
+const mockReport = ref<MockGenerateReport | null>(null)
+
+function addMaskRule() {
+  const nextCol =
+    maskRules.value.length > 0 ? maskRules.value[maskRules.value.length - 1].columnIndex + 1 : 0
+  maskRules.value.push({ columnIndex: nextCol, strategy: 'REDACT' })
+}
+
+function removeMaskRule(index: number) {
+  if (maskRules.value.length <= 1) return
+  maskRules.value.splice(index, 1)
+}
+
+async function exportMaskAuditReport() {
+  if (!maskReport.value) return
+  const target = await pickSavePath('mask-audit-report.md')
+  if (!target) return
+  const rulesText = maskRules.value
+    .map((r) => `- 列 \`${r.columnIndex}\` → \`${r.strategy}\``)
+    .join('\n')
+  const md = [
+    '# OttoK 离线脱敏合规审计摘要',
+    '',
+    `- 脱敏时间：${new Date().toISOString()}`,
+    `- 源文件：\`${props.filePath}\``,
+    `- 脱敏产物：\`${maskReport.value.outputPath}\``,
+    `- 伴随 .chk：\`${maskReport.value.chkPath ?? '未生成'}\``,
+    `- 总处理行数：${maskReport.value.totalLines.toLocaleString()}`,
+    `- 已脱敏单元格：${maskReport.value.maskedCells.toLocaleString()}`,
+    '',
+    '## 应用的脱敏规则',
+    rulesText,
+  ].join('\n')
+  try {
+    await writeTextFile(target, md)
+    emit('notify', 'info', `脱敏合规审计报告已导出至：${target}`)
+  } catch (e) {
+    emit('notify', 'error', String(e))
+  }
+}
+
+async function runMask() {
+  if (!props.filePath || props.busy || maskRules.value.length === 0) return
+  const out = await pickSavePath(deriveSiblingPath(props.filePath, 'masked'))
+  if (!out) return
+  const taskId = createTaskId('mask')
+  emit('taskStart', taskId, '正在流式执行多列敏感字段离线脱敏…')
+  try {
+    maskReport.value = await maskFile(
+      taskId,
+      props.filePath,
+      {
+        outputPath: out,
+        delimiter: props.delimiter ? props.delimiter[0] : ',',
+        csvQuoted: true,
+        hasHeader: true,
+        rules: maskRules.value.map((r) => ({
+          columnIndex: Math.max(0, Number(r.columnIndex) || 0),
+          strategy: r.strategy,
+        })),
+        generateChk: maskGenChk.value,
+      },
+      (p) => emit('taskProgress', p),
+    )
+    emit(
+      'notify',
+      'info',
+      `脱敏完成：已脱敏 ${maskReport.value.maskedCells.toLocaleString()} 个单元格 → ${maskReport.value.outputPath}`,
+    )
+  } catch (e) {
+    emit('notify', 'error', String(e))
+  } finally {
+    emit('taskEnd')
+  }
+}
+
+async function runMock() {
+  if (props.busy) return
+  const defaultName = mockFormat.value === 'CSV' ? 'mock_orders.csv' : 'mock_orders.dat'
+  const out = await pickSavePath(defaultName)
+  if (!out) return
+  const taskId = createTaskId('mock')
+  emit('taskStart', taskId, `正在流式生成 ${mockRows.value.toLocaleString()} 行仿真测试文件…`)
+  try {
+    mockReport.value = await generateMockFile(
+      taskId,
+      {
+        outputPath: out,
+        format: mockFormat.value,
+        rowCount: Math.max(1, Number(mockRows.value) || 1000),
+        delimiter: props.delimiter ? props.delimiter[0] : ',',
+        badRowEvery: Math.max(0, Number(mockBadEvery.value) || 0),
+        generateChk: mockGenChk.value,
+      },
+      (p) => emit('taskProgress', p),
+    )
+    emit(
+      'notify',
+      'info',
+      `仿真文件已生成：${formatBytes(mockReport.value.byteSize)}（共 ${mockReport.value.totalLines.toLocaleString()} 行）`,
+    )
+  } catch (e) {
+    emit('notify', 'error', String(e))
+  } finally {
+    emit('taskEnd')
+  }
+}
+</script>
+
+<template>
+  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <section
+      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+    >
+      <div>
+        <div
+          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+        >
+          <div class="min-w-0">
+            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+              敏感信息脱敏
+            </h2>
+            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+              本地一键隐藏姓名、手机号、银行卡等隐私内容，数据不上传
+            </p>
+          </div>
+          <UiButton
+            variant="primary"
+            size="sm"
+            class="w-28 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath"
+            @click="runMask"
+          >
+            <Shield class="h-3.5 w-3.5" /> 开始脱敏
+          </UiButton>
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <div
+            v-for="(rule, idx) in maskRules"
+            :key="idx"
+            class="grid grid-cols-[1.5rem_4.5rem_1fr_1.75rem] items-center gap-2 text-xs"
+          >
+            <span class="text-[var(--muted-foreground)]">列</span>
+            <input
+              v-model.number="rule.columnIndex"
+              type="number"
+              min="0"
+              class="ot-input w-full tabular"
+            />
+            <select v-model="rule.strategy" class="ot-select w-full">
+              <option value="NAME">姓名 (张*)</option>
+              <option value="PHONE">手机号 (138****5678)</option>
+              <option value="BANK_CARD">银行卡 (6222 **** **** 7890)</option>
+              <option value="ID_CARD">身份证 (1101**********1234)</option>
+              <option value="EMAIL">邮箱 (a***@domain.com)</option>
+              <option value="HASH_SHA256">SHA-256 哈希</option>
+              <option value="REDACT">全遮蔽 (***)</option>
+            </select>
+            <button
+              type="button"
+              class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--destructive)] disabled:opacity-30"
+              :disabled="maskRules.length <= 1"
+              title="删除规则"
+              @click="removeMaskRule(idx)"
+            >
+              <Trash2 class="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div
+          class="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)]/50 pt-3 text-xs"
+        >
+          <UiButton size="sm" variant="ghost" @click="addMaskRule">
+            <Plus class="h-3.5 w-3.5" /> 添加脱敏列
+          </UiButton>
+          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+            <input v-model="maskGenChk" type="checkbox" class="accent-[var(--primary)]" />
+            <span>同时生成 .chk</span>
+          </label>
+        </div>
+
+        <div
+          v-if="maskReport"
+          class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div class="flex min-w-0 items-center gap-2">
+            <UiBadge tone="success">脱敏 {{ maskReport.maskedCells.toLocaleString() }} 处</UiBadge>
+            <span class="truncate font-mono text-[11px] text-[var(--muted-foreground)]">
+              {{ maskReport.outputPath }}
+            </span>
+          </div>
+          <UiButton size="sm" variant="ghost" @click="exportMaskAuditReport">
+            <Download class="h-3.5 w-3.5" /> 导出审计报告
+          </UiButton>
+        </div>
+      </div>
+    </section>
+
+    <section
+      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+    >
+      <div>
+        <div
+          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+        >
+          <div class="min-w-0">
+            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+              生成测试样本文件
+            </h2>
+            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+              快速生成指定行数的模拟数据，可选按比例插入异常行和 .chk
+            </p>
+          </div>
+          <UiButton
+            variant="primary"
+            size="sm"
+            class="w-28 shrink-0 whitespace-nowrap"
+            :disabled="busy"
+            @click="runMock"
+          >
+            <Sparkles class="h-3.5 w-3.5" /> 生成样本
+          </UiButton>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 text-xs">
+          <label class="flex flex-col gap-1 text-[var(--muted-foreground)]">
+            <span>输出格式</span>
+            <select v-model="mockFormat" class="ot-select w-full">
+              <option value="CSV">CSV</option>
+              <option value="FIXED_WIDTH">定长 (48B)</option>
+            </select>
+          </label>
+          <label class="flex flex-col gap-1 text-[var(--muted-foreground)]">
+            <span>生成行数</span>
+            <input
+              v-model.number="mockRows"
+              type="number"
+              min="1"
+              class="ot-input w-full tabular"
+            />
+          </label>
+          <label class="col-span-2 flex flex-col gap-1 text-[var(--muted-foreground)]">
+            <span>每隔多少行插入 1 条异常行（0 为不插入）</span>
+            <input
+              v-model.number="mockBadEvery"
+              type="number"
+              min="0"
+              class="ot-input w-full tabular"
+            />
+          </label>
+        </div>
+      </div>
+
+      <div>
+        <div
+          class="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)]/50 pt-3 text-xs"
+        >
+          <div class="flex items-center gap-1">
+            <UiButton size="sm" variant="ghost" @click="mockRows = 10000">1 万行</UiButton>
+            <UiButton size="sm" variant="ghost" @click="mockRows = 100000">10 万行</UiButton>
+          </div>
+          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+            <input v-model="mockGenChk" type="checkbox" class="accent-[var(--primary)]" />
+            <span>附带生成 .chk</span>
+          </label>
+        </div>
+
+        <div v-if="mockReport" class="mt-2.5 flex flex-wrap gap-2 text-xs">
+          <UiBadge tone="success">{{ formatBytes(mockReport.byteSize) }}</UiBadge>
+          <UiBadge v-if="mockReport.injectedBadLines > 0" tone="warning">
+            注入坏行 {{ mockReport.injectedBadLines }}
+          </UiBadge>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
