@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { Check, Copy, HelpCircle, Terminal, X } from 'lucide-vue-next'
+import { ref, watch } from 'vue'
+import { Check, Copy, Download, HelpCircle, Terminal, Trash2, X } from 'lucide-vue-next'
 
-defineProps<{
+import UiBadge from '@/components/ui/UiBadge.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+import { getCliInstallStatus, installCli, uninstallCli } from '@/lib/ipc'
+import type { CliInstallStatus } from '@/types/toolkit'
+
+const props = defineProps<{
   open: boolean
 }>()
 
@@ -11,6 +16,57 @@ const emit = defineEmits<{
 }>()
 
 const copiedId = ref<string | null>(null)
+const cliStatus = ref<CliInstallStatus | null>(null)
+const cliBusy = ref(false)
+const cliFeedback = ref<{ kind: 'info' | 'error'; text: string } | null>(null)
+
+async function refreshCliStatus() {
+  try {
+    cliStatus.value = await getCliInstallStatus()
+  } catch {
+    cliStatus.value = null
+  }
+}
+
+async function handleInstallCli() {
+  if (cliBusy.value) return
+  cliBusy.value = true
+  cliFeedback.value = null
+  try {
+    const res = await installCli()
+    cliFeedback.value = { kind: 'info', text: res.message }
+    await refreshCliStatus()
+  } catch (e) {
+    cliFeedback.value = { kind: 'error', text: String(e) }
+  } finally {
+    cliBusy.value = false
+  }
+}
+
+async function handleUninstallCli() {
+  if (cliBusy.value) return
+  cliBusy.value = true
+  cliFeedback.value = null
+  try {
+    const res = await uninstallCli()
+    cliFeedback.value = { kind: 'info', text: res.message }
+    await refreshCliStatus()
+  } catch (e) {
+    cliFeedback.value = { kind: 'error', text: String(e) }
+  } finally {
+    cliBusy.value = false
+  }
+}
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (isOpen) {
+      cliFeedback.value = null
+      void refreshCliStatus()
+    }
+  },
+)
 
 const COPYABLE_COMMANDS = [
   {
@@ -69,14 +125,14 @@ async function copyCmd(id: string, cmd: string) {
       @mousedown.self="emit('close')"
     >
       <div
-        class="w-full max-w-lg overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl"
+        class="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl"
       >
         <div
           class="flex items-center justify-between border-b border-[var(--border)] px-4 py-3 text-xs"
         >
           <div class="flex items-center gap-2 font-semibold text-[var(--foreground)]">
             <HelpCircle class="h-4 w-4 text-[var(--primary)]" />
-            <span>使用提示与常用命令</span>
+            <span>使用提示与命令行安装</span>
           </div>
           <button
             type="button"
@@ -89,6 +145,61 @@ async function copyCmd(id: string, cmd: string) {
         </div>
 
         <div class="flex flex-col gap-4 p-4">
+          <!-- 可选：在界面一键安装/卸载 ottok 命令行并自动配置当前用户 PATH -->
+          <div class="ot-tile flex flex-col gap-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 text-xs font-medium text-[var(--foreground)]">
+                <Terminal class="h-3.5 w-3.5 text-[var(--primary)]" />
+                <span>命令行工具 ottok（可选安装）</span>
+                <UiBadge v-if="cliStatus" :tone="cliStatus.installed ? 'success' : 'neutral'">
+                  {{ cliStatus.installed ? '已安装' : '未安装' }}
+                </UiBadge>
+              </div>
+              <div class="flex gap-1.5">
+                <UiButton
+                  v-if="cliStatus && !cliStatus.installed"
+                  variant="primary"
+                  size="sm"
+                  :disabled="cliBusy || !cliStatus.sourceFound"
+                  @click="handleInstallCli"
+                >
+                  <Download class="h-3.5 w-3.5" /> 安装到 PATH
+                </UiButton>
+                <UiButton
+                  v-else-if="cliStatus?.installed"
+                  variant="secondary"
+                  size="sm"
+                  :disabled="cliBusy"
+                  @click="handleUninstallCli"
+                >
+                  <Trash2 class="h-3.5 w-3.5" /> 卸载命令行
+                </UiButton>
+              </div>
+            </div>
+            <p class="text-[11px] text-[var(--muted-foreground)]">
+              <template v-if="cliStatus">
+                目标路径：<code class="font-mono text-[var(--foreground)]">{{
+                  cliStatus.targetDir
+                }}</code
+                >（仅修改当前用户 PATH，Windows 优先 D 盘、无 D 盘自动选 C 盘，可随时一键卸载）
+              </template>
+              <template v-else>
+                在桌面端运行可一键将 ottok 安装到用户 PATH，无需手动配置环境变量。
+              </template>
+            </p>
+            <div
+              v-if="cliFeedback"
+              class="rounded-md px-2.5 py-1.5 text-[11px]"
+              :class="
+                cliFeedback.kind === 'error'
+                  ? 'bg-[var(--destructive)]/12 text-[var(--destructive)]'
+                  : 'bg-[var(--success)]/12 text-[var(--success)]'
+              "
+            >
+              {{ cliFeedback.text }}
+            </div>
+          </div>
+
           <div>
             <div class="mb-2 text-[11px] font-semibold text-[var(--muted-foreground)]">
               常用快捷键
