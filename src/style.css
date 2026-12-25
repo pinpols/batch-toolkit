@@ -4,34 +4,34 @@
 
 :root {
   color-scheme: light;
-  --shell: #eceef2;
+  --shell: #eef0f4;
   --canvas: #f7f8fa;
-  --background: #eceef2;
-  --foreground: #111827;
+  --background: #eef0f4;
+  --foreground: #1a1f2c;
   --card: #ffffff;
-  --muted: #e6e9ef;
-  --muted-foreground: #5c6370;
-  --border: #dfe3eb;
-  --primary: #0071e3;
-  --success: #15803d;
-  --warning: #b45309;
-  --destructive: #dc2626;
+  --muted: #eaedf2;
+  --muted-foreground: #646c7a;
+  --border: #e1e5ed;
+  --primary: #2568be;
+  --success: #1b7f46;
+  --warning: #b25e09;
+  --destructive: #c93636;
 }
 
 .dark {
   color-scheme: dark;
-  --shell: #111215;
-  --canvas: #0b0c0e;
-  --background: #111215;
-  --foreground: #f3f4f6;
-  --card: #16181d;
-  --muted: #1f222a;
-  --muted-foreground: #9ca3af;
-  --border: #262932;
-  --primary: #2f8cff;
-  --success: #22c55e;
-  --warning: #f59e0b;
-  --destructive: #f87171;
+  --shell: #131519;
+  --canvas: #0f1014;
+  --background: #131519;
+  --foreground: #e5e7eb;
+  --card: #17191f;
+  --muted: #20232b;
+  --muted-foreground: #8c93a0;
+  --border: #262a33;
+  --primary: #4d86cc;
+  --success: #34a867;
+  --warning: #d4942a;
+  --destructive: #d96464;
 }
 
 body {
@@ -77,7 +77,7 @@ input::placeholder {
 
 /* 统一桌面端卡片质感与克制交互反馈（零位移，靠描边与柔和阴影建立层级） */
 main section {
-  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 5%);
   transition:
     border-color 160ms ease,
     box-shadow 160ms ease,
@@ -85,11 +85,44 @@ main section {
 }
 
 .dark main section {
-  box-shadow: 0 1px 3px rgb(0 0 0 / 28%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 4%),
+    0 1px 3px rgb(0 0 0 / 32%);
 }
 
 main section:hover {
-  border-color: color-mix(in srgb, var(--primary) 28%, var(--border));
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+}
+
+/* 统一卡片内部控件（输入框 / 下拉框 / 内嵌指标格）视觉规范 */
+.ot-input,
+.ot-select {
+  height: 2rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border);
+  background-color: color-mix(in srgb, var(--canvas) 75%, transparent);
+  padding: 0 0.625rem;
+  font-family:
+    'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  color: var(--foreground);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.ot-input:focus-visible,
+.ot-select:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent);
+}
+
+.ot-tile {
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background-color: color-mix(in srgb, var(--canvas) 65%, transparent);
+  padding: 0.75rem;
 }
 
 /* 模块切换与通知轻盈过渡（Apple HIG 克制动效，减弱动态效果模式下自动禁用） */

@@ -81,73 +81,84 @@ async function runReconcile(withExport = false) {
 <template>
   <div class="flex flex-col gap-4">
     <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+      <div
+        class="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+      >
+        <div>
+          <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+            双文件离线对账
+          </h2>
+          <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+            左侧默认使用当前已选文件，流式对比主键增删与同键内容差异
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <UiButton
+            variant="primary"
+            size="sm"
+            class="w-24 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath || !rightPath.trim()"
+            @click="runReconcile(false)"
+          >
+            <GitCompareArrows class="h-3.5 w-3.5" /> 开始对账
+          </UiButton>
+          <UiButton
+            size="sm"
+            class="w-24 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath || !rightPath.trim()"
+            @click="runReconcile(true)"
+          >
+            <Download class="h-3.5 w-3.5" /> 导出差异
+          </UiButton>
+        </div>
+      </div>
+
       <div class="flex flex-wrap items-end gap-3">
         <label class="flex min-w-60 flex-1 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>右侧对比文件（左侧默认使用当前已选文件）</span>
+          <span>右侧对比文件</span>
           <div class="flex gap-2">
             <input
               v-model="rightPath"
-              class="flex-1 rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+              class="ot-input flex-1"
               placeholder="选择或粘贴右侧文件绝对路径"
             />
-            <UiButton size="sm" @click="pickRightFile">
+            <UiButton size="sm" class="shrink-0" @click="pickRightFile">
               <FolderOpen class="h-3.5 w-3.5" /> 选择
             </UiButton>
           </div>
         </label>
         <label class="flex w-28 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
           <span>主键列（0 起）</span>
-          <input
-            v-model="keyColumn"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            placeholder="留空整行比"
-          />
+          <input v-model="keyColumn" class="ot-input" placeholder="留空整行比" />
         </label>
         <label class="inline-flex h-8 cursor-pointer items-center gap-1.5 text-xs">
           <input v-model="skipHeader" type="checkbox" class="accent-[var(--primary)]" />
           <span>跳过首行表头</span>
         </label>
-        <UiButton
-          variant="primary"
-          size="sm"
-          class="w-24 shrink-0 whitespace-nowrap"
-          :disabled="busy || !filePath || !rightPath.trim()"
-          @click="runReconcile(false)"
-        >
-          <GitCompareArrows class="h-3.5 w-3.5" /> 开始对账
-        </UiButton>
-        <UiButton
-          size="sm"
-          class="w-24 shrink-0 whitespace-nowrap"
-          :disabled="busy || !filePath || !rightPath.trim()"
-          @click="runReconcile(true)"
-        >
-          <Download class="h-3.5 w-3.5" /> 导出差异
-        </UiButton>
       </div>
     </section>
 
     <section v-if="report" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div class="rounded-lg bg-[var(--muted)] p-3">
+        <div class="ot-tile">
           <div class="text-[11px] text-[var(--muted-foreground)]">完全一致</div>
           <div class="mt-1 font-mono text-base font-semibold tabular text-[var(--success)]">
             {{ report.matchedCount.toLocaleString() }}
           </div>
         </div>
-        <div class="rounded-lg bg-[var(--muted)] p-3">
+        <div class="ot-tile">
           <div class="text-[11px] text-[var(--muted-foreground)]">仅左侧存在</div>
           <div class="mt-1 font-mono text-base font-semibold tabular text-[var(--warning)]">
             {{ report.leftOnlyCount.toLocaleString() }}
           </div>
         </div>
-        <div class="rounded-lg bg-[var(--muted)] p-3">
+        <div class="ot-tile">
           <div class="text-[11px] text-[var(--muted-foreground)]">仅右侧存在</div>
           <div class="mt-1 font-mono text-base font-semibold tabular text-[var(--warning)]">
             {{ report.rightOnlyCount.toLocaleString() }}
           </div>
         </div>
-        <div class="rounded-lg bg-[var(--muted)] p-3">
+        <div class="ot-tile">
           <div class="text-[11px] text-[var(--muted-foreground)]">同键内容差异</div>
           <div class="mt-1 font-mono text-base font-semibold tabular text-[var(--destructive)]">
             {{ report.mismatchCount.toLocaleString() }}

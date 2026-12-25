@@ -141,12 +141,7 @@ watch(
         <div class="flex flex-wrap items-center gap-2">
           <label class="inline-flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
             <span>起始行</span>
-            <input
-              v-model.number="startLine"
-              type="number"
-              min="1"
-              class="w-24 rounded-lg border border-[var(--border)] bg-transparent px-2 py-1 font-mono text-xs tabular text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            />
+            <input v-model.number="startLine" type="number" min="1" class="ot-input w-24 tabular" />
           </label>
           <UiButton size="sm" :disabled="!filePath" @click="loadPage(startLine, null)">
             跳转
@@ -251,43 +246,56 @@ watch(
     </section>
 
     <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-3 flex flex-wrap items-end gap-2">
+      <div
+        class="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+      >
+        <div>
+          <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+            流式关键词检索
+          </h2>
+          <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+            支持按整行或指定列流式搜索大文件并导出命中行
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <UiButton
+            variant="primary"
+            size="sm"
+            class="w-24 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath || !searchQuery.trim()"
+            @click="runSearch(false)"
+          >
+            <Search class="h-3.5 w-3.5" /> 检索
+          </UiButton>
+          <UiButton
+            size="sm"
+            class="w-24 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath || !searchQuery.trim()"
+            @click="runSearch(true)"
+          >
+            <Download class="h-3.5 w-3.5" /> 检索导出
+          </UiButton>
+        </div>
+      </div>
+
+      <div class="mb-3 flex flex-wrap items-end gap-3">
         <label class="flex min-w-48 flex-1 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>流式检索关键词</span>
+          <span>检索关键词</span>
           <input
             v-model="searchQuery"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+            class="ot-input w-full"
             placeholder="输入订单号 / 卡号 / 关键字"
             @keyup.enter="runSearch(false)"
           />
         </label>
         <label class="flex w-28 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
           <span>限定列（0 起）</span>
-          <input
-            v-model="searchCol"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            placeholder="全行"
-          />
+          <input v-model="searchCol" class="ot-input w-full" placeholder="全行" />
         </label>
         <label class="inline-flex h-8 cursor-pointer items-center gap-1.5 text-xs">
           <input v-model="caseSensitive" type="checkbox" class="accent-[var(--primary)]" />
           <span>区分大小写</span>
         </label>
-        <UiButton
-          variant="primary"
-          size="sm"
-          :disabled="busy || !filePath || !searchQuery.trim()"
-          @click="runSearch(false)"
-        >
-          <Search class="h-3.5 w-3.5" /> 检索
-        </UiButton>
-        <UiButton
-          size="sm"
-          :disabled="busy || !filePath || !searchQuery.trim()"
-          @click="runSearch(true)"
-        >
-          <Download class="h-3.5 w-3.5" /> 检索并导出
-        </UiButton>
       </div>
 
       <div v-if="searchReport" class="flex flex-col gap-2">

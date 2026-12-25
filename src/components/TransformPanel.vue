@@ -176,21 +176,33 @@ async function runMerge() {
     <section
       class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
     >
-      <div class="mb-2.5 flex items-center justify-between gap-3">
-        <h2 class="text-[13px] font-semibold tracking-tight">一键坏行剥离（.clean / .bad）</h2>
-        <UiButton
-          variant="primary"
-          size="sm"
-          class="w-28 shrink-0 whitespace-nowrap"
-          :disabled="busy || !filePath"
-          @click="runClean"
+      <div>
+        <div
+          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
-          <Eraser class="h-3.5 w-3.5" /> 开始剥离
-        </UiButton>
+          <div class="min-w-0">
+            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+              一键坏行剥离（.clean / .bad）
+            </h2>
+            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+              单趟流式拆分合法行与非法 UTF-8 / 错列行
+            </p>
+          </div>
+          <UiButton
+            variant="primary"
+            size="sm"
+            class="w-28 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath"
+            @click="runClean"
+          >
+            <Eraser class="h-3.5 w-3.5" /> 开始剥离
+          </UiButton>
+        </div>
+        <p class="text-xs leading-relaxed text-[var(--muted-foreground)]">
+          扫描当前文件并在同目录生成 <code class="text-[var(--foreground)]">.clean</code> 与
+          <code class="text-[var(--foreground)]">.bad</code> 文件，不修改原文件。
+        </p>
       </div>
-      <p class="text-xs leading-relaxed text-[var(--muted-foreground)]">
-        单趟流式扫描当前文件，将合法行与非法 UTF-8 / 错列行分别输出到同目录 .clean 与 .bad 文件。
-      </p>
       <div v-if="cleanReport" class="mt-3 flex flex-wrap gap-2 text-xs">
         <UiBadge tone="success">合法 {{ cleanReport.cleanLines.toLocaleString() }} 行</UiBadge>
         <UiBadge :tone="cleanReport.badLines > 0 ? 'destructive' : 'neutral'">
@@ -202,32 +214,40 @@ async function runMerge() {
     <section
       class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
     >
-      <div class="mb-2.5 flex items-center justify-between gap-3">
-        <h2 class="text-[13px] font-semibold tracking-tight">去 BOM 与换行符规范化</h2>
-        <UiButton
-          size="sm"
-          class="w-28 shrink-0 whitespace-nowrap"
-          :disabled="busy || !filePath"
-          @click="runNormalize"
+      <div>
+        <div
+          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
-          <FileSliders class="h-3.5 w-3.5" /> 执行转换
-        </UiButton>
-      </div>
-      <div class="mt-2 flex flex-wrap items-center gap-3 text-xs">
-        <label class="inline-flex items-center gap-1.5">
-          <span class="text-[var(--muted-foreground)]">目标换行</span>
-          <select
-            v-model="targetEol"
-            class="rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 py-1 font-mono text-xs"
+          <div class="min-w-0">
+            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+              去 BOM 与换行符规范化
+            </h2>
+            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+              流式清除 UTF-8 BOM 并统一输出 LF / CRLF
+            </p>
+          </div>
+          <UiButton
+            size="sm"
+            class="w-28 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath"
+            @click="runNormalize"
           >
-            <option value="LF">LF (\n)</option>
-            <option value="CRLF">CRLF (\r\n)</option>
-          </select>
-        </label>
-        <label class="inline-flex cursor-pointer items-center gap-1.5">
-          <input v-model="stripBom" type="checkbox" class="accent-[var(--primary)]" />
-          <span>去除 UTF-8 BOM</span>
-        </label>
+            <FileSliders class="h-3.5 w-3.5" /> 执行转换
+          </UiButton>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 text-xs">
+          <label class="inline-flex items-center gap-2">
+            <span class="text-[var(--muted-foreground)]">目标换行</span>
+            <select v-model="targetEol" class="ot-select">
+              <option value="LF">LF (\n)</option>
+              <option value="CRLF">CRLF (\r\n)</option>
+            </select>
+          </label>
+          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+            <input v-model="stripBom" type="checkbox" class="accent-[var(--primary)]" />
+            <span>去除 UTF-8 BOM</span>
+          </label>
+        </div>
       </div>
       <div v-if="normalizeReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
         已写出 {{ normalizeReport.totalLines.toLocaleString() }} 行（{{
@@ -239,35 +259,46 @@ async function runMerge() {
     <section
       class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
     >
-      <div class="mb-2.5 flex items-center justify-between gap-3">
-        <h2 class="text-[13px] font-semibold tracking-tight">大文件流式分片（Split）</h2>
-        <UiButton
-          size="sm"
-          class="w-28 shrink-0 whitespace-nowrap"
-          :disabled="busy || !filePath"
-          @click="runSplit"
+      <div>
+        <div
+          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
-          <Scissors class="h-3.5 w-3.5" /> 开始分片
-        </UiButton>
-      </div>
-      <div class="mt-2 flex flex-wrap items-center gap-3 text-xs">
-        <label class="inline-flex items-center gap-1.5">
-          <span class="text-[var(--muted-foreground)]">每片行数</span>
-          <input
-            v-model.number="splitMaxLines"
-            type="number"
-            min="1"
-            class="w-28 rounded-lg border border-[var(--border)] bg-transparent px-2 py-1 font-mono text-xs tabular"
-          />
-        </label>
-        <label class="inline-flex cursor-pointer items-center gap-1.5">
-          <input v-model="splitPreserveHeader" type="checkbox" class="accent-[var(--primary)]" />
-          <span>保留表头</span>
-        </label>
-        <label class="inline-flex cursor-pointer items-center gap-1.5">
-          <input v-model="splitGenChk" type="checkbox" class="accent-[var(--primary)]" />
-          <span>自动生成 .chk</span>
-        </label>
+          <div class="min-w-0">
+            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+              大文件流式分片（Split）
+            </h2>
+            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+              按行数切分为多个分片，可选复制表头与伴随 .chk
+            </p>
+          </div>
+          <UiButton
+            size="sm"
+            class="w-28 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath"
+            @click="runSplit"
+          >
+            <Scissors class="h-3.5 w-3.5" /> 开始分片
+          </UiButton>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 text-xs">
+          <label class="inline-flex items-center gap-2">
+            <span class="text-[var(--muted-foreground)]">每片行数</span>
+            <input
+              v-model.number="splitMaxLines"
+              type="number"
+              min="1"
+              class="ot-input w-28 tabular"
+            />
+          </label>
+          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+            <input v-model="splitPreserveHeader" type="checkbox" class="accent-[var(--primary)]" />
+            <span>保留表头</span>
+          </label>
+          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+            <input v-model="splitGenChk" type="checkbox" class="accent-[var(--primary)]" />
+            <span>自动生成 .chk</span>
+          </label>
+        </div>
       </div>
       <div v-if="splitReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
         已切分为 {{ splitReport.shardCount }} 个分片（总计
@@ -278,26 +309,37 @@ async function runMerge() {
     <section
       class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
     >
-      <div class="mb-2.5 flex items-center justify-between gap-3">
-        <h2 class="text-[13px] font-semibold tracking-tight">多文件流式合并（Merge）</h2>
-        <UiButton
-          size="sm"
-          class="w-28 shrink-0 whitespace-nowrap"
-          :disabled="busy"
-          @click="runMerge"
+      <div>
+        <div
+          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
-          <Combine class="h-3.5 w-3.5" /> 选择合并
-        </UiButton>
-      </div>
-      <div class="mt-2 flex flex-wrap items-center gap-3 text-xs">
-        <label class="inline-flex cursor-pointer items-center gap-1.5">
-          <input v-model="mergeSkipHeaders" type="checkbox" class="accent-[var(--primary)]" />
-          <span>跳过后续文件表头</span>
-        </label>
-        <label class="inline-flex cursor-pointer items-center gap-1.5">
-          <input v-model="mergeGenChk" type="checkbox" class="accent-[var(--primary)]" />
-          <span>合并后生成 .chk</span>
-        </label>
+          <div class="min-w-0">
+            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+              多文件流式合并（Merge）
+            </h2>
+            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+              按顺序合并多个分片，自动去除重复表头并生成 .chk
+            </p>
+          </div>
+          <UiButton
+            size="sm"
+            class="w-28 shrink-0 whitespace-nowrap"
+            :disabled="busy"
+            @click="runMerge"
+          >
+            <Combine class="h-3.5 w-3.5" /> 选择合并
+          </UiButton>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 text-xs">
+          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+            <input v-model="mergeSkipHeaders" type="checkbox" class="accent-[var(--primary)]" />
+            <span>跳过后续文件表头</span>
+          </label>
+          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+            <input v-model="mergeGenChk" type="checkbox" class="accent-[var(--primary)]" />
+            <span>合并后生成 .chk</span>
+          </label>
+        </div>
       </div>
       <div v-if="mergeReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
         已合并 {{ mergeReport.inputCount }} 个文件 →

@@ -180,52 +180,22 @@ async function exportReport(kind: 'json' | 'md') {
 <template>
   <div class="flex flex-col gap-4">
     <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="flex flex-wrap items-end gap-3">
-        <label class="flex w-24 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>分隔符</span>
-          <input
-            v-model="delimiter"
-            maxlength="1"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            placeholder=","
-          />
-        </label>
-        <label class="flex w-32 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>定长字节宽</span>
-          <input
-            v-model="fixedWidth"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            placeholder="留空不检"
-          />
-        </label>
-        <label class="flex w-24 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>跳过表头</span>
-          <input
-            v-model.number="skipHeader"
-            type="number"
-            min="0"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          />
-        </label>
-        <label class="flex w-24 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>跳过表尾</span>
-          <input
-            v-model.number="skipFooter"
-            type="number"
-            min="0"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          />
-        </label>
-        <label
-          class="inline-flex h-8 cursor-pointer items-center gap-1.5 text-xs text-[var(--foreground)]"
-        >
-          <input v-model="csvQuoted" type="checkbox" class="accent-[var(--primary)]" />
-          <span>RFC 4180 引号感知</span>
-        </label>
-        <div class="ml-auto flex flex-wrap gap-2">
+      <div
+        class="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+      >
+        <div>
+          <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+            流式文件预检
+          </h2>
+          <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+            恒定低内存扫描 UTF-8 编码、列数/定长、BOM、换行符与 SHA-256
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
           <UiButton
             variant="primary"
-            class="w-28 shrink-0 whitespace-nowrap"
+            size="sm"
+            class="w-24 shrink-0 whitespace-nowrap"
             :disabled="busy || !filePath"
             @click="runInspect"
           >
@@ -239,11 +209,48 @@ async function exportReport(kind: 'json' | 'md') {
           </UiButton>
         </div>
       </div>
+
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+          <span>分隔符</span>
+          <input v-model="delimiter" maxlength="1" class="ot-input w-full" placeholder="," />
+        </label>
+        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+          <span>定长字节宽</span>
+          <input v-model="fixedWidth" class="ot-input w-full" placeholder="留空不检" />
+        </label>
+        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+          <span>跳过表头</span>
+          <input
+            v-model.number="skipHeader"
+            type="number"
+            min="0"
+            class="ot-input w-full tabular"
+          />
+        </label>
+        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+          <span>跳过表尾</span>
+          <input
+            v-model.number="skipFooter"
+            type="number"
+            min="0"
+            class="ot-input w-full tabular"
+          />
+        </label>
+        <div class="flex items-end">
+          <label
+            class="inline-flex h-8 cursor-pointer items-center gap-1.5 text-xs text-[var(--foreground)]"
+          >
+            <input v-model="csvQuoted" type="checkbox" class="accent-[var(--primary)]" />
+            <span>RFC 4180 引号感知</span>
+          </label>
+        </div>
+      </div>
     </section>
 
     <section v-if="report" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div class="rounded-lg bg-[var(--muted)] p-3">
+        <div class="ot-tile">
           <div class="text-[11px] text-[var(--muted-foreground)]">文件大小</div>
           <div class="mt-1 font-mono text-base font-semibold tabular">
             {{ formatBytes(report.byteSize) }}
@@ -252,7 +259,7 @@ async function exportReport(kind: 'json' | 'md') {
             {{ report.byteSize.toLocaleString() }} B
           </div>
         </div>
-        <div class="rounded-lg bg-[var(--muted)] p-3">
+        <div class="ot-tile">
           <div class="text-[11px] text-[var(--muted-foreground)]">总行数 / 空行</div>
           <div class="mt-1 font-mono text-base font-semibold tabular">
             {{ report.lineCount.toLocaleString() }}
@@ -261,7 +268,7 @@ async function exportReport(kind: 'json' | 'md') {
             空行 {{ report.blankLines.toLocaleString() }} · {{ report.throughputMbS }} MB/s
           </div>
         </div>
-        <div class="rounded-lg bg-[var(--muted)] p-3">
+        <div class="ot-tile">
           <div class="text-[11px] text-[var(--muted-foreground)]">非法 UTF-8 行</div>
           <div
             class="mt-1 font-mono text-base font-semibold tabular"
@@ -270,7 +277,7 @@ async function exportReport(kind: 'json' | 'md') {
             {{ report.invalidUtf8Lines.toLocaleString() }}
           </div>
         </div>
-        <div class="rounded-lg bg-[var(--muted)] p-3">
+        <div class="ot-tile">
           <div class="text-[11px] text-[var(--muted-foreground)]">格式不匹配行</div>
           <div
             class="mt-1 font-mono text-base font-semibold tabular"
@@ -351,7 +358,9 @@ async function exportReport(kind: 'json' | 'md') {
     </section>
 
     <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-3 flex items-center justify-between gap-2">
+      <div
+        class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+      >
         <div>
           <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
             尾标汇总核对（精确十进制金额 & 笔数）
@@ -362,37 +371,25 @@ async function exportReport(kind: 'json' | 'md') {
         </div>
         <UiButton
           size="sm"
-          class="w-28 shrink-0 whitespace-nowrap"
+          class="w-24 shrink-0 whitespace-nowrap"
           :disabled="busy || !filePath"
           @click="runRulesValidate"
         >
           <ShieldCheck class="h-3.5 w-3.5" /> 执行核对
         </UiButton>
       </div>
-      <div class="flex flex-wrap gap-3">
-        <label class="flex w-36 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
           <span>金额列序号（0 起）</span>
-          <input
-            v-model="amountCol"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            placeholder="例如 3"
-          />
+          <input v-model="amountCol" class="ot-input w-full" placeholder="例如 3" />
         </label>
-        <label class="flex w-40 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
           <span>期望明细笔数（可选）</span>
-          <input
-            v-model="expectedCount"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            placeholder="例如 100000"
-          />
+          <input v-model="expectedCount" class="ot-input w-full" placeholder="例如 100000" />
         </label>
-        <label class="flex w-44 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
           <span>期望金额总和（可选）</span>
-          <input
-            v-model="expectedSum"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            placeholder="例如 12345.67"
-          />
+          <input v-model="expectedSum" class="ot-input w-full" placeholder="例如 12345.67" />
         </label>
       </div>
       <div v-if="rulesReport" class="mt-3 flex flex-wrap items-center gap-2 text-xs">

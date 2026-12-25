@@ -149,23 +149,23 @@ onUnmounted(() => {
       >
         <button
           type="button"
-          class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
           :title="sidebarOpen ? '收起侧栏' : '展开侧栏'"
           :aria-label="sidebarOpen ? '收起侧栏' : '展开侧栏'"
           @click="sidebarOpen = !sidebarOpen"
         >
-          <PanelLeft class="h-3.5 w-3.5" />
+          <PanelLeft class="h-4 w-4" />
         </button>
 
         <button
           type="button"
           :disabled="busy"
-          class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
           title="打开本地文件"
           aria-label="打开本地文件"
           @click="handlePickFile"
         >
-          <FolderOpen class="h-3.5 w-3.5" />
+          <FolderOpen class="h-4 w-4" />
         </button>
       </div>
 

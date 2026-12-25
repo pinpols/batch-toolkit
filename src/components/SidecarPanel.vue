@@ -116,7 +116,9 @@ async function runVerifyDirectory() {
 <template>
   <div class="flex flex-col gap-4">
     <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div
+        class="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+      >
         <div>
           <div class="flex items-center gap-2">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
@@ -160,35 +162,19 @@ async function runVerifyDirectory() {
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
           <span>业务日 bizDate</span>
-          <input
-            v-model="bizDate"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            placeholder="YYYY-MM-DD"
-          />
+          <input v-model="bizDate" class="ot-input" placeholder="YYYY-MM-DD" />
         </label>
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
           <span>批次号 batchNo</span>
-          <input
-            v-model="batchNo"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            placeholder="可选"
-          />
+          <input v-model="batchNo" class="ot-input" placeholder="可选" />
         </label>
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
           <span>到达组 fileGroupCode</span>
-          <input
-            v-model="fileGroupCode"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            placeholder="可选"
-          />
+          <input v-model="fileGroupCode" class="ot-input" placeholder="可选" />
         </label>
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
           <span>租户 tenantId</span>
-          <input
-            v-model="tenantId"
-            class="rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-1.5 font-mono text-xs text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            placeholder="可选"
-          />
+          <input v-model="tenantId" class="ot-input" placeholder="可选" />
         </label>
       </div>
     </section>
@@ -205,8 +191,8 @@ async function runVerifyDirectory() {
           {{ verifyResult.chkPath }}
         </span>
       </div>
-      <div class="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-        <div class="rounded-lg bg-[var(--muted)] p-3 font-mono">
+      <div class="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+        <div class="ot-tile font-mono">
           <div class="mb-1 text-[11px] text-[var(--muted-foreground)]">.chk 声明值</div>
           <div>sizeBytes: {{ verifyResult.expected.sizeBytes.toLocaleString() }}</div>
           <div class="break-all">sha256: {{ verifyResult.expected.checksumValue }}</div>
@@ -214,7 +200,7 @@ async function runVerifyDirectory() {
             recordCount: {{ verifyResult.expected.recordCount.toLocaleString() }}
           </div>
         </div>
-        <div class="rounded-lg bg-[var(--muted)] p-3 font-mono">
+        <div class="ot-tile font-mono">
           <div class="mb-1 text-[11px] text-[var(--muted-foreground)]">实测值</div>
           <div
             :class="{

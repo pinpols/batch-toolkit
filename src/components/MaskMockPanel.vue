@@ -124,139 +124,164 @@ async function runMock() {
 
 <template>
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-    <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-3 flex items-center justify-between gap-2">
-        <div>
-          <h2 class="text-[13px] font-semibold tracking-tight">离线敏感字段脱敏</h2>
-          <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-            支持单趟多列组合脱敏，数据不出本机
-          </p>
-        </div>
-        <UiButton
-          variant="primary"
-          size="sm"
-          class="w-28 shrink-0 whitespace-nowrap"
-          :disabled="busy || !filePath"
-          @click="runMask"
-        >
-          <Shield class="h-3.5 w-3.5" /> 执行脱敏
-        </UiButton>
-      </div>
-
-      <div class="flex flex-col gap-2">
+    <section
+      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+    >
+      <div>
         <div
-          v-for="(rule, idx) in maskRules"
-          :key="idx"
-          class="flex flex-wrap items-center gap-2 text-xs"
+          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
-          <label class="inline-flex items-center gap-1.5">
+          <div class="min-w-0">
+            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+              离线敏感字段脱敏
+            </h2>
+            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+              支持单趟多列组合脱敏，数据不出本机
+            </p>
+          </div>
+          <UiButton
+            variant="primary"
+            size="sm"
+            class="w-28 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath"
+            @click="runMask"
+          >
+            <Shield class="h-3.5 w-3.5" /> 执行脱敏
+          </UiButton>
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <div
+            v-for="(rule, idx) in maskRules"
+            :key="idx"
+            class="grid grid-cols-[1.5rem_4.5rem_1fr_1.75rem] items-center gap-2 text-xs"
+          >
             <span class="text-[var(--muted-foreground)]">列</span>
             <input
               v-model.number="rule.columnIndex"
               type="number"
               min="0"
-              class="w-16 rounded-lg border border-[var(--border)] bg-transparent px-2 py-1 font-mono text-xs tabular focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+              class="ot-input w-full tabular"
             />
-          </label>
-          <select
-            v-model="rule.strategy"
-            class="flex-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 py-1 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          >
-            <option value="NAME">姓名 (张*)</option>
-            <option value="PHONE">手机号 (138****5678)</option>
-            <option value="BANK_CARD">银行卡 (6222 **** **** 7890)</option>
-            <option value="ID_CARD">身份证 (1101**********1234)</option>
-            <option value="EMAIL">邮箱 (a***@domain.com)</option>
-            <option value="HASH_SHA256">SHA-256 哈希</option>
-            <option value="REDACT">全遮蔽 (***)</option>
-          </select>
-          <button
-            type="button"
-            class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--destructive)] disabled:opacity-30"
-            :disabled="maskRules.length <= 1"
-            title="删除规则"
-            @click="removeMaskRule(idx)"
-          >
-            <Trash2 class="h-3.5 w-3.5" />
-          </button>
+            <select v-model="rule.strategy" class="ot-select w-full">
+              <option value="NAME">姓名 (张*)</option>
+              <option value="PHONE">手机号 (138****5678)</option>
+              <option value="BANK_CARD">银行卡 (6222 **** **** 7890)</option>
+              <option value="ID_CARD">身份证 (1101**********1234)</option>
+              <option value="EMAIL">邮箱 (a***@domain.com)</option>
+              <option value="HASH_SHA256">SHA-256 哈希</option>
+              <option value="REDACT">全遮蔽 (***)</option>
+            </select>
+            <button
+              type="button"
+              class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--destructive)] disabled:opacity-30"
+              :disabled="maskRules.length <= 1"
+              title="删除规则"
+              @click="removeMaskRule(idx)"
+            >
+              <Trash2 class="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
-      <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <UiButton size="sm" variant="ghost" @click="addMaskRule">
-          <Plus class="h-3.5 w-3.5" /> 添加脱敏列
-        </UiButton>
-        <label class="inline-flex cursor-pointer items-center gap-1.5">
-          <input v-model="maskGenChk" type="checkbox" class="accent-[var(--primary)]" />
-          <span>同时生成 .chk</span>
-        </label>
-      </div>
+      <div>
+        <div
+          class="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)]/50 pt-3 text-xs"
+        >
+          <UiButton size="sm" variant="ghost" @click="addMaskRule">
+            <Plus class="h-3.5 w-3.5" /> 添加脱敏列
+          </UiButton>
+          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+            <input v-model="maskGenChk" type="checkbox" class="accent-[var(--primary)]" />
+            <span>同时生成 .chk</span>
+          </label>
+        </div>
 
-      <div v-if="maskReport" class="mt-3 flex flex-wrap items-center gap-2 text-xs">
-        <UiBadge tone="success">脱敏 {{ maskReport.maskedCells.toLocaleString() }} 处</UiBadge>
-        <span class="truncate font-mono text-[11px] text-[var(--muted-foreground)]">
-          {{ maskReport.outputPath }}
-        </span>
+        <div v-if="maskReport" class="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+          <UiBadge tone="success">脱敏 {{ maskReport.maskedCells.toLocaleString() }} 处</UiBadge>
+          <span class="truncate font-mono text-[11px] text-[var(--muted-foreground)]">
+            {{ maskReport.outputPath }}
+          </span>
+        </div>
       </div>
     </section>
 
-    <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-3 flex items-center justify-between gap-2">
-        <div>
-          <h2 class="text-[13px] font-semibold tracking-tight">仿真大文件造数 & 坏行注入</h2>
-          <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-            流式生成测试样本，支持可控坏行注入与 .chk
-          </p>
-        </div>
-        <UiButton
-          variant="primary"
-          size="sm"
-          class="w-28 shrink-0 whitespace-nowrap"
-          :disabled="busy"
-          @click="runMock"
+    <section
+      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+    >
+      <div>
+        <div
+          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
-          <Sparkles class="h-3.5 w-3.5" /> 生成样本
-        </UiButton>
-      </div>
-      <div class="flex flex-wrap items-center gap-3 text-xs">
-        <label class="inline-flex items-center gap-1.5">
-          <span class="text-[var(--muted-foreground)]">格式</span>
-          <select
-            v-model="mockFormat"
-            class="rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 py-1 font-mono text-xs"
+          <div class="min-w-0">
+            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+              仿真大文件造数 & 坏行注入
+            </h2>
+            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+              流式生成测试样本，支持可控坏行注入与 .chk
+            </p>
+          </div>
+          <UiButton
+            variant="primary"
+            size="sm"
+            class="w-28 shrink-0 whitespace-nowrap"
+            :disabled="busy"
+            @click="runMock"
           >
-            <option value="CSV">CSV</option>
-            <option value="FIXED_WIDTH">定长 (48B)</option>
-          </select>
-        </label>
-        <label class="inline-flex items-center gap-1.5">
-          <span class="text-[var(--muted-foreground)]">行数</span>
-          <input
-            v-model.number="mockRows"
-            type="number"
-            min="1"
-            class="w-28 rounded-lg border border-[var(--border)] bg-transparent px-2 py-1 font-mono text-xs tabular"
-          />
-        </label>
-        <label class="inline-flex items-center gap-1.5">
-          <span class="text-[var(--muted-foreground)]">每 N 行注入坏行</span>
-          <input
-            v-model.number="mockBadEvery"
-            type="number"
-            min="0"
-            class="w-20 rounded-lg border border-[var(--border)] bg-transparent px-2 py-1 font-mono text-xs tabular"
-          />
-        </label>
-        <label class="inline-flex cursor-pointer items-center gap-1.5">
-          <input v-model="mockGenChk" type="checkbox" class="accent-[var(--primary)]" />
-          <span>附带 .chk</span>
-        </label>
+            <Sparkles class="h-3.5 w-3.5" /> 生成样本
+          </UiButton>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 text-xs">
+          <label class="flex flex-col gap-1 text-[var(--muted-foreground)]">
+            <span>输出格式</span>
+            <select v-model="mockFormat" class="ot-select w-full">
+              <option value="CSV">CSV</option>
+              <option value="FIXED_WIDTH">定长 (48B)</option>
+            </select>
+          </label>
+          <label class="flex flex-col gap-1 text-[var(--muted-foreground)]">
+            <span>生成行数</span>
+            <input
+              v-model.number="mockRows"
+              type="number"
+              min="1"
+              class="ot-input w-full tabular"
+            />
+          </label>
+          <label class="col-span-2 flex flex-col gap-1 text-[var(--muted-foreground)]">
+            <span>每 N 行注入坏行（0 表示不注入）</span>
+            <input
+              v-model.number="mockBadEvery"
+              type="number"
+              min="0"
+              class="ot-input w-full tabular"
+            />
+          </label>
+        </div>
       </div>
-      <div v-if="mockReport" class="mt-3 flex flex-wrap gap-2 text-xs">
-        <UiBadge tone="success">{{ formatBytes(mockReport.byteSize) }}</UiBadge>
-        <UiBadge v-if="mockReport.injectedBadLines > 0" tone="warning">
-          注入坏行 {{ mockReport.injectedBadLines }}
-        </UiBadge>
+
+      <div>
+        <div
+          class="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)]/50 pt-3 text-xs"
+        >
+          <div class="flex items-center gap-1">
+            <UiButton size="sm" variant="ghost" @click="mockRows = 10000">1 万行</UiButton>
+            <UiButton size="sm" variant="ghost" @click="mockRows = 100000">10 万行</UiButton>
+          </div>
+          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+            <input v-model="mockGenChk" type="checkbox" class="accent-[var(--primary)]" />
+            <span>附带生成 .chk</span>
+          </label>
+        </div>
+
+        <div v-if="mockReport" class="mt-2.5 flex flex-wrap gap-2 text-xs">
+          <UiBadge tone="success">{{ formatBytes(mockReport.byteSize) }}</UiBadge>
+          <UiBadge v-if="mockReport.injectedBadLines > 0" tone="warning">
+            注入坏行 {{ mockReport.injectedBadLines }}
+          </UiBadge>
+        </div>
       </div>
     </section>
   </div>
