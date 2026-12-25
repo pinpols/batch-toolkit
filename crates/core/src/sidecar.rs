@@ -373,73 +373,74 @@ pub fn verify_directory_chk_with_progress(
     }
     data_files.sort();
 
-    let mut items = Vec::with_capacity(data_files.len());
+    let worker_count = std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(2)
+        .clamp(1, 4)
+        .min(data_files.len().max(1));
+
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    let aborted = AtomicBool::new(false);
+    let mut indexed_items: Vec<(usize, DirectoryChkItem)> = Vec::with_capacity(data_files.len());
+    let mut cancelled = false;
+
+    std::thread::scope(|scope| {
+        let (tx, rx) =
+            std::sync::mpsc::channel::<Result<(usize, DirectoryChkItem), SidecarError>>();
+        for _ in 0..worker_count {
+            let tx_worker = tx.clone();
+            let files_ref = &data_files;
+            let next_ref = &next_idx;
+            let aborted_ref = &aborted;
+            scope.spawn(move || loop {
+                if aborted_ref.load(std::sync::atomic::Ordering::Relaxed) || is_cancelled(cancel) {
+                    aborted_ref.store(true, std::sync::atomic::Ordering::Relaxed);
+                    let _ = tx_worker.send(Err(SidecarError::Inspect(InspectError::Cancelled)));
+                    break;
+                }
+                let idx = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(data_path) = files_ref.get(idx) else {
+                    break;
+                };
+                match verify_single_dir_chk(data_path, cancel) {
+                    Ok(item) => {
+                        let _ = tx_worker.send(Ok((idx, item)));
+                    }
+                    Err(err) => {
+                        aborted_ref.store(true, std::sync::atomic::Ordering::Relaxed);
+                        let _ = tx_worker.send(Err(err));
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+
+        for msg in rx {
+            match msg {
+                Ok(pair) => indexed_items.push(pair),
+                Err(_) => cancelled = true,
+            }
+        }
+    });
+
+    if cancelled {
+        return Err(SidecarError::Inspect(InspectError::Cancelled));
+    }
+
+    indexed_items.sort_by_key(|(idx, _)| *idx);
+    let mut items = Vec::with_capacity(indexed_items.len());
     let mut verified_count = 0usize;
     let mut missing_chk_count = 0usize;
     let mut failed_count = 0usize;
 
-    for data_path in data_files {
-        if is_cancelled(cancel) {
-            return Err(SidecarError::Inspect(InspectError::Cancelled));
+    for (_, item) in indexed_items {
+        match item.status {
+            FileArrivalIntegrityStatus::Verified => verified_count += 1,
+            FileArrivalIntegrityStatus::MissingChk => missing_chk_count += 1,
+            FileArrivalIntegrityStatus::IntegrityFailed => failed_count += 1,
         }
-        let file_name = data_path
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let chk_path = default_chk_path(&data_path);
-        let size_bytes = fs::metadata(&data_path).ok().map(|m| m.len());
-
-        if !chk_path.exists() {
-            missing_chk_count += 1;
-            items.push(DirectoryChkItem {
-                file_name,
-                file_path: data_path.display().to_string(),
-                chk_path: chk_path.display().to_string(),
-                status: FileArrivalIntegrityStatus::MissingChk,
-                size_bytes,
-                detail: "缺少伴随 .chk 校验文件".to_string(),
-            });
-            continue;
-        }
-
-        match verify_chk_file_with_progress(&data_path, Some(&chk_path), cancel, |_| {}) {
-            Ok(res) if res.valid => {
-                verified_count += 1;
-                items.push(DirectoryChkItem {
-                    file_name,
-                    file_path: data_path.display().to_string(),
-                    chk_path: chk_path.display().to_string(),
-                    status: FileArrivalIntegrityStatus::Verified,
-                    size_bytes: Some(res.actual.size_bytes),
-                    detail: "SHA-256、字节数与记录数全部一致".to_string(),
-                });
-            }
-            Ok(res) => {
-                failed_count += 1;
-                items.push(DirectoryChkItem {
-                    file_name,
-                    file_path: data_path.display().to_string(),
-                    chk_path: chk_path.display().to_string(),
-                    status: FileArrivalIntegrityStatus::IntegrityFailed,
-                    size_bytes: Some(res.actual.size_bytes),
-                    detail: res.mismatches.join("；"),
-                });
-            }
-            Err(SidecarError::Inspect(InspectError::Cancelled)) => {
-                return Err(SidecarError::Inspect(InspectError::Cancelled));
-            }
-            Err(err) => {
-                failed_count += 1;
-                items.push(DirectoryChkItem {
-                    file_name,
-                    file_path: data_path.display().to_string(),
-                    chk_path: chk_path.display().to_string(),
-                    status: FileArrivalIntegrityStatus::IntegrityFailed,
-                    size_bytes,
-                    detail: err.to_string(),
-                });
-            }
-        }
+        items.push(item);
     }
 
     let total_files = items.len();
@@ -452,6 +453,62 @@ pub fn verify_directory_chk_with_progress(
         all_verified: total_files > 0 && missing_chk_count == 0 && failed_count == 0,
         items,
     })
+}
+
+fn verify_single_dir_chk(
+    data_path: &Path,
+    cancel: Option<&AtomicBool>,
+) -> Result<DirectoryChkItem, SidecarError> {
+    if is_cancelled(cancel) {
+        return Err(SidecarError::Inspect(InspectError::Cancelled));
+    }
+    let file_name = data_path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let chk_path = default_chk_path(data_path);
+    let size_bytes = fs::metadata(data_path).ok().map(|m| m.len());
+
+    if !chk_path.exists() {
+        return Ok(DirectoryChkItem {
+            file_name,
+            file_path: data_path.display().to_string(),
+            chk_path: chk_path.display().to_string(),
+            status: FileArrivalIntegrityStatus::MissingChk,
+            size_bytes,
+            detail: "缺少伴随 .chk 校验文件".to_string(),
+        });
+    }
+
+    match verify_chk_file_with_progress(data_path, Some(&chk_path), cancel, |_| {}) {
+        Ok(res) if res.valid => Ok(DirectoryChkItem {
+            file_name,
+            file_path: data_path.display().to_string(),
+            chk_path: chk_path.display().to_string(),
+            status: FileArrivalIntegrityStatus::Verified,
+            size_bytes: Some(res.actual.size_bytes),
+            detail: "SHA-256、字节数与记录数全部一致".to_string(),
+        }),
+        Ok(res) => Ok(DirectoryChkItem {
+            file_name,
+            file_path: data_path.display().to_string(),
+            chk_path: chk_path.display().to_string(),
+            status: FileArrivalIntegrityStatus::IntegrityFailed,
+            size_bytes: Some(res.actual.size_bytes),
+            detail: res.mismatches.join("；"),
+        }),
+        Err(SidecarError::Inspect(InspectError::Cancelled)) => {
+            Err(SidecarError::Inspect(InspectError::Cancelled))
+        }
+        Err(err) => Ok(DirectoryChkItem {
+            file_name,
+            file_path: data_path.display().to_string(),
+            chk_path: chk_path.display().to_string(),
+            status: FileArrivalIntegrityStatus::IntegrityFailed,
+            size_bytes,
+            detail: err.to_string(),
+        }),
+    }
 }
 
 fn parse_chk_manifest(raw: &str) -> Result<ChkManifest, SidecarError> {

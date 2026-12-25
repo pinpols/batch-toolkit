@@ -10,7 +10,7 @@ use crate::inspect::{split_delimited_fields, InspectError};
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::rules::{format_decimal_scaled, parse_decimal_scaled};
 
-const IO_BUF_SIZE: usize = 64 * 1024;
+const IO_BUF_SIZE: usize = 256 * 1024;
 /// 每列最多跟踪的不同枚举值上限（防止高基数列 OOM）。
 const MAX_DISTINCT_TRACKED: usize = 512;
 

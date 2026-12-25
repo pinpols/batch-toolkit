@@ -17,6 +17,7 @@ import type { WorkbenchModule } from '@/types/toolkit'
 
 defineProps<{
   activeModule: WorkbenchModule
+  runningModules?: Set<WorkbenchModule>
 }>()
 
 const emit = defineEmits<{
@@ -101,6 +102,12 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
               </span>
               <span class="flex-1 truncate">{{ item.label }}</span>
               <span
+                v-if="runningModules?.has(item.id)"
+                class="inline-flex h-2 w-2 shrink-0 rounded-full bg-[var(--primary)] motion-safe:animate-pulse"
+                title="后台任务运行中"
+              />
+              <span
+                v-else
                 class="font-mono text-[10px] text-[var(--muted-foreground)]/60 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
               >
                 {{ item.shortcut }}

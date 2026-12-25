@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { AlertCircle, CheckCircle2, Sparkles, Upload, X } from 'lucide-vue-next'
 
 import CommandPalette from '@/components/CommandPalette.vue'
@@ -16,6 +16,7 @@ import TransformPanel from '@/components/TransformPanel.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import WorkbenchSidebar from '@/components/WorkbenchSidebar.vue'
 import WorkbenchTopbar from '@/components/WorkbenchTopbar.vue'
+import { useTaskQueue } from '@/composables/useTaskQueue'
 import { useTheme } from '@/composables/useTheme'
 import { cancelTask, listenFileDrop, pickLocalFile, sniffFile } from '@/lib/ipc'
 import type { FileSniffResult, TaskProgress, WorkbenchModule } from '@/types/toolkit'
@@ -43,8 +44,19 @@ const MODULE_TITLES: Record<WorkbenchModule, string> = {
 }
 
 const { isDark, setThemeMode } = useTheme()
+const {
+  runningTasks,
+  runningModules,
+  hasRunningTasks,
+  isModuleBusy,
+  startTask,
+  updateProgress,
+  endTask,
+} = useTaskQueue()
 
 const activeModule = ref<WorkbenchModule>('inspect')
+// 惰性挂载 + 保活已访问面板：切页不销毁组件，后台任务可继续运行且不丢结果
+const visitedModules = ref<Set<WorkbenchModule>>(new Set(['inspect']))
 const sidebarOpen = ref(true)
 const paletteOpen = ref(false)
 const tipsOpen = ref(false)
@@ -54,15 +66,21 @@ const isDragging = ref(false)
 const jumpTargetLine = ref<number | null>(null)
 const recentFiles = ref<string[]>(loadRecentFiles())
 
-const activeTaskId = ref<string | null>(null)
-const activeTaskLabel = ref('')
-const activeProgress = ref<TaskProgress | null>(null)
-const notice = ref<{ kind: 'info' | 'error'; message: string } | null>(null)
+const notice = ref<{
+  kind: 'info' | 'error'
+  message: string
+  targetModule?: WorkbenchModule
+} | null>(null)
 let noticeTimer: number | null = null
 let unlistenDrop: (() => void) | null = null
 
-const busy = computed(() => activeTaskId.value !== null)
 const detectedDelimiter = computed(() => sniff.value?.suggestedDelimiter ?? ',')
+
+watch(activeModule, (mod) => {
+  if (!visitedModules.value.has(mod)) {
+    visitedModules.value = new Set([...visitedModules.value, mod])
+  }
+})
 const activeTitle = computed(() => MODULE_TITLES[activeModule.value])
 const showEmptyGuide = computed(
   () =>
@@ -125,8 +143,8 @@ function scheduleNoticeAutoDismiss() {
   }
 }
 
-function handleNotify(kind: 'info' | 'error', message: string) {
-  notice.value = { kind, message }
+function handleNotify(kind: 'info' | 'error', message: string, targetModule?: WorkbenchModule) {
+  notice.value = { kind, message, targetModule }
   scheduleNoticeAutoDismiss()
 }
 
@@ -168,26 +186,24 @@ function clearFile() {
   jumpTargetLine.value = null
 }
 
-function handleTaskStart(taskId: string, label: string) {
-  activeTaskId.value = taskId
-  activeTaskLabel.value = label
-  activeProgress.value = null
+function handleTaskStart(module: WorkbenchModule, taskId: string, label: string) {
+  startTask(module, taskId, label)
   notice.value = null
 }
 
-function handleTaskProgress(progress: TaskProgress) {
-  activeProgress.value = progress
+function handleTaskProgress(module: WorkbenchModule, progress: TaskProgress) {
+  updateProgress(module, progress)
 }
 
-function handleTaskEnd() {
-  activeTaskId.value = null
-  activeTaskLabel.value = ''
-  activeProgress.value = null
+function handleTaskEnd(module: WorkbenchModule) {
+  const finished = endTask(module)
+  if (finished && activeModule.value !== module) {
+    handleNotify('info', `「${MODULE_TITLES[module]}」${finished.label}已完成`, module)
+  }
 }
 
-async function handleCancelTask() {
-  if (!activeTaskId.value) return
-  await cancelTask(activeTaskId.value)
+async function handleCancelTask(taskId: string) {
+  await cancelTask(taskId)
 }
 
 function handleJumpToLine(lineNumber: number) {
@@ -220,7 +236,7 @@ function handleGlobalKeydown(event: KeyboardEvent) {
     paletteOpen.value = !paletteOpen.value
   } else if (key === 'o') {
     event.preventDefault()
-    if (!busy.value) void handlePickFile()
+    void handlePickFile()
   } else if (key === '\\' || (key === 'b' && !inInput)) {
     event.preventDefault()
     sidebarOpen.value = !sidebarOpen.value
@@ -266,7 +282,7 @@ onUnmounted(() => {
       :active-title="activeTitle"
       :file-path="filePath"
       :sniff="sniff"
-      :busy="busy"
+      :busy="false"
       :recent-files="recentFiles"
       @toggle-sidebar="sidebarOpen = !sidebarOpen"
       @pick-file="handlePickFile"
@@ -297,6 +313,7 @@ onUnmounted(() => {
       <WorkbenchSidebar
         v-if="sidebarOpen"
         :active-module="activeModule"
+        :running-modules="runningModules"
         @select="activeModule = $event"
       />
 
@@ -374,14 +391,18 @@ onUnmounted(() => {
                 选择文件
               </button>
             </div>
-            <Transition name="notice-slide">
+            <div v-if="hasRunningTasks" class="flex shrink-0 flex-col gap-2">
               <TaskProgressBar
-                v-if="busy"
-                :label="activeTaskLabel"
-                :progress="activeProgress"
-                @cancel="handleCancelTask"
+                v-for="task in runningTasks"
+                :key="task.id"
+                :label="task.label"
+                :module-title="MODULE_TITLES[task.module]"
+                :is-current-module="activeModule === task.module"
+                :progress="task.progress"
+                @jump="activeModule = task.module"
+                @cancel="handleCancelTask(task.id)"
               />
-            </Transition>
+            </div>
 
             <Transition name="notice-slide">
               <div
@@ -399,6 +420,19 @@ onUnmounted(() => {
                   <AlertCircle v-if="notice.kind === 'error'" class="h-3.5 w-3.5 shrink-0" />
                   <CheckCircle2 v-else class="h-3.5 w-3.5 shrink-0" />
                   <span class="truncate">{{ notice.message }}</span>
+                  <button
+                    v-if="notice.targetModule && notice.targetModule !== activeModule"
+                    type="button"
+                    class="shrink-0 cursor-pointer rounded-md bg-[var(--primary)]/14 px-2 py-0.5 text-[11px] font-medium text-[var(--primary)] transition hover:opacity-85"
+                    @click="
+                      () => {
+                        if (notice?.targetModule) activeModule = notice.targetModule
+                        notice = null
+                      }
+                    "
+                  >
+                    查看结果 →
+                  </button>
                 </div>
                 <button
                   type="button"
@@ -411,92 +445,92 @@ onUnmounted(() => {
               </div>
             </Transition>
 
-            <Transition name="panel-fade" mode="out-in">
-              <div
-                :key="`${activeModule}-${showEmptyGuide}`"
-                class="flex min-h-0 flex-1 flex-col gap-4"
-              >
-                <EmptyWorkbenchState
-                  v-if="showEmptyGuide"
-                  :dragging="isDragging"
-                  @pick-file="handlePickFile"
-                  @go-mock="activeModule = 'maskMock'"
-                />
-                <template v-else>
-                  <InspectPanel
-                    v-if="activeModule === 'inspect'"
-                    :file-path="filePath"
-                    :sniff="sniff"
-                    :busy="busy"
-                    @task-start="handleTaskStart"
-                    @task-progress="handleTaskProgress"
-                    @task-end="handleTaskEnd"
-                    @jump-to-line="handleJumpToLine"
-                    @notify="handleNotify"
-                  />
-                  <SidecarPanel
-                    v-else-if="activeModule === 'sidecar'"
-                    :file-path="filePath"
-                    :busy="busy"
-                    @task-start="handleTaskStart"
-                    @task-progress="handleTaskProgress"
-                    @task-end="handleTaskEnd"
-                    @notify="handleNotify"
-                  />
-                  <ExplorePanel
-                    v-else-if="activeModule === 'explore'"
-                    :file-path="filePath"
-                    :delimiter="detectedDelimiter"
-                    :highlight-line="jumpTargetLine"
-                    :busy="busy"
-                    @task-start="handleTaskStart"
-                    @task-progress="handleTaskProgress"
-                    @task-end="handleTaskEnd"
-                    @notify="handleNotify"
-                  />
-                  <TransformPanel
-                    v-else-if="activeModule === 'transform'"
-                    :file-path="filePath"
-                    :delimiter="detectedDelimiter"
-                    :busy="busy"
-                    @task-start="handleTaskStart"
-                    @task-progress="handleTaskProgress"
-                    @task-end="handleTaskEnd"
-                    @notify="handleNotify"
-                  />
-                  <ReconcilePanel
-                    v-else-if="activeModule === 'reconcile'"
-                    :file-path="filePath"
-                    :delimiter="detectedDelimiter"
-                    :busy="busy"
-                    @task-start="handleTaskStart"
-                    @task-progress="handleTaskProgress"
-                    @task-end="handleTaskEnd"
-                    @notify="handleNotify"
-                  />
-                  <MaskMockPanel
-                    v-else-if="activeModule === 'maskMock'"
-                    :file-path="filePath"
-                    :delimiter="detectedDelimiter"
-                    :busy="busy"
-                    @task-start="handleTaskStart"
-                    @task-progress="handleTaskProgress"
-                    @task-end="handleTaskEnd"
-                    @notify="handleNotify"
-                  />
-                  <RecipePanel
-                    v-else
-                    :file-path="filePath"
-                    :delimiter="detectedDelimiter"
-                    :busy="busy"
-                    @task-start="handleTaskStart"
-                    @task-progress="handleTaskProgress"
-                    @task-end="handleTaskEnd"
-                    @notify="handleNotify"
-                  />
-                </template>
-              </div>
-            </Transition>
+            <div class="flex min-h-0 flex-1 flex-col gap-4">
+              <EmptyWorkbenchState
+                v-if="showEmptyGuide"
+                :dragging="isDragging"
+                @pick-file="handlePickFile"
+                @go-mock="activeModule = 'maskMock'"
+              />
+              <InspectPanel
+                v-if="visitedModules.has('inspect')"
+                v-show="!showEmptyGuide && activeModule === 'inspect'"
+                :file-path="filePath"
+                :sniff="sniff"
+                :busy="isModuleBusy('inspect')"
+                @task-start="(id, label) => handleTaskStart('inspect', id, label)"
+                @task-progress="(p) => handleTaskProgress('inspect', p)"
+                @task-end="handleTaskEnd('inspect')"
+                @jump-to-line="handleJumpToLine"
+                @notify="(k, m) => handleNotify(k, m, 'inspect')"
+              />
+              <SidecarPanel
+                v-if="visitedModules.has('sidecar')"
+                v-show="!showEmptyGuide && activeModule === 'sidecar'"
+                :file-path="filePath"
+                :busy="isModuleBusy('sidecar')"
+                @task-start="(id, label) => handleTaskStart('sidecar', id, label)"
+                @task-progress="(p) => handleTaskProgress('sidecar', p)"
+                @task-end="handleTaskEnd('sidecar')"
+                @notify="(k, m) => handleNotify(k, m, 'sidecar')"
+              />
+              <ExplorePanel
+                v-if="visitedModules.has('explore')"
+                v-show="!showEmptyGuide && activeModule === 'explore'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :highlight-line="jumpTargetLine"
+                :busy="isModuleBusy('explore')"
+                @task-start="(id, label) => handleTaskStart('explore', id, label)"
+                @task-progress="(p) => handleTaskProgress('explore', p)"
+                @task-end="handleTaskEnd('explore')"
+                @notify="(k, m) => handleNotify(k, m, 'explore')"
+              />
+              <TransformPanel
+                v-if="visitedModules.has('transform')"
+                v-show="!showEmptyGuide && activeModule === 'transform'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :busy="isModuleBusy('transform')"
+                @task-start="(id, label) => handleTaskStart('transform', id, label)"
+                @task-progress="(p) => handleTaskProgress('transform', p)"
+                @task-end="handleTaskEnd('transform')"
+                @notify="(k, m) => handleNotify(k, m, 'transform')"
+              />
+              <ReconcilePanel
+                v-if="visitedModules.has('reconcile')"
+                v-show="!showEmptyGuide && activeModule === 'reconcile'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :busy="isModuleBusy('reconcile')"
+                @task-start="(id, label) => handleTaskStart('reconcile', id, label)"
+                @task-progress="(p) => handleTaskProgress('reconcile', p)"
+                @task-end="handleTaskEnd('reconcile')"
+                @notify="(k, m) => handleNotify(k, m, 'reconcile')"
+              />
+              <MaskMockPanel
+                v-if="visitedModules.has('maskMock')"
+                v-show="!showEmptyGuide && activeModule === 'maskMock'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :busy="isModuleBusy('maskMock')"
+                @task-start="(id, label) => handleTaskStart('maskMock', id, label)"
+                @task-progress="(p) => handleTaskProgress('maskMock', p)"
+                @task-end="handleTaskEnd('maskMock')"
+                @notify="(k, m) => handleNotify(k, m, 'maskMock')"
+              />
+              <RecipePanel
+                v-if="visitedModules.has('recipe')"
+                v-show="!showEmptyGuide && activeModule === 'recipe'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :busy="isModuleBusy('recipe')"
+                @task-start="(id, label) => handleTaskStart('recipe', id, label)"
+                @task-progress="(p) => handleTaskProgress('recipe', p)"
+                @task-end="handleTaskEnd('recipe')"
+                @notify="(k, m) => handleNotify(k, m, 'recipe')"
+              />
+            </div>
           </div>
         </div>
       </main>

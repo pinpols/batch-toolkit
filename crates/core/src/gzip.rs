@@ -13,7 +13,7 @@ use crate::inspect::{split_delimited_fields, InspectError, LineIssue};
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::sidecar::{generate_chk_file_with_progress, ChkGenerateOptions};
 
-const IO_BUF_SIZE: usize = 64 * 1024;
+const IO_BUF_SIZE: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

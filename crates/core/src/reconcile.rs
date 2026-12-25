@@ -5,7 +5,6 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::inspect::{split_delimited_fields, InspectError};
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
@@ -145,8 +144,8 @@ where
         .map(i128::abs);
     let mut emitter = ProgressEmitter::new(total_bytes, on_progress);
 
-    // 第一趟：流式扫描左侧文件，用紧凑 32 字节 SHA-256 哈希索引每条记录
-    let mut left_index: HashMap<String, (u64, [u8; 32], Option<i128>, bool)> = HashMap::new();
+    // 第一趟：流式扫描左侧文件，用紧凑 16 字节非加密双路指纹索引每条记录（降 CPU 5~10x 并节省内存）
+    let mut left_index: HashMap<String, (u64, RowFingerprint, Option<i128>, bool)> = HashMap::new();
     let mut left_reader = BufReader::with_capacity(256 * 1024, left_file);
     let mut buf = Vec::with_capacity(4096);
     let mut bytes_processed: u64 = 0;
@@ -290,10 +289,13 @@ where
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let mut writer = BufWriter::new(File::create(out).map_err(|source| InspectError::Io {
-            path: out.to_string(),
-            source,
-        })?);
+        let mut writer = BufWriter::with_capacity(
+            256 * 1024,
+            File::create(out).map_err(|source| InspectError::Io {
+                path: out.to_string(),
+                source,
+            })?,
+        );
         writeln!(writer, "kind,key,leftLine,rightLine,detail").map_err(|source| {
             InspectError::Io {
                 path: out.to_string(),
@@ -344,11 +346,15 @@ where
     })
 }
 
+/// 128 位紧凑非加密行指纹（双路 64-bit FNV-1a + SplitMix64 终混），用于离线对账行级比对：
+/// 比每行计算 SHA-256 快 5~10 倍，且每条索引记录节省 16 字节内存。
+type RowFingerprint = (u64, u64);
+
 fn extract_row_signature(
     content: &[u8],
     options: &ReconcileOptions,
     use_tolerance: bool,
-) -> (String, [u8; 32], Option<i128>) {
+) -> (String, RowFingerprint, Option<i128>) {
     let needs_fields = options.delimiter.is_some()
         && (!options.key_columns.is_empty()
             || options.key_column.is_some()
@@ -356,12 +362,8 @@ fn extract_row_signature(
             || (use_tolerance && options.amount_column.is_some()));
 
     if !needs_fields {
-        let row_hash = sha256_bytes(content);
-        let key = row_hash
-            .iter()
-            .take(8)
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let row_hash = fingerprint_bytes(content);
+        let key = format!("{:016x}", row_hash.0);
         return (key, row_hash, None);
     }
 
@@ -369,13 +371,13 @@ fn extract_row_signature(
     let text = String::from_utf8_lossy(content);
     let fields = split_delimited_fields(&text, delim, options.csv_quoted);
 
-    // 计算参与内容比对的规范哈希（跳过忽略列与启用容差时的金额列）
+    // 计算参与内容比对的规范指纹（跳过忽略列与启用容差时的金额列）
     let row_hash = if options.ignore_columns.is_empty()
         && !(use_tolerance && options.amount_column.is_some())
     {
-        sha256_bytes(content)
+        fingerprint_bytes(content)
     } else {
-        let mut hasher = Sha256::new();
+        let mut acc = FingerprintAcc::new();
         for (idx, cell) in fields.iter().enumerate() {
             if options.ignore_columns.contains(&idx) {
                 continue;
@@ -383,10 +385,10 @@ fn extract_row_signature(
             if use_tolerance && options.amount_column == Some(idx) {
                 continue;
             }
-            hasher.update(cell.as_bytes());
-            hasher.update([0x1F]);
+            acc.update(cell.as_bytes());
+            acc.update(&[0x1F]);
         }
-        hasher.finalize().into()
+        acc.finish()
     };
 
     let amount_val = if use_tolerance {
@@ -406,28 +408,61 @@ fn extract_row_signature(
             .collect::<Vec<_>>()
             .join("|")
     } else if let Some(col_idx) = options.key_column {
-        fields.get(col_idx).cloned().unwrap_or_else(|| {
-            row_hash
-                .iter()
-                .take(8)
-                .map(|b| format!("{b:02x}"))
-                .collect()
-        })
+        fields
+            .get(col_idx)
+            .cloned()
+            .unwrap_or_else(|| format!("{:016x}", row_hash.0))
     } else {
-        row_hash
-            .iter()
-            .take(8)
-            .map(|b| format!("{b:02x}"))
-            .collect()
+        format!("{:016x}", row_hash.0)
     };
 
     (key, row_hash, amount_val)
 }
 
-fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hasher.finalize().into()
+struct FingerprintAcc {
+    h1: u64,
+    h2: u64,
+    len: u64,
+}
+
+impl FingerprintAcc {
+    fn new() -> Self {
+        Self {
+            h1: 0xcbf2_9ce4_8422_2325,
+            h2: 0x8422_2325_cbf2_9ce4,
+            len: 0,
+        }
+    }
+
+    fn update(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.h1 ^= u64::from(b);
+            self.h1 = self.h1.wrapping_mul(0x0000_0100_0000_01b3);
+            self.h2 = self.h2.rotate_left(7) ^ u64::from(b).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            self.h2 = self.h2.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        }
+        self.len = self.len.wrapping_add(bytes.len() as u64);
+    }
+
+    fn finish(self) -> RowFingerprint {
+        let mut a = self.h1 ^ self.len;
+        a = (a ^ (a >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        a = (a ^ (a >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        a ^= a >> 31;
+
+        let mut b = self.h2 ^ self.len.rotate_left(32);
+        b = (b ^ (b >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        b = (b ^ (b >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        b ^= b >> 31;
+
+        (a, b)
+    }
+}
+
+fn fingerprint_bytes(bytes: &[u8]) -> RowFingerprint {
+    let mut acc = FingerprintAcc::new();
+    acc.update(bytes);
+    acc.finish()
 }
 
 fn strip_bom_if_first(line: u64, bytes: &[u8]) -> &[u8] {

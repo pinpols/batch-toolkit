@@ -77,7 +77,7 @@ pub fn infer_schema_template(
         path: path.display().to_string(),
         source,
     })?;
-    let mut reader = BufReader::new(file);
+    let mut reader = BufReader::with_capacity(256 * 1024, file);
     let mut first_line = String::new();
     let _ = reader
         .read_line(&mut first_line)

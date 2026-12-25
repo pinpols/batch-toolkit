@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::inspect::InspectError;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 
-const IO_BUF_SIZE: usize = 64 * 1024;
+const IO_BUF_SIZE: usize = 256 * 1024;
 const MAX_TRACKED_KEYS: usize = 256;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
