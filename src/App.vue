@@ -134,6 +134,7 @@ onUnmounted(() => {
 
     <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
       <header
+        v-if="!showEmptyGuide"
         class="shrink-0 border-b px-5 py-3 transition duration-150"
         :class="
           isDragging
@@ -224,75 +225,79 @@ onUnmounted(() => {
         </Transition>
 
         <Transition name="panel-fade" mode="out-in">
-          <div :key="activeModule" class="flex min-h-0 flex-1 flex-col gap-4">
-            <InspectPanel
-              v-if="activeModule === 'inspect'"
-              :file-path="filePath"
-              :sniff="sniff"
-              :busy="busy"
-              @task-start="handleTaskStart"
-              @task-progress="handleTaskProgress"
-              @task-end="handleTaskEnd"
-              @jump-to-line="handleJumpToLine"
-              @notify="handleNotify"
-            />
-            <SidecarPanel
-              v-else-if="activeModule === 'sidecar'"
-              :file-path="filePath"
-              :busy="busy"
-              @task-start="handleTaskStart"
-              @task-progress="handleTaskProgress"
-              @task-end="handleTaskEnd"
-              @notify="handleNotify"
-            />
-            <ExplorePanel
-              v-else-if="activeModule === 'explore'"
-              :file-path="filePath"
-              :delimiter="detectedDelimiter"
-              :highlight-line="jumpTargetLine"
-              :busy="busy"
-              @task-start="handleTaskStart"
-              @task-progress="handleTaskProgress"
-              @task-end="handleTaskEnd"
-              @notify="handleNotify"
-            />
-            <TransformPanel
-              v-else-if="activeModule === 'transform'"
-              :file-path="filePath"
-              :delimiter="detectedDelimiter"
-              :busy="busy"
-              @task-start="handleTaskStart"
-              @task-progress="handleTaskProgress"
-              @task-end="handleTaskEnd"
-              @notify="handleNotify"
-            />
-            <ReconcilePanel
-              v-else-if="activeModule === 'reconcile'"
-              :file-path="filePath"
-              :delimiter="detectedDelimiter"
-              :busy="busy"
-              @task-start="handleTaskStart"
-              @task-progress="handleTaskProgress"
-              @task-end="handleTaskEnd"
-              @notify="handleNotify"
-            />
-            <MaskMockPanel
-              v-else
-              :file-path="filePath"
-              :delimiter="detectedDelimiter"
-              :busy="busy"
-              @task-start="handleTaskStart"
-              @task-progress="handleTaskProgress"
-              @task-end="handleTaskEnd"
-              @notify="handleNotify"
-            />
-
+          <div
+            :key="`${activeModule}-${showEmptyGuide}`"
+            class="flex min-h-0 flex-1 flex-col gap-4"
+          >
             <EmptyWorkbenchState
               v-if="showEmptyGuide"
               :dragging="isDragging"
               @pick-file="handlePickFile"
               @go-mock="activeModule = 'maskMock'"
             />
+            <template v-else>
+              <InspectPanel
+                v-if="activeModule === 'inspect'"
+                :file-path="filePath"
+                :sniff="sniff"
+                :busy="busy"
+                @task-start="handleTaskStart"
+                @task-progress="handleTaskProgress"
+                @task-end="handleTaskEnd"
+                @jump-to-line="handleJumpToLine"
+                @notify="handleNotify"
+              />
+              <SidecarPanel
+                v-else-if="activeModule === 'sidecar'"
+                :file-path="filePath"
+                :busy="busy"
+                @task-start="handleTaskStart"
+                @task-progress="handleTaskProgress"
+                @task-end="handleTaskEnd"
+                @notify="handleNotify"
+              />
+              <ExplorePanel
+                v-else-if="activeModule === 'explore'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :highlight-line="jumpTargetLine"
+                :busy="busy"
+                @task-start="handleTaskStart"
+                @task-progress="handleTaskProgress"
+                @task-end="handleTaskEnd"
+                @notify="handleNotify"
+              />
+              <TransformPanel
+                v-else-if="activeModule === 'transform'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :busy="busy"
+                @task-start="handleTaskStart"
+                @task-progress="handleTaskProgress"
+                @task-end="handleTaskEnd"
+                @notify="handleNotify"
+              />
+              <ReconcilePanel
+                v-else-if="activeModule === 'reconcile'"
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :busy="busy"
+                @task-start="handleTaskStart"
+                @task-progress="handleTaskProgress"
+                @task-end="handleTaskEnd"
+                @notify="handleNotify"
+              />
+              <MaskMockPanel
+                v-else
+                :file-path="filePath"
+                :delimiter="detectedDelimiter"
+                :busy="busy"
+                @task-start="handleTaskStart"
+                @task-progress="handleTaskProgress"
+                @task-end="handleTaskEnd"
+                @notify="handleNotify"
+              />
+            </template>
           </div>
         </Transition>
       </main>

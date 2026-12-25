@@ -31,12 +31,12 @@ const emit = defineEmits<{
       class="h-24 w-24 rounded-2xl object-contain transition duration-200 group-hover:scale-[1.03]"
     />
     <h3 class="mt-3 text-sm font-semibold tracking-tight text-[var(--foreground)]">
-      {{ dragging ? '松开鼠标，立即智能嗅探' : title || '拖入或选择本地大文件开始' }}
+      {{ dragging ? '松开鼠标，立即智能嗅探' : title || '拖入或选择本地大文件' }}
     </h3>
-    <p class="mt-1.5 max-w-md text-xs leading-relaxed text-[var(--muted-foreground)]">
+    <p class="mt-1.5 max-w-sm text-balance text-xs leading-relaxed text-[var(--muted-foreground)]">
       {{
         description ||
-        '支持 10GB+ CSV、分隔符与定长文件及 .chk 伴随清单，纯本地流式处理、数据零上传。'
+        '支持 10GB+ CSV、分隔符、定长文件与 .chk 伴随清单，纯本地流式处理、数据不出本机。'
       }}
     </p>
     <div class="mt-4 flex flex-wrap items-center justify-center gap-2.5" @click.stop>
