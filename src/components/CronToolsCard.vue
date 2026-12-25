@@ -79,7 +79,7 @@ function windowBarSegments(w: BatchWindowItem): Array<{ leftPct: number; widthPc
             v-for="p in CRON_PRESETS"
             :key="p.expr"
             size="sm"
-            variant="ghost"
+            :variant="cronExpr.trim() === p.expr ? 'primary' : 'secondary'"
             @click="cronExpr = p.expr"
           >
             {{ p.label }}
@@ -148,6 +148,14 @@ function windowBarSegments(w: BatchWindowItem): Array<{ leftPct: number; widthPc
       </div>
 
       <div class="flex flex-col gap-2">
+        <div
+          class="hidden grid-cols-[1fr_6.5rem_6.5rem_1.75rem] gap-2 px-0.5 text-[11px] text-[var(--muted-foreground)] sm:grid"
+        >
+          <span>窗口名称</span>
+          <span>开始时间</span>
+          <span>结束时间</span>
+          <span />
+        </div>
         <div
           v-for="w in windows"
           :key="w.id"

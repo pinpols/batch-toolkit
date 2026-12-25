@@ -131,40 +131,43 @@ async function runReconcile(withExport = false) {
         </div>
       </div>
 
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)] sm:col-span-2">
-          <span>右侧对比文件</span>
-          <div class="flex gap-2">
-            <input
-              v-model="rightPath"
-              class="ot-input flex-1"
-              placeholder="选择或粘贴右侧文件绝对路径"
-            />
-            <UiButton size="sm" class="shrink-0" @click="pickRightFile">
-              <FolderOpen class="h-3.5 w-3.5" /> 选择
-            </UiButton>
-          </div>
-        </label>
-        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>匹配主键列（多列用逗号）</span>
-          <input v-model="keyColumn" class="ot-input w-full" placeholder="留空按整行对比" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>跳过不对比的列</span>
-          <input v-model="ignoreColumnsRaw" class="ot-input w-full" placeholder="选填，如 5,6" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>允许误差的金额列</span>
-          <input v-model="amountColumnRaw" class="ot-input w-full" placeholder="选填，如 3" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>最大允许误差</span>
-          <input v-model="amountTolerance" class="ot-input w-full" placeholder="选填，如 0.01" />
-        </label>
-        <div class="flex items-end">
+      <div class="flex flex-col gap-3">
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="flex min-w-60 flex-1 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+            <span>右侧对比文件</span>
+            <div class="flex gap-2">
+              <input
+                v-model="rightPath"
+                class="ot-input flex-1"
+                placeholder="选择或粘贴右侧文件绝对路径"
+              />
+              <UiButton size="sm" class="w-20 shrink-0" @click="pickRightFile">
+                <FolderOpen class="h-3.5 w-3.5" /> 选择
+              </UiButton>
+            </div>
+          </label>
           <label class="inline-flex h-8 cursor-pointer items-center gap-1.5 text-xs">
             <input v-model="skipHeader" type="checkbox" class="accent-[var(--primary)]" />
             <span>跳过首行表头</span>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+            <span>匹配主键列（多列用逗号）</span>
+            <input v-model="keyColumn" class="ot-input w-full" placeholder="留空按整行对比" />
+          </label>
+          <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+            <span>跳过不对比的列</span>
+            <input v-model="ignoreColumnsRaw" class="ot-input w-full" placeholder="选填，如 5,6" />
+          </label>
+          <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+            <span>允许误差的金额列</span>
+            <input v-model="amountColumnRaw" class="ot-input w-full" placeholder="选填，如 3" />
+          </label>
+          <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+            <span>最大允许误差</span>
+            <input v-model="amountTolerance" class="ot-input w-full" placeholder="选填，如 0.01" />
           </label>
         </div>
       </div>

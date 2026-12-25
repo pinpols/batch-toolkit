@@ -264,14 +264,14 @@ async function runMerge() {
     >
       <div>
         <div
-          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
               分离正常行与异常行
             </h2>
-            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              自动挑出乱码或列数不对的行，分别保存为 .clean 和 .bad
+            <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+              挑出乱码或错列行，分别保存为 .clean 与 .bad
             </p>
           </div>
           <UiButton
@@ -302,14 +302,14 @@ async function runMerge() {
     >
       <div>
         <div
-          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
               清理文件头并统一换行
             </h2>
-            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              去掉隐藏的 UTF-8 BOM 标记，并将换行统一为 LF 或 CRLF
+            <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+              去除隐藏的 UTF-8 BOM，统一输出 LF 或 CRLF
             </p>
           </div>
           <UiButton
@@ -347,14 +347,14 @@ async function runMerge() {
     >
       <div>
         <div
-          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
               大文件拆分
             </h2>
-            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              按指定行数把大文件拆成多个小文件，可自动带上表头和 .chk
+            <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+              按指定行数拆成多个小文件，可自动带表头和 .chk
             </p>
           </div>
           <UiButton
@@ -397,14 +397,14 @@ async function runMerge() {
     >
       <div>
         <div
-          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
               多文件合并
             </h2>
-            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              将多个文件按顺序合并为一个，自动跳过重复表头并生成 .chk
+            <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+              按顺序合并多个文件，自动跳过重复表头并生成 .chk
             </p>
           </div>
           <UiButton
@@ -438,14 +438,14 @@ async function runMerge() {
     >
       <div>
         <div
-          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
               文件编码转换（转为 UTF-8）
             </h2>
-            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              将 GBK / GB18030 / UTF-16 等旧编码文件安全转为通用 UTF-8
+            <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+              将 GBK / GB18030 / UTF-16 等旧编码安全转为 UTF-8
             </p>
           </div>
           <UiButton
@@ -490,20 +490,20 @@ async function runMerge() {
     >
       <div>
         <div
-          class="mb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
           <div class="min-w-0">
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
               .gz 压缩与解压
             </h2>
-            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-              直接压缩或解压大体积 .gz 文件，支持同步生成 .chk
+            <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+              流式压缩或解压大体积 .gz 文件，支持同步生成 .chk
             </p>
           </div>
-          <div class="flex gap-1.5">
+          <div class="flex shrink-0 gap-1.5">
             <UiButton
               size="sm"
-              class="shrink-0 whitespace-nowrap"
+              class="w-16 shrink-0 whitespace-nowrap"
               :disabled="busy || !filePath"
               @click="runGzip(false)"
             >
@@ -511,7 +511,7 @@ async function runMerge() {
             </UiButton>
             <UiButton
               size="sm"
-              class="shrink-0 whitespace-nowrap"
+              class="w-16 shrink-0 whitespace-nowrap"
               :disabled="busy || !filePath"
               @click="runGzip(true)"
             >

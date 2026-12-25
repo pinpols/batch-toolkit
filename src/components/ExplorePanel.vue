@@ -246,7 +246,10 @@ watch(
         <input v-model="rulerWidthsRaw" class="ot-input w-48" placeholder="例如 12,10,10,16" />
       </div>
 
-      <div v-if="preview" class="mt-3 max-h-80 overflow-auto rounded-lg bg-[var(--muted)] p-2">
+      <div
+        v-if="preview"
+        class="mt-3 max-h-80 overflow-auto rounded-lg border border-[var(--border)]/70 bg-[var(--canvas)]/70 p-2"
+      >
         <div v-if="viewMode === 'raw'" class="font-mono text-xs leading-relaxed">
           <div
             v-for="(line, idx) in preview.lines"

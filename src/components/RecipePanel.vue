@@ -32,7 +32,18 @@ const emit = defineEmits<{
 }>()
 
 const activeSubTab = ref<'recipe' | 'cron'>('recipe')
+const activePreset = ref<'clean' | 'gbk' | 'maskSplit' | 'custom'>('clean')
 const recipeName = ref('标准入库清洗与出包')
+
+const PRESET_CARDS: Array<{
+  id: 'clean' | 'gbk' | 'maskSplit'
+  title: string
+  desc: string
+}> = [
+  { id: 'clean', title: '标准清理出包', desc: '统一换行 → 坏行分离 → 生成 .chk' },
+  { id: 'gbk', title: '旧编码转 UTF-8', desc: 'GB18030 转码 → 坏行分离 → 生成 .chk' },
+  { id: 'maskSplit', title: '脱敏并拆分', desc: '隐私脱敏 → 按行数拆分并附 .chk' },
+]
 const steps = ref<RecipeStep[]>([
   { kind: 'NORMALIZE', target_line_ending: 'LF', strip_utf8_bom: true },
   { kind: 'CLEAN', delimiter: ',', csv_quoted: true },
@@ -59,6 +70,7 @@ const STEP_LABELS: Record<RecipeStep['kind'], string> = {
 }
 
 function applyPreset(kind: 'clean' | 'gbk' | 'maskSplit') {
+  activePreset.value = kind
   if (kind === 'clean') {
     recipeName.value = '标准入库清洗与出包'
     steps.value = [
@@ -110,6 +122,7 @@ function applyPreset(kind: 'clean' | 'gbk' | 'maskSplit') {
 }
 
 function addStep() {
+  activePreset.value = 'custom'
   const delim = props.delimiter || ','
   switch (newStepKind.value) {
     case 'TRANSCODE':
@@ -159,6 +172,7 @@ function addStep() {
 }
 
 function removeStep(idx: number) {
+  activePreset.value = 'custom'
   steps.value.splice(idx, 1)
 }
 
@@ -281,25 +295,29 @@ async function executeRecipe() {
           </div>
         </div>
 
-        <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <label
-            class="flex min-w-56 flex-1 items-center gap-2 text-xs text-[var(--muted-foreground)]"
+        <div class="mb-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <button
+            v-for="p in PRESET_CARDS"
+            :key="p.id"
+            type="button"
+            class="flex cursor-pointer flex-col items-start rounded-lg border px-3 py-2 text-left transition"
+            :class="
+              activePreset === p.id
+                ? 'border-[var(--primary)]/50 bg-[var(--primary)]/10 text-[var(--foreground)]'
+                : 'border-[var(--border)] bg-[var(--canvas)]/60 text-[var(--foreground)]/85 hover:border-[var(--primary)]/35 hover:bg-[var(--muted)]/50'
+            "
+            @click="applyPreset(p.id)"
           >
-            <span class="shrink-0">流程名称</span>
-            <input v-model="recipeName" class="ot-input flex-1" placeholder="输入流程名称" />
+            <span class="text-xs font-medium">{{ p.title }}</span>
+            <span class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">{{ p.desc }}</span>
+          </button>
+        </div>
+
+        <div class="mb-3">
+          <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+            <span>流程名称</span>
+            <input v-model="recipeName" class="ot-input w-full" placeholder="输入流程名称" />
           </label>
-          <div class="flex flex-wrap items-center gap-1.5 text-xs">
-            <span class="text-[var(--muted-foreground)]">常用模板：</span>
-            <UiButton size="sm" variant="ghost" @click="applyPreset('clean')"
-              >标准清理出包</UiButton
-            >
-            <UiButton size="sm" variant="ghost" @click="applyPreset('gbk')"
-              >旧编码转 UTF-8</UiButton
-            >
-            <UiButton size="sm" variant="ghost" @click="applyPreset('maskSplit')"
-              >脱敏并拆分</UiButton
-            >
-          </div>
         </div>
 
         <RecipeFlowPreview

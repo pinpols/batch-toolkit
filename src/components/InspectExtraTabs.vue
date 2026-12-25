@@ -251,22 +251,8 @@ async function exportDirMarkdown() {
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
-          <UiButton size="sm" :disabled="!filePath" @click="handleInferSchema">
-            <FileCode2 class="h-3.5 w-3.5" /> 按表头生成
-          </UiButton>
-          <UiButton size="sm" @click="handleLoadTenantPackagePreset"> 配置包模板 </UiButton>
           <UiButton size="sm" @click="handleImportSchema">
             <FolderOpen class="h-3.5 w-3.5" /> 导入规则
-          </UiButton>
-          <UiButton size="sm" :disabled="!schemaJson.trim()" @click="handleExportSchema">
-            <Download class="h-3.5 w-3.5" /> 保存规则
-          </UiButton>
-          <UiButton
-            size="sm"
-            :disabled="!schemaJson.trim()"
-            @click="handleExportFileTemplateFromSchema"
-          >
-            导出模板草案
           </UiButton>
           <UiButton
             variant="primary"
@@ -303,6 +289,37 @@ async function exportDirMarkdown() {
         class="w-full rounded-lg border border-[var(--border)] bg-[var(--canvas)]/70 p-3 font-mono text-xs text-[var(--foreground)] focus-visible:border-[var(--primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/30"
         placeholder='点击"按表头生成"或"导入规则"加载字段核对模板…'
       />
+
+      <div
+        class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)]/50 pt-3 text-xs"
+      >
+        <div class="flex flex-wrap gap-1.5">
+          <UiButton size="sm" variant="ghost" :disabled="!filePath" @click="handleInferSchema">
+            <FileCode2 class="h-3.5 w-3.5" /> 按表头生成
+          </UiButton>
+          <UiButton size="sm" variant="ghost" @click="handleLoadTenantPackagePreset">
+            配置包模板
+          </UiButton>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <UiButton
+            size="sm"
+            variant="ghost"
+            :disabled="!schemaJson.trim()"
+            @click="handleExportSchema"
+          >
+            <Download class="h-3.5 w-3.5" /> 保存规则
+          </UiButton>
+          <UiButton
+            size="sm"
+            variant="ghost"
+            :disabled="!schemaJson.trim()"
+            @click="handleExportFileTemplateFromSchema"
+          >
+            导出模板草案
+          </UiButton>
+        </div>
+      </div>
     </section>
 
     <section
