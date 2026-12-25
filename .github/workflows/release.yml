@@ -47,7 +47,24 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'OttoK ${{ github.ref_name }}'
-          releaseBody: 'OttoK — 纯离线大文件预检、.chk 校验与预览工具（macOS / Windows / Linux 桌面端 + ottok CLI）。'
+          releaseBody: |
+            ## OttoK ${{ github.ref_name }}
+            纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（macOS / Windows / Linux 桌面端 + `ottok` 命令行），免装任何语言运行时。
+
+            ### macOS 安装与首次打开提示
+            1. 下载对应芯片安装包（Apple Silicon 选 `aarch64.dmg`，Intel 选 `x64.dmg`），双击拖入「应用程序」。
+            2. 如首次打开提示「无法验证开发者 / 已损坏」，在终端复制执行一次即可：
+            ```bash
+            xattr -cr /Applications/OttoK.app
+            ```
+
+            ### Windows 安装与首次打开提示
+            1. 下载 `OttoK_*_x64-setup.exe`（简体中文向导，支持自定义安装目录）。
+            2. 如需一键自动选盘安装（有 D 盘装 `D:\OttoK`，无 D 盘自动装 `C:\OttoK`），在安装包所在目录运行：
+            ```powershell
+            $dir = if (Test-Path "D:\") { "D:\OttoK" } else { "C:\OttoK" }; Start-Process .\OttoK_*_x64-setup.exe -ArgumentList "/S /D=$dir" -Wait
+            ```
+            3. 如首次运行弹出 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」。
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}

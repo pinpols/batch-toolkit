@@ -9,6 +9,45 @@
 - UI 交互与设计语言规范：[docs/UI_DESIGN_STANDARDS.md](./docs/UI_DESIGN_STANDARDS.md)
 - 工程规范与集成指南：[docs/ENGINEERING.md](./docs/ENGINEERING.md)
 
+## 安装与首次打开指南（免语言运行时）
+
+**OttoK** 为纯原生轻量安装（约 5~15 MB），**无需安装 Rust、Node.js、Java 或 Python**，全程离线运行、不装后台服务。
+
+前往 [GitHub Releases](https://github.com/pinpols/batch-toolkit/releases/latest) 下载对应平台安装包：
+
+### macOS 安装
+
+1. 下载 `.dmg` 安装包（M1/M2/M3/M4 选 `aarch64.dmg`，Intel 芯片选 `x64.dmg`），双击后将 **OttoK.app** 拖入 `Applications`。
+2. **首次打开提示**：由于开源包未配置 Apple 付费公证证书，首次打开若提示「无法验证开发者 / 已损坏」，在终端复制执行一次即可（之后直接双击打开）：
+
+```bash
+xattr -cr /Applications/OttoK.app
+```
+
+3. 可选安装命令行 `ottok`（解压后放入 `/usr/local/bin`）：
+
+```bash
+tar -xzf ottok-*-apple-darwin.tar.gz && sudo mv ottok /usr/local/bin/ && ottok --help
+```
+
+### Windows 安装
+
+1. 下载 `OttoK_*_x64-setup.exe`（简体中文安装向导，支持自定义安装路径；有 D 盘推荐选 `D:\OttoK`，无 D 盘保留默认 C 盘即可）。
+2. **命令行一键自动选盘安装**（有 `D:\` 默认装 `D:\OttoK`，无 `D:\` 自动装 `C:\OttoK`）：
+
+```powershell
+$dir = if (Test-Path "D:\") { "D:\OttoK" } else { "C:\OttoK" }
+Start-Process .\OttoK_*_x64-setup.exe -ArgumentList "/S /D=$dir" -Wait
+```
+
+3. **首次打开提示**：若弹出 Windows SmartScreen 蓝色提示，点击「更多信息」→「仍要运行」即可。
+4. 可选安装命令行 `ottok.exe`（有 D 盘放 `D:\OttoK\cli`，无 D 盘放 `C:\OttoK\cli` 并加入当前用户 `PATH`）：
+
+```powershell
+$cliDir = if (Test-Path "D:\") { "D:\OttoK\cli" } else { "C:\OttoK\cli" }
+[Environment]::SetEnvironmentVariable("Path", $env:Path + ";$cliDir", "User")
+```
+
 ## 目录结构
 
 ```text

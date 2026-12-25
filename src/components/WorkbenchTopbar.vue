@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { Check, Copy, FolderOpen, History, PanelLeft, Search, X } from 'lucide-vue-next'
+import { Check, Copy, FolderOpen, HelpCircle, History, PanelLeft, Search, X } from 'lucide-vue-next'
 
 import { formatBytes } from '@/lib/format'
 import type { FileSniffResult } from '@/types/toolkit'
@@ -21,6 +21,7 @@ const emit = defineEmits<{
   clearRecent: []
   clearFile: []
   openPalette: []
+  openTips: []
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -214,6 +215,16 @@ onUnmounted(() => {
             <X class="h-3 w-3" />
           </button>
         </div>
+
+        <button
+          type="button"
+          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          title="使用提示与常用命令"
+          aria-label="使用提示与常用命令"
+          @click="emit('openTips')"
+        >
+          <HelpCircle class="h-4 w-4" />
+        </button>
       </div>
     </div>
   </header>

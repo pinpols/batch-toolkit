@@ -7,6 +7,7 @@ import EmptyWorkbenchState from '@/components/EmptyWorkbenchState.vue'
 import ExplorePanel from '@/components/ExplorePanel.vue'
 import InspectPanel from '@/components/InspectPanel.vue'
 import MaskMockPanel from '@/components/MaskMockPanel.vue'
+import QuickTipsModal from '@/components/QuickTipsModal.vue'
 import RecipePanel from '@/components/RecipePanel.vue'
 import ReconcilePanel from '@/components/ReconcilePanel.vue'
 import SidecarPanel from '@/components/SidecarPanel.vue'
@@ -46,6 +47,7 @@ const { isDark, setThemeMode } = useTheme()
 const activeModule = ref<WorkbenchModule>('inspect')
 const sidebarOpen = ref(true)
 const paletteOpen = ref(false)
+const tipsOpen = ref(false)
 const filePath = ref('')
 const sniff = ref<FileSniffResult | null>(null)
 const isDragging = ref(false)
@@ -199,10 +201,16 @@ function handleGlobalKeydown(event: KeyboardEvent) {
   const inInput =
     target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT'
 
-  if (event.key === 'Escape' && notice.value) {
-    clearNoticeTimer()
-    notice.value = null
-    return
+  if (event.key === 'Escape') {
+    if (tipsOpen.value) {
+      tipsOpen.value = false
+      return
+    }
+    if (notice.value) {
+      clearNoticeTimer()
+      notice.value = null
+      return
+    }
   }
 
   if (!meta) return
@@ -266,8 +274,11 @@ onUnmounted(() => {
       @clear-recent="clearRecentFiles"
       @clear-file="clearFile"
       @open-palette="paletteOpen = true"
+      @open-tips="tipsOpen = true"
       @notify="handleNotify"
     />
+
+    <QuickTipsModal :open="tipsOpen" @close="tipsOpen = false" />
 
     <CommandPalette
       :open="paletteOpen"
