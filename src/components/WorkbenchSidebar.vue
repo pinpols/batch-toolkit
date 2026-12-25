@@ -4,6 +4,7 @@ import {
   FileSearch,
   GitCompareArrows,
   Moon,
+  Plus,
   ScanSearch,
   Scissors,
   ShieldCheck,
@@ -17,10 +18,12 @@ import type { WorkbenchModule } from '@/types/toolkit'
 
 defineProps<{
   activeModule: WorkbenchModule
+  busy: boolean
 }>()
 
 const emit = defineEmits<{
   select: [module: WorkbenchModule]
+  pickFile: []
 }>()
 
 const { isDark, setThemeMode } = useTheme()
@@ -36,7 +39,6 @@ function toggleLightDark() {
 interface NavItem {
   id: WorkbenchModule
   label: string
-  hint: string
   icon: typeof FileSearch
 }
 
@@ -44,17 +46,17 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
   {
     title: '预检与排障',
     items: [
-      { id: 'inspect', label: '文件预检', hint: '扫描 · 汇总 · 规则', icon: ScanSearch },
-      { id: 'sidecar', label: '.chk 验签', hint: 'v1 契约 · 目录到达', icon: ShieldCheck },
-      { id: 'explore', label: '浏览与检索', hint: '跳行 · Tail · 搜索', icon: FileSearch },
+      { id: 'inspect', label: '文件预检', icon: ScanSearch },
+      { id: 'sidecar', label: '.chk 验签', icon: ShieldCheck },
+      { id: 'explore', label: '浏览与检索', icon: FileSearch },
     ],
   },
   {
     title: '加工与对账',
     items: [
-      { id: 'transform', label: '清洗与分合', hint: '剥离 · 转码 · 分片', icon: Scissors },
-      { id: 'reconcile', label: '离线对账', hint: '双文件主键差异', icon: GitCompareArrows },
-      { id: 'maskMock', label: '脱敏与造数', hint: '合规脱敏 · 仿真注入', icon: Sparkles },
+      { id: 'transform', label: '清洗与分合', icon: Scissors },
+      { id: 'reconcile', label: '离线对账', icon: GitCompareArrows },
+      { id: 'maskMock', label: '脱敏与造数', icon: Sparkles },
     ],
   },
 ]
@@ -62,74 +64,70 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
 
 <template>
   <aside
-    class="flex h-screen w-56 shrink-0 select-none flex-col justify-between border-r border-[var(--border)] bg-[var(--card)] px-3 py-3.5"
+    class="flex h-full w-56 shrink-0 select-none flex-col justify-between bg-[var(--shell)] px-2.5 pb-3 pt-1"
   >
     <div class="flex flex-col gap-4">
-      <div class="flex items-center gap-2.5 border-b border-[var(--border)]/70 px-1.5 pb-3.5">
-        <img :src="brandIcon" alt="OttoK" class="h-9 w-9 shrink-0 rounded-lg" />
-        <div class="min-w-0">
-          <div class="truncate text-sm font-semibold tracking-tight text-[var(--foreground)]">
-            OttoK
-          </div>
-          <div class="truncate text-[11px] text-[var(--muted-foreground)]">离线大文件工具箱</div>
-        </div>
-      </div>
+      <button
+        type="button"
+        :disabled="busy"
+        class="flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--canvas)]/70 px-3 text-[13px] font-medium text-[var(--foreground)] transition duration-150 hover:bg-[var(--card)] active:scale-[0.99] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+        @click="emit('pickFile')"
+      >
+        <Plus class="h-4 w-4 text-[var(--muted-foreground)]" />
+        <span>打开本地文件</span>
+      </button>
 
-      <nav class="flex flex-col gap-3.5" aria-label="功能模块导航">
-        <div v-for="group in navGroups" :key="group.title" class="flex flex-col gap-1">
+      <nav class="flex flex-col gap-4" aria-label="功能模块导航">
+        <div v-for="group in navGroups" :key="group.title" class="flex flex-col gap-0.5">
           <div
-            class="px-2 pb-0.5 text-[11px] font-medium tracking-wide text-[var(--muted-foreground)]/80"
+            class="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-[var(--muted-foreground)]/75"
           >
             {{ group.title }}
           </div>
-          <div class="flex flex-col divide-y divide-[var(--border)]/50">
-            <div v-for="item in group.items" :key="item.id" class="py-0.5 first:pt-0 last:pb-0">
-              <button
-                type="button"
-                class="group relative flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left transition duration-150 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-                :class="
-                  activeModule === item.id
-                    ? 'bg-[var(--primary)]/12 text-[var(--primary)]'
-                    : 'text-[var(--foreground)] hover:bg-[var(--muted)]/75'
-                "
-                @click="emit('select', item.id)"
-              >
-                <span
-                  class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition duration-150"
-                  :class="
-                    activeModule === item.id
-                      ? 'bg-[var(--primary)] text-white shadow-xs'
-                      : 'bg-[var(--muted)] text-[var(--muted-foreground)] group-hover:text-[var(--foreground)]'
-                  "
-                >
-                  <component :is="item.icon" class="h-3.5 w-3.5" />
-                </span>
-                <div class="min-w-0 flex-1">
-                  <div class="truncate text-[13px] font-medium leading-tight">
-                    {{ item.label }}
-                  </div>
-                  <div class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
-                    {{ item.hint }}
-                  </div>
-                </div>
-              </button>
-            </div>
-          </div>
+          <button
+            v-for="item in group.items"
+            :key="item.id"
+            type="button"
+            class="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+            :class="
+              activeModule === item.id
+                ? 'bg-[var(--muted)] font-medium text-[var(--foreground)]'
+                : 'text-[var(--muted-foreground)] hover:bg-[var(--muted)]/55 hover:text-[var(--foreground)]'
+            "
+            @click="emit('select', item.id)"
+          >
+            <component
+              :is="item.icon"
+              class="h-4 w-4 shrink-0"
+              :class="
+                activeModule === item.id
+                  ? 'text-[var(--primary)]'
+                  : 'text-[var(--muted-foreground)]'
+              "
+            />
+            <span class="truncate">{{ item.label }}</span>
+          </button>
         </div>
       </nav>
     </div>
 
     <div
-      class="flex items-center justify-between border-t border-[var(--border)] pt-3 text-[11px] text-[var(--muted-foreground)]"
+      class="flex items-center justify-between px-1.5 pt-2 text-[11px] text-[var(--muted-foreground)]"
     >
-      <span class="inline-flex items-center gap-1.5 px-1" title="纯离线零外联">
-        <WifiOff class="h-3.5 w-3.5" />
-        <span class="font-mono tabular">v0.1.0</span>
-      </span>
+      <div class="flex items-center gap-2">
+        <img :src="brandIcon" alt="OttoK" class="h-5 w-5 rounded-md" />
+        <span class="font-medium text-[var(--foreground)]">OttoK</span>
+        <span
+          class="inline-flex items-center gap-1 font-mono tabular opacity-75"
+          title="纯离线零外联"
+        >
+          <WifiOff class="h-3 w-3" /> v0.1.0
+        </span>
+      </div>
 
       <button
         type="button"
-        class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] transition duration-150 hover:bg-[var(--muted)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+        class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--muted-foreground)] transition duration-150 hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
         :title="isDark ? '单击切换为明亮模式' : '单击切换为暗黑模式'"
         :aria-label="isDark ? '切换为明亮模式' : '切换为暗黑模式'"
         @click="toggleLightDark"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { FolderOpen, Sparkles, X } from 'lucide-vue-next'
+import { FolderOpen, PanelLeft, Sparkles, X } from 'lucide-vue-next'
 
 import EmptyWorkbenchState from '@/components/EmptyWorkbenchState.vue'
 import ExplorePanel from '@/components/ExplorePanel.vue'
@@ -11,13 +11,22 @@ import SidecarPanel from '@/components/SidecarPanel.vue'
 import TaskProgressBar from '@/components/TaskProgressBar.vue'
 import TransformPanel from '@/components/TransformPanel.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
-import UiButton from '@/components/ui/UiButton.vue'
 import WorkbenchSidebar from '@/components/WorkbenchSidebar.vue'
 import { formatBytes } from '@/lib/format'
 import { cancelTask, listenFileDrop, pickLocalFile, sniffFile } from '@/lib/ipc'
 import type { FileSniffResult, TaskProgress, WorkbenchModule } from '@/types/toolkit'
 
+const MODULE_TITLES: Record<WorkbenchModule, string> = {
+  inspect: '文件预检',
+  sidecar: '.chk 验签',
+  explore: '浏览与检索',
+  transform: '清洗与分合',
+  reconcile: '离线对账',
+  maskMock: '脱敏与造数',
+}
+
 const activeModule = ref<WorkbenchModule>('inspect')
+const sidebarOpen = ref(true)
 const filePath = ref('')
 const sniff = ref<FileSniffResult | null>(null)
 const isDragging = ref(false)
@@ -30,6 +39,7 @@ const notice = ref<{ kind: 'info' | 'error'; message: string } | null>(null)
 
 const busy = computed(() => activeTaskId.value !== null)
 const detectedDelimiter = computed(() => sniff.value?.suggestedDelimiter ?? ',')
+const activeTitle = computed(() => MODULE_TITLES[activeModule.value])
 const showEmptyGuide = computed(
   () =>
     !filePath.value &&
@@ -128,61 +138,90 @@ onUnmounted(() => {
 
 <template>
   <div
-    class="flex h-screen select-none overflow-hidden bg-[var(--background)] text-[var(--foreground)]"
+    class="flex h-screen select-none flex-col overflow-hidden bg-[var(--shell)] text-[var(--foreground)]"
   >
-    <WorkbenchSidebar :active-module="activeModule" @select="activeModule = $event" />
+    <!-- 统一 macOS 原生一体式顶栏（左侧留出红绿灯空间，全条可拖拽移动窗口） -->
+    <header
+      data-tauri-drag-region
+      class="flex h-10 shrink-0 items-center justify-between gap-3 pl-20 pr-3"
+    >
+      <div class="flex min-w-0 items-center gap-2">
+        <button
+          type="button"
+          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          :title="sidebarOpen ? '收起侧栏' : '展开侧栏'"
+          :aria-label="sidebarOpen ? '收起侧栏' : '展开侧栏'"
+          @click="sidebarOpen = !sidebarOpen"
+        >
+          <PanelLeft class="h-4 w-4" />
+        </button>
 
-    <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <header
-        class="shrink-0 border-b px-5 py-3 transition duration-150"
-        :class="
-          isDragging
-            ? 'border-dashed border-[var(--primary)] bg-[var(--primary)]/8'
-            : 'border-[var(--border)] bg-[var(--card)]/90'
-        "
-      >
-        <div class="flex flex-wrap items-center gap-2">
-          <UiButton
-            :variant="filePath ? 'secondary' : 'primary'"
-            :disabled="busy"
-            @click="handlePickFile"
-          >
-            <FolderOpen class="h-3.5 w-3.5" /> {{ filePath ? '更换文件' : '选择本地文件' }}
-          </UiButton>
-          <div class="relative flex min-w-64 flex-1 items-center">
-            <input
-              v-model="filePath"
-              class="w-full select-text rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 pr-8 font-mono text-xs text-[var(--foreground)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-              placeholder="拖入本地大文件，或粘贴绝对路径后按回车嗅探"
-              @keyup.enter="filePath.trim() && applyFilePath(filePath.trim())"
-            />
-            <button
-              v-if="filePath && !busy"
-              type="button"
-              class="absolute right-2 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-              title="清除当前文件"
-              @click="clearFile"
-            >
-              <X class="h-3 w-3" />
-            </button>
-          </div>
+        <div
+          data-tauri-drag-region
+          class="flex min-w-0 items-center gap-1.5 text-xs text-[var(--muted-foreground)]"
+        >
+          <span class="font-medium text-[var(--foreground)]">OttoK</span>
+          <span>/</span>
+          <span class="truncate text-[var(--foreground)]">{{ activeTitle }}</span>
         </div>
+      </div>
 
-        <div v-if="sniff" class="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-          <span class="inline-flex items-center gap-1 text-[var(--muted-foreground)]">
-            <Sparkles class="h-3 w-3 text-[var(--primary)]" /> 智能嗅探：
+      <div class="flex min-w-0 items-center gap-2">
+        <div
+          v-if="filePath"
+          class="flex max-w-md items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--canvas)]/80 px-2.5 py-1 text-[11px]"
+        >
+          <FolderOpen class="h-3 w-3 shrink-0 text-[var(--primary)]" />
+          <span class="truncate font-mono text-[var(--foreground)]" :title="filePath">
+            {{ sniff?.fileName || filePath }}
           </span>
-          <UiBadge tone="neutral">{{ formatBytes(sniff.byteSize) }}</UiBadge>
+          <span v-if="sniff" class="shrink-0 font-mono tabular text-[var(--muted-foreground)]">
+            {{ formatBytes(sniff.byteSize) }}
+          </span>
+          <button
+            v-if="!busy"
+            type="button"
+            class="ml-0.5 inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            title="关闭当前文件"
+            @click="clearFile"
+          >
+            <X class="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主体区：左侧克制导航 + 右侧内嵌圆角画布（统一单一布局） -->
+    <div class="flex min-h-0 flex-1 overflow-hidden">
+      <WorkbenchSidebar
+        v-if="sidebarOpen"
+        :active-module="activeModule"
+        :busy="busy"
+        @select="activeModule = $event"
+        @pick-file="handlePickFile"
+      />
+
+      <main
+        class="m-2 mt-0 flex min-h-0 min-w-0 flex-1 select-text flex-col overflow-hidden rounded-xl border bg-[var(--canvas)] transition duration-150"
+        :class="isDragging ? 'border-dashed border-[var(--primary)]' : 'border-[var(--border)]'"
+      >
+        <div
+          v-if="sniff"
+          class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border)]/70 px-5 py-2 text-[11px]"
+        >
+          <span class="inline-flex items-center gap-1 text-[var(--muted-foreground)]">
+            <Sparkles class="h-3 w-3 text-[var(--primary)]" /> 嗅探
+          </span>
           <UiBadge :tone="sniff.lineEnding === 'MIXED' ? 'warning' : 'neutral'">
             {{ sniff.lineEnding }}
           </UiBadge>
-          <UiBadge v-if="sniff.hasUtf8Bom" tone="warning">含 UTF-8 BOM</UiBadge>
+          <UiBadge v-if="sniff.hasUtf8Bom" tone="warning">UTF-8 BOM</UiBadge>
           <UiBadge v-if="sniff.suggestedDelimiter" tone="primary">
             分隔符 "{{ sniff.suggestedDelimiter === '\t' ? '\\t' : sniff.suggestedDelimiter }}" · 约
             {{ sniff.estimatedColumns }} 列
           </UiBadge>
           <UiBadge v-else-if="sniff.suggestedFixedByteWidth" tone="primary">
-            疑似定长 {{ sniff.suggestedFixedByteWidth }} B
+            定长 {{ sniff.suggestedFixedByteWidth }} B
           </UiBadge>
           <button
             v-if="sniff.pairedChkPath && activeModule !== 'sidecar'"
@@ -190,119 +229,119 @@ onUnmounted(() => {
             class="cursor-pointer rounded-md bg-[var(--success)]/12 px-2 py-0.5 text-[11px] font-medium text-[var(--success)] transition hover:opacity-85"
             @click="activeModule = 'sidecar'"
           >
-            检测到同目录 .chk，单击去验签 →
+            同目录存在 .chk，去验签 →
           </button>
         </div>
-      </header>
 
-      <main class="flex min-h-0 flex-1 select-text flex-col gap-4 overflow-y-auto p-5">
-        <Transition name="notice-slide">
-          <TaskProgressBar
-            v-if="busy"
-            :label="activeTaskLabel"
-            :progress="activeProgress"
-            @cancel="handleCancelTask"
-          />
-        </Transition>
-
-        <Transition name="notice-slide">
-          <div
-            v-if="notice"
-            class="flex items-center justify-between gap-2 rounded-lg px-3.5 py-2 text-xs"
-            :class="
-              notice.kind === 'error'
-                ? 'bg-[var(--destructive)]/12 text-[var(--destructive)]'
-                : 'bg-[var(--primary)]/12 text-[var(--primary)]'
-            "
-          >
-            <span>{{ notice.message }}</span>
-            <button
-              type="button"
-              class="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-70 transition hover:opacity-100"
-              title="关闭提示"
-              @click="notice = null"
-            >
-              <X class="h-3 w-3" />
-            </button>
-          </div>
-        </Transition>
-
-        <Transition name="panel-fade" mode="out-in">
-          <div
-            :key="`${activeModule}-${showEmptyGuide}`"
-            class="flex min-h-0 flex-1 flex-col gap-4"
-          >
-            <EmptyWorkbenchState
-              v-if="showEmptyGuide"
-              :dragging="isDragging"
-              @pick-file="handlePickFile"
-              @go-mock="activeModule = 'maskMock'"
+        <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
+          <Transition name="notice-slide">
+            <TaskProgressBar
+              v-if="busy"
+              :label="activeTaskLabel"
+              :progress="activeProgress"
+              @cancel="handleCancelTask"
             />
-            <template v-else>
-              <InspectPanel
-                v-if="activeModule === 'inspect'"
-                :file-path="filePath"
-                :sniff="sniff"
-                :busy="busy"
-                @task-start="handleTaskStart"
-                @task-progress="handleTaskProgress"
-                @task-end="handleTaskEnd"
-                @jump-to-line="handleJumpToLine"
-                @notify="handleNotify"
+          </Transition>
+
+          <Transition name="notice-slide">
+            <div
+              v-if="notice"
+              class="flex items-center justify-between gap-2 rounded-lg px-3.5 py-2 text-xs"
+              :class="
+                notice.kind === 'error'
+                  ? 'bg-[var(--destructive)]/12 text-[var(--destructive)]'
+                  : 'bg-[var(--primary)]/12 text-[var(--primary)]'
+              "
+            >
+              <span>{{ notice.message }}</span>
+              <button
+                type="button"
+                class="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-70 transition hover:opacity-100"
+                title="关闭提示"
+                @click="notice = null"
+              >
+                <X class="h-3 w-3" />
+              </button>
+            </div>
+          </Transition>
+
+          <Transition name="panel-fade" mode="out-in">
+            <div
+              :key="`${activeModule}-${showEmptyGuide}`"
+              class="flex min-h-0 flex-1 flex-col gap-4"
+            >
+              <EmptyWorkbenchState
+                v-if="showEmptyGuide"
+                :dragging="isDragging"
+                @pick-file="handlePickFile"
+                @go-mock="activeModule = 'maskMock'"
               />
-              <SidecarPanel
-                v-else-if="activeModule === 'sidecar'"
-                :file-path="filePath"
-                :busy="busy"
-                @task-start="handleTaskStart"
-                @task-progress="handleTaskProgress"
-                @task-end="handleTaskEnd"
-                @notify="handleNotify"
-              />
-              <ExplorePanel
-                v-else-if="activeModule === 'explore'"
-                :file-path="filePath"
-                :delimiter="detectedDelimiter"
-                :highlight-line="jumpTargetLine"
-                :busy="busy"
-                @task-start="handleTaskStart"
-                @task-progress="handleTaskProgress"
-                @task-end="handleTaskEnd"
-                @notify="handleNotify"
-              />
-              <TransformPanel
-                v-else-if="activeModule === 'transform'"
-                :file-path="filePath"
-                :delimiter="detectedDelimiter"
-                :busy="busy"
-                @task-start="handleTaskStart"
-                @task-progress="handleTaskProgress"
-                @task-end="handleTaskEnd"
-                @notify="handleNotify"
-              />
-              <ReconcilePanel
-                v-else-if="activeModule === 'reconcile'"
-                :file-path="filePath"
-                :delimiter="detectedDelimiter"
-                :busy="busy"
-                @task-start="handleTaskStart"
-                @task-progress="handleTaskProgress"
-                @task-end="handleTaskEnd"
-                @notify="handleNotify"
-              />
-              <MaskMockPanel
-                v-else
-                :file-path="filePath"
-                :delimiter="detectedDelimiter"
-                :busy="busy"
-                @task-start="handleTaskStart"
-                @task-progress="handleTaskProgress"
-                @task-end="handleTaskEnd"
-                @notify="handleNotify"
-              />
-            </template>
-          </div>
-        </Transition>
+              <template v-else>
+                <InspectPanel
+                  v-if="activeModule === 'inspect'"
+                  :file-path="filePath"
+                  :sniff="sniff"
+                  :busy="busy"
+                  @task-start="handleTaskStart"
+                  @task-progress="handleTaskProgress"
+                  @task-end="handleTaskEnd"
+                  @jump-to-line="handleJumpToLine"
+                  @notify="handleNotify"
+                />
+                <SidecarPanel
+                  v-else-if="activeModule === 'sidecar'"
+                  :file-path="filePath"
+                  :busy="busy"
+                  @task-start="handleTaskStart"
+                  @task-progress="handleTaskProgress"
+                  @task-end="handleTaskEnd"
+                  @notify="handleNotify"
+                />
+                <ExplorePanel
+                  v-else-if="activeModule === 'explore'"
+                  :file-path="filePath"
+                  :delimiter="detectedDelimiter"
+                  :highlight-line="jumpTargetLine"
+                  :busy="busy"
+                  @task-start="handleTaskStart"
+                  @task-progress="handleTaskProgress"
+                  @task-end="handleTaskEnd"
+                  @notify="handleNotify"
+                />
+                <TransformPanel
+                  v-else-if="activeModule === 'transform'"
+                  :file-path="filePath"
+                  :delimiter="detectedDelimiter"
+                  :busy="busy"
+                  @task-start="handleTaskStart"
+                  @task-progress="handleTaskProgress"
+                  @task-end="handleTaskEnd"
+                  @notify="handleNotify"
+                />
+                <ReconcilePanel
+                  v-else-if="activeModule === 'reconcile'"
+                  :file-path="filePath"
+                  :delimiter="detectedDelimiter"
+                  :busy="busy"
+                  @task-start="handleTaskStart"
+                  @task-progress="handleTaskProgress"
+                  @task-end="handleTaskEnd"
+                  @notify="handleNotify"
+                />
+                <MaskMockPanel
+                  v-else
+                  :file-path="filePath"
+                  :delimiter="detectedDelimiter"
+                  :busy="busy"
+                  @task-start="handleTaskStart"
+                  @task-progress="handleTaskProgress"
+                  @task-end="handleTaskEnd"
+                  @notify="handleNotify"
+                />
+              </template>
+            </div>
+          </Transition>
+        </div>
       </main>
     </div>
   </div>

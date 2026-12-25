@@ -12,12 +12,14 @@
   "app": {
     "windows": [
       {
-        "title": "OttoK — 批处理离线文件预检与校验工具",
-        "width": 1024,
-        "height": 720,
-        "minWidth": 820,
-        "minHeight": 560,
-        "resizable": true
+        "title": "OttoK",
+        "width": 1120,
+        "height": 740,
+        "minWidth": 860,
+        "minHeight": 580,
+        "resizable": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       }
     ],
     "security": {

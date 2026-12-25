@@ -4,11 +4,13 @@
 
 :root {
   color-scheme: light;
+  --shell: #eef0f4;
+  --canvas: #ffffff;
   --background: #f5f6f8;
   --foreground: #111827;
-  --card: #ffffff;
+  --card: #f8f9fb;
   --muted: #eef0f4;
-  --muted-foreground: #525866;
+  --muted-foreground: #5c6370;
   --border: #e2e5ec;
   --primary: #0071e3;
   --success: #15803d;
@@ -18,12 +20,14 @@
 
 .dark {
   color-scheme: dark;
-  --background: #111215;
+  --shell: #0c0d10;
+  --canvas: #131418;
+  --background: #0c0d10;
   --foreground: #f3f4f6;
-  --card: #191b20;
-  --muted: #23262e;
-  --muted-foreground: #9ca3af;
-  --border: #2c303a;
+  --card: #1a1c22;
+  --muted: #22252d;
+  --muted-foreground: #8f96a3;
+  --border: #262932;
   --primary: #2f8cff;
   --success: #22c55e;
   --warning: #f59e0b;
