@@ -21,12 +21,12 @@ const RECENT_STORAGE_KEY = 'ottok.recentFiles'
 
 const MODULE_TITLES: Record<WorkbenchModule, string> = {
   inspect: '文件预检',
-  sidecar: '.chk 验签',
-  explore: '浏览与检索',
-  transform: '清洗与转码',
+  sidecar: '清单验签',
+  explore: '浏览检索',
+  transform: '清洗转码',
   reconcile: '离线对账',
-  maskMock: '脱敏与造数',
-  recipe: '离线流水线',
+  maskMock: '脱敏造数',
+  recipe: '流程编排',
 }
 
 const activeModule = ref<WorkbenchModule>('inspect')

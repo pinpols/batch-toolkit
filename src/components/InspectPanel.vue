@@ -259,7 +259,7 @@ async function exportReport(kind: 'json' | 'md') {
         <button
           v-for="t in [
             { id: 'basic', label: '结构预检' },
-            { id: 'schema', label: 'Schema 与尾标' },
+            { id: 'schema', label: '契约尾标' },
             { id: 'profile', label: '列级画像' },
             { id: 'directory', label: '目录巡检' },
           ] as const"

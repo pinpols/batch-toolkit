@@ -45,21 +45,21 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
     title: '巡检与契约',
     items: [
       { id: 'inspect', label: '文件预检', icon: ScanSearch },
-      { id: 'sidecar', label: '.chk 验签', icon: ShieldCheck },
-      { id: 'explore', label: '浏览与检索', icon: FileSearch },
+      { id: 'sidecar', label: '清单验签', icon: ShieldCheck },
+      { id: 'explore', label: '浏览检索', icon: FileSearch },
     ],
   },
   {
     title: '加工与对账',
     items: [
-      { id: 'transform', label: '清洗与转码', icon: Scissors },
+      { id: 'transform', label: '清洗转码', icon: Scissors },
       { id: 'reconcile', label: '离线对账', icon: GitCompareArrows },
-      { id: 'maskMock', label: '脱敏与造数', icon: Sparkles },
+      { id: 'maskMock', label: '脱敏造数', icon: Sparkles },
     ],
   },
   {
-    title: '自动化',
-    items: [{ id: 'recipe', label: '离线流水线', icon: Workflow }],
+    title: '批量自动化',
+    items: [{ id: 'recipe', label: '流程编排', icon: Workflow }],
   },
 ]
 </script>
