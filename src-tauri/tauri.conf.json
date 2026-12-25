@@ -40,7 +40,7 @@
       {
         "ext": ["chk"],
         "name": "OttoK Sidecar Manifest",
-        "description": "OtterFlow 批处理伴随校验清单 (.chk)",
+        "description": "OtterFlow Batch Sidecar Manifest (.chk)",
         "role": "Viewer"
       }
     ],
