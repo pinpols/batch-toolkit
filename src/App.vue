@@ -140,11 +140,11 @@ onUnmounted(() => {
   <div
     class="flex h-screen select-none flex-col overflow-hidden bg-[var(--shell)] text-[var(--foreground)]"
   >
-    <!-- 统一 macOS 原生一体式顶栏：高度 36px 对齐红绿灯中轴，面包屑左沿与主画布严格齐平 -->
-    <header data-tauri-drag-region class="flex h-9 shrink-0 items-center">
+    <!-- 统一 macOS 原生一体式顶栏：内容区 28px 居中对齐 y=14px 红绿灯中轴，底留 8px 与右侧画布外边距等距 -->
+    <header data-tauri-drag-region class="flex h-9 shrink-0 items-start">
       <div
         data-tauri-drag-region
-        class="flex h-full shrink-0 items-center gap-1 pl-[76px] pr-2"
+        class="flex h-7 shrink-0 items-center gap-1 pl-[76px] pr-2"
         :class="sidebarOpen ? 'w-52' : 'w-auto'"
       >
         <button
@@ -171,7 +171,8 @@ onUnmounted(() => {
 
       <div
         data-tauri-drag-region
-        class="flex h-full min-w-0 flex-1 items-center justify-between gap-3 pl-2 pr-3"
+        class="flex h-7 min-w-0 flex-1 items-center justify-between gap-3 pr-3"
+        :class="sidebarOpen ? 'pl-0.5' : 'pl-2'"
       >
         <div
           data-tauri-drag-region
@@ -217,8 +218,11 @@ onUnmounted(() => {
       />
 
       <main
-        class="m-2 mt-0 flex min-h-0 min-w-0 flex-1 select-text flex-col overflow-hidden rounded-xl border bg-[var(--canvas)] transition duration-150"
-        :class="isDragging ? 'border-dashed border-[var(--primary)]' : 'border-[var(--border)]'"
+        class="mb-2 mr-2 flex min-h-0 min-w-0 flex-1 select-text flex-col overflow-hidden rounded-[10px] border bg-[var(--canvas)] transition duration-150"
+        :class="[
+          sidebarOpen ? 'ml-0' : 'ml-2',
+          isDragging ? 'border-dashed border-[var(--primary)]' : 'border-[var(--border)]',
+        ]"
       >
         <div
           v-if="sniff"

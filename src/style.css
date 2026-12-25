@@ -5,13 +5,13 @@
 :root {
   color-scheme: light;
   --shell: #eceef2;
-  --canvas: #f6f7f9;
-  --background: #f5f6f8;
+  --canvas: #f7f8fa;
+  --background: #eceef2;
   --foreground: #111827;
   --card: #ffffff;
-  --muted: #eef0f4;
+  --muted: #e6e9ef;
   --muted-foreground: #5c6370;
-  --border: #e2e5ec;
+  --border: #dfe3eb;
   --primary: #0071e3;
   --success: #15803d;
   --warning: #b45309;
@@ -20,14 +20,14 @@
 
 .dark {
   color-scheme: dark;
-  --shell: #0b0c0f;
-  --canvas: #121317;
-  --background: #0b0c0f;
+  --shell: #111215;
+  --canvas: #0b0c0e;
+  --background: #111215;
   --foreground: #f3f4f6;
-  --card: #1b1d23;
-  --muted: #242730;
-  --muted-foreground: #949ba8;
-  --border: #2b2e38;
+  --card: #16181d;
+  --muted: #1f222a;
+  --muted-foreground: #9ca3af;
+  --border: #262932;
   --primary: #2f8cff;
   --success: #22c55e;
   --warning: #f59e0b;
@@ -50,9 +50,14 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  transition:
-    background-color 150ms ease,
-    color 150ms ease;
+}
+
+/* 明暗主题切换瞬间全局禁用过渡，确保所有面板/边框/卡片在单帧内同步翻转，杜绝闪烁 */
+.theme-switching,
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
 }
 
 code,

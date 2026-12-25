@@ -29,17 +29,27 @@ export function resolveIsDark(currentMode: ThemeMode, prefersDark: boolean): boo
   return prefersDark
 }
 
-function applyTheme() {
+function applyTheme(instant = false) {
   const dark = resolveIsDark(mode.value, systemDark.value)
   const root = document.documentElement
+  if (instant) {
+    // 单帧原子切换：暂时关闭全页 CSS transition，避免各区域以不同时长变色导致闪烁
+    root.classList.add('theme-switching')
+  }
   root.classList.toggle('dark', dark)
   root.style.colorScheme = dark ? 'dark' : 'light'
   void syncWindowTheme(mode.value)
+  if (instant) {
+    void window.getComputedStyle(root).opacity
+    window.requestAnimationFrame(() => {
+      root.classList.remove('theme-switching')
+    })
+  }
 }
 
 function handleMediaChange(event: MediaQueryListEvent) {
   systemDark.value = event.matches
-  applyTheme()
+  applyTheme(true)
 }
 
 export function initTheme() {
@@ -48,7 +58,7 @@ export function initTheme() {
     mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
     systemDark.value = mediaQuery.matches
   }
-  applyTheme()
+  applyTheme(false)
 }
 
 export function setThemeMode(next: ThemeMode) {
@@ -58,7 +68,7 @@ export function setThemeMode(next: ThemeMode) {
   } catch {
     // Ignore storage write errors.
   }
-  applyTheme()
+  applyTheme(true)
 }
 
 export function cycleThemeMode(): ThemeMode {
