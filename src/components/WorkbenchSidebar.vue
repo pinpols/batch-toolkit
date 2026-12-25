@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import {
   FileSearch,
   GitCompareArrows,
@@ -25,10 +24,6 @@ const emit = defineEmits<{
 }>()
 
 const { isDark, setThemeMode } = useTheme()
-
-const brandIcon = computed(() =>
-  isDark.value ? '/icons/otter-toolkit-dark.png' : '/icons/otter-toolkit-light.png',
-)
 
 function toggleLightDark() {
   setThemeMode(isDark.value ? 'light' : 'dark')
@@ -128,7 +123,16 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
       class="flex items-center justify-between border-t border-[var(--border)]/60 px-1.5 pt-2.5 text-[11px] text-[var(--muted-foreground)]"
     >
       <div class="flex items-center gap-2">
-        <img :src="brandIcon" alt="OttoK" class="h-5 w-5 rounded-md" />
+        <img
+          src="/icons/otter-toolkit-light.png"
+          alt="OttoK"
+          class="h-5 w-5 rounded-md dark:hidden"
+        />
+        <img
+          src="/icons/otter-toolkit-dark.png"
+          alt="OttoK"
+          class="hidden h-5 w-5 rounded-md dark:block"
+        />
         <span class="font-medium text-[var(--foreground)]">OttoK</span>
         <span
           class="inline-flex items-center gap-1 font-mono tabular opacity-80"
