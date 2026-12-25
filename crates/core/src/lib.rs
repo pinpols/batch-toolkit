@@ -1,5 +1,6 @@
 //! OttoK 纯本地、零后端耦合的批处理大文件流式引擎核心库（覆盖六大业务模块）。
 
+pub mod atomic;
 pub mod batch_inspect;
 pub mod encoding;
 pub mod gzip;
@@ -19,6 +20,7 @@ pub mod sidecar;
 pub mod sniff;
 pub mod transform;
 
+pub use atomic::AtomicOutputFile;
 pub use batch_inspect::{
     inspect_directory_with_progress, DirectoryInspectItem, DirectoryInspectReport,
 };

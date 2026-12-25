@@ -1,4 +1,5 @@
 mod cli_installer;
+mod history;
 mod task_guard;
 
 use std::collections::HashMap;
@@ -30,6 +31,7 @@ use cli_installer::{
     get_cli_install_status, install_cli_to_path, uninstall_cli_from_path, CliInstallResult,
     CliInstallStatus,
 };
+use history::{InterruptedTask, LocalHistoryStore, TaskHistoryRecord};
 use task_guard::TaskRegistry;
 use tauri::ipc::Channel;
 use tauri::State;
@@ -619,6 +621,42 @@ impl InitialLaunchFile {
 }
 
 #[tauri::command]
+fn cmd_list_task_history(
+    limit: Option<usize>,
+    store: State<'_, LocalHistoryStore>,
+) -> Result<Vec<TaskHistoryRecord>, String> {
+    store.list_history(limit.unwrap_or(100))
+}
+
+#[tauri::command]
+fn cmd_append_task_history(
+    record: TaskHistoryRecord,
+    store: State<'_, LocalHistoryStore>,
+) -> Result<(), String> {
+    store.append_history(&record)
+}
+
+#[tauri::command]
+fn cmd_clear_task_history(store: State<'_, LocalHistoryStore>) -> Result<(), String> {
+    store.clear_history()
+}
+
+#[tauri::command]
+fn cmd_sync_active_tasks(
+    tasks: Vec<InterruptedTask>,
+    store: State<'_, LocalHistoryStore>,
+) -> Result<(), String> {
+    store.sync_active_tasks(&tasks)
+}
+
+#[tauri::command]
+fn cmd_take_interrupted_tasks(
+    store: State<'_, LocalHistoryStore>,
+) -> Result<Vec<InterruptedTask>, String> {
+    store.take_interrupted_tasks()
+}
+
+#[tauri::command]
 fn cmd_take_initial_file(state: State<'_, InitialLaunchFile>) -> Option<String> {
     state.take()
 }
@@ -698,6 +736,7 @@ pub fn run() {
         .manage(TaskRegistry::default())
         .manage(SparseIndexCache::default())
         .manage(InitialLaunchFile::from_env_args())
+        .manage(LocalHistoryStore::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             cmd_sniff_file,
@@ -733,6 +772,11 @@ pub fn run() {
             cmd_cli_install_status,
             cmd_install_cli,
             cmd_uninstall_cli,
+            cmd_list_task_history,
+            cmd_append_task_history,
+            cmd_clear_task_history,
+            cmd_sync_active_tasks,
+            cmd_take_interrupted_tasks,
             cmd_take_initial_file,
             cmd_reveal_in_folder,
             cmd_set_window_theme,

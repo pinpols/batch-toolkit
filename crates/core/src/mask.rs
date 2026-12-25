@@ -1,9 +1,11 @@
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
+
+use crate::atomic::AtomicOutputFile;
 use sha2::{Digest, Sha256};
 
 use crate::inspect::{join_delimited_fields, split_delimited_fields, InspectError};
@@ -81,13 +83,14 @@ where
 
     let out_path = Path::new(&options.output_path);
     let mut reader = BufReader::with_capacity(256 * 1024, file);
-    let mut writer = BufWriter::with_capacity(
-        256 * 1024,
-        File::create(out_path).map_err(|source| SidecarError::Io {
-            path: options.output_path.clone(),
-            source,
-        })?,
-    );
+    let mut atomic_out = AtomicOutputFile::create(out_path).map_err(|source| SidecarError::Io {
+        path: options.output_path.clone(),
+        source,
+    })?;
+    let writer = atomic_out.writer_mut().map_err(|source| SidecarError::Io {
+        path: options.output_path.clone(),
+        source,
+    })?;
 
     let mut emitter = ProgressEmitter::new(total_bytes, on_progress);
     let mut buf = Vec::with_capacity(4096);
@@ -147,11 +150,10 @@ where
         emitter.maybe_emit(bytes_read, total_lines);
     }
 
-    writer.flush().map_err(|source| SidecarError::Io {
+    atomic_out.commit().map_err(|source| SidecarError::Io {
         path: options.output_path.clone(),
         source,
     })?;
-    drop(writer);
 
     let chk_path = if options.generate_chk {
         let (p, _) = generate_chk_file(out_path, None)?;

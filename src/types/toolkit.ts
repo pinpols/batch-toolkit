@@ -572,3 +572,23 @@ export interface CliInstallResult {
   pathUpdated: boolean
   message: string
 }
+
+export interface TaskHistoryRecord {
+  id: string
+  timestampMs: number
+  module: string
+  label: string
+  status: 'success' | 'error' | 'cancelled'
+  inputPath: string | null
+  outputPath: string | null
+  durationMs: number
+  summary: string
+}
+
+export interface InterruptedTask {
+  taskId: string
+  module: string
+  label: string
+  filePath: string | null
+  startedAtMs: number
+}

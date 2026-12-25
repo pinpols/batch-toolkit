@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import {
   Check,
+  ClipboardList,
   Copy,
   ExternalLink,
   FolderOpen,
@@ -31,6 +32,7 @@ const emit = defineEmits<{
   clearRecent: []
   clearFile: []
   openPalette: []
+  openHistory: []
   openTips: []
   revealFile: [path: string]
   notify: [kind: 'info' | 'error', message: string]
@@ -234,6 +236,16 @@ onUnmounted(() => {
             <X class="h-3 w-3" />
           </button>
         </div>
+
+        <button
+          type="button"
+          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          title="任务执行历史"
+          aria-label="任务执行历史"
+          @click="emit('openHistory')"
+        >
+          <ClipboardList class="h-4 w-4" />
+        </button>
 
         <button
           type="button"

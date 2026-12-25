@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue'
-import { AlertCircle, CheckCircle2, ExternalLink, Sparkles, Upload, X } from 'lucide-vue-next'
+import { Sparkles, Upload } from 'lucide-vue-next'
 
 import CommandPalette from '@/components/CommandPalette.vue'
 import EmptyWorkbenchState from '@/components/EmptyWorkbenchState.vue'
@@ -11,23 +11,34 @@ import QuickTipsModal from '@/components/QuickTipsModal.vue'
 import RecipePanel from '@/components/RecipePanel.vue'
 import ReconcilePanel from '@/components/ReconcilePanel.vue'
 import SidecarPanel from '@/components/SidecarPanel.vue'
-import TaskProgressBar from '@/components/TaskProgressBar.vue'
+import TaskHistoryModal from '@/components/TaskHistoryModal.vue'
 import TransformPanel from '@/components/TransformPanel.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import WorkbenchSidebar from '@/components/WorkbenchSidebar.vue'
+import WorkbenchStatusBanners, {
+  type WorkbenchNotice,
+} from '@/components/WorkbenchStatusBanners.vue'
 import WorkbenchTopbar from '@/components/WorkbenchTopbar.vue'
 import { useTaskQueue } from '@/composables/useTaskQueue'
 import { useTheme } from '@/composables/useTheme'
 import { extractOutputPath, MODULE_ORDER, useWorkbenchPrefs } from '@/composables/useWorkbenchPrefs'
 import {
+  appendTaskHistory,
   cancelTask,
   listenFileDrop,
   pickLocalFile,
   revealInFolder,
   sniffFile,
+  syncActiveTasks,
   takeInitialLaunchFile,
+  takeInterruptedTasks,
 } from '@/lib/ipc'
-import type { FileSniffResult, TaskProgress, WorkbenchModule } from '@/types/toolkit'
+import type {
+  FileSniffResult,
+  InterruptedTask,
+  TaskProgress,
+  WorkbenchModule,
+} from '@/types/toolkit'
 
 const MODULE_TITLES: Record<WorkbenchModule, string> = {
   inspect: '文件预检',
@@ -40,34 +51,28 @@ const MODULE_TITLES: Record<WorkbenchModule, string> = {
 }
 
 const { isDark, setThemeMode } = useTheme()
-const {
-  runningTasks,
-  runningModules,
-  hasRunningTasks,
-  isModuleBusy,
-  startTask,
-  updateProgress,
-  endTask,
-} = useTaskQueue()
+const { runningTasks, runningModules, isModuleBusy, startTask, updateProgress, endTask } =
+  useTaskQueue()
 
 const { activeModule, sidebarOpen, recentFiles, recordRecentFile, clearRecentFiles } =
   useWorkbenchPrefs()
 // 惰性挂载 + 保活已访问面板：切页不销毁组件，后台任务可继续运行且不丢结果
 const visitedModules = ref<Set<WorkbenchModule>>(new Set([activeModule.value]))
 const paletteOpen = ref(false)
+const historyOpen = ref(false)
 const tipsOpen = ref(false)
 const filePath = ref('')
 const sniff = ref<FileSniffResult | null>(null)
 const isDragging = ref(false)
 const jumpTargetLine = ref<number | null>(null)
 const fatalError = ref<string | null>(null)
+const interruptedTasks = ref<InterruptedTask[]>([])
+const lastModuleNotice = new Map<
+  WorkbenchModule,
+  { kind: 'info' | 'error'; message: string; revealPath?: string }
+>()
 
-const notice = ref<{
-  kind: 'info' | 'error'
-  message: string
-  targetModule?: WorkbenchModule
-  revealPath?: string
-} | null>(null)
+const notice = ref<WorkbenchNotice | null>(null)
 let noticeTimer: number | null = null
 let unlistenDrop: (() => void) | null = null
 
@@ -112,6 +117,9 @@ function scheduleNoticeAutoDismiss() {
 
 function handleNotify(kind: 'info' | 'error', message: string, targetModule?: WorkbenchModule) {
   const revealPath = kind === 'info' ? extractOutputPath(message) : undefined
+  if (targetModule) {
+    lastModuleNotice.set(targetModule, { kind, message, revealPath })
+  }
   notice.value = { kind, message, targetModule, revealPath }
   scheduleNoticeAutoDismiss()
 }
@@ -162,9 +170,22 @@ function clearFile() {
   jumpTargetLine.value = null
 }
 
+function syncRecoverySnapshot() {
+  const snapshot: InterruptedTask[] = runningTasks.value.map((t) => ({
+    taskId: t.id,
+    module: t.module,
+    label: t.label,
+    filePath: filePath.value || null,
+    startedAtMs: t.startedAt,
+  }))
+  void syncActiveTasks(snapshot)
+}
+
 function handleTaskStart(module: WorkbenchModule, taskId: string, label: string) {
+  lastModuleNotice.delete(module)
   startTask(module, taskId, label)
   notice.value = null
+  syncRecoverySnapshot()
 }
 
 function handleTaskProgress(module: WorkbenchModule, progress: TaskProgress) {
@@ -173,8 +194,25 @@ function handleTaskProgress(module: WorkbenchModule, progress: TaskProgress) {
 
 function handleTaskEnd(module: WorkbenchModule) {
   const finished = endTask(module)
-  if (finished && activeModule.value !== module) {
-    handleNotify('info', `「${MODULE_TITLES[module]}」${finished.label}已完成`, module)
+  syncRecoverySnapshot()
+  if (finished) {
+    const last = lastModuleNotice.get(module)
+    const isCancelled = last?.kind === 'error' && last.message.includes('取消')
+    const status = isCancelled ? 'cancelled' : last?.kind === 'error' ? 'error' : 'success'
+    void appendTaskHistory({
+      id: finished.id,
+      timestampMs: Date.now(),
+      module,
+      label: finished.label,
+      status,
+      inputPath: filePath.value || null,
+      outputPath: last?.revealPath ?? null,
+      durationMs: Math.max(0, Date.now() - finished.startedAt),
+      summary: last?.message ?? `${finished.label}已完成`,
+    })
+    if (activeModule.value !== module) {
+      handleNotify('info', `「${MODULE_TITLES[module]}」${finished.label}已完成`, module)
+    }
   }
 }
 
@@ -194,6 +232,10 @@ function handleGlobalKeydown(event: KeyboardEvent) {
     target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT'
 
   if (event.key === 'Escape') {
+    if (historyOpen.value) {
+      historyOpen.value = false
+      return
+    }
     if (tipsOpen.value) {
       tipsOpen.value = false
       return
@@ -235,9 +277,15 @@ onErrorCaptured((err) => {
 
 onMounted(async () => {
   window.addEventListener('keydown', handleGlobalKeydown)
-  const initialFile = await takeInitialLaunchFile()
+  const [initialFile, recovered] = await Promise.all([
+    takeInitialLaunchFile(),
+    takeInterruptedTasks(),
+  ])
   if (initialFile) {
     void applyFilePath(initialFile)
+  }
+  if (recovered.length > 0) {
+    interruptedTasks.value = recovered
   }
   unlistenDrop = await listenFileDrop(
     (paths) => {
@@ -275,8 +323,22 @@ onUnmounted(() => {
       @clear-recent="clearRecentFiles"
       @clear-file="clearFile"
       @open-palette="paletteOpen = true"
+      @open-history="historyOpen = true"
       @open-tips="tipsOpen = true"
       @reveal-file="handleRevealPath"
+      @notify="handleNotify"
+    />
+
+    <TaskHistoryModal
+      :open="historyOpen"
+      @close="historyOpen = false"
+      @open-file="
+        (path, mod) => {
+          void applyFilePath(path)
+          if (mod && MODULE_ORDER.includes(mod)) activeModule = mod
+        }
+      "
+      @reveal-path="handleRevealPath"
       @notify="handleNotify"
     />
 
@@ -362,95 +424,34 @@ onUnmounted(() => {
 
         <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5">
           <div class="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4">
-            <div
-              v-if="showNeedsFileHint"
-              class="flex shrink-0 items-center justify-between gap-3 rounded-xl border border-[var(--border)]/80 bg-[var(--card)]/75 px-4 py-2.5 text-xs text-[var(--muted-foreground)]"
-            >
-              <span>
-                还没有选择文件：把文件拖进窗口，或按 <kbd class="font-mono">⌘O</kbd> 选择
-              </span>
-              <button
-                type="button"
-                class="cursor-pointer rounded-lg border border-[var(--primary)]/40 bg-[var(--primary)]/12 px-2.5 py-1 text-[11px] font-medium text-[var(--primary)] transition hover:bg-[var(--primary)]/20"
-                @click="handlePickFile"
-              >
-                选择文件
-              </button>
-            </div>
-            <div
-              v-if="fatalError"
-              class="flex items-center justify-between gap-3 rounded-xl border border-[var(--destructive)]/40 bg-[var(--destructive)]/10 px-4 py-3 text-xs text-[var(--destructive)]"
-            >
-              <span class="truncate">界面发生意外异常：{{ fatalError }}</span>
-              <button
-                type="button"
-                class="shrink-0 cursor-pointer rounded-lg border border-[var(--destructive)]/40 px-2.5 py-1 text-[11px] font-medium transition hover:bg-[var(--destructive)]/15"
-                @click="fatalError = null"
-              >
-                忽略并恢复
-              </button>
-            </div>
-            <div v-if="hasRunningTasks" class="flex shrink-0 flex-col gap-2">
-              <TaskProgressBar
-                v-for="task in runningTasks"
-                :key="task.id"
-                :label="task.label"
-                :module-title="MODULE_TITLES[task.module]"
-                :is-current-module="activeModule === task.module"
-                :progress="task.progress"
-                @jump="activeModule = task.module"
-                @cancel="handleCancelTask(task.id)"
-              />
-            </div>
-
-            <Transition name="notice-slide">
-              <div
-                v-if="notice"
-                class="flex items-center justify-between gap-2 rounded-lg border px-3.5 py-2 text-xs"
-                :class="
-                  notice.kind === 'error'
-                    ? 'border-[var(--destructive)]/30 bg-[var(--destructive)]/10 text-[var(--destructive)]'
-                    : 'border-[var(--primary)]/25 bg-[var(--primary)]/10 text-[var(--primary)]'
-                "
-                @mouseenter="clearNoticeTimer"
-                @mouseleave="scheduleNoticeAutoDismiss"
-              >
-                <div class="flex min-w-0 items-center gap-2">
-                  <AlertCircle v-if="notice.kind === 'error'" class="h-3.5 w-3.5 shrink-0" />
-                  <CheckCircle2 v-else class="h-3.5 w-3.5 shrink-0" />
-                  <span class="truncate">{{ notice.message }}</span>
-                  <button
-                    v-if="notice.revealPath"
-                    type="button"
-                    class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--primary)]/14 px-2 py-0.5 text-[11px] font-medium text-[var(--primary)] transition hover:opacity-85"
-                    @click="notice?.revealPath && handleRevealPath(notice.revealPath)"
-                  >
-                    <ExternalLink class="h-3 w-3" /> 打开位置
-                  </button>
-                  <button
-                    v-if="notice.targetModule && notice.targetModule !== activeModule"
-                    type="button"
-                    class="shrink-0 cursor-pointer rounded-md bg-[var(--primary)]/14 px-2 py-0.5 text-[11px] font-medium text-[var(--primary)] transition hover:opacity-85"
-                    @click="
-                      () => {
-                        if (notice?.targetModule) activeModule = notice.targetModule
-                        notice = null
-                      }
-                    "
-                  >
-                    查看结果 →
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  class="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-70 transition hover:opacity-100"
-                  title="关闭提示 (Esc)"
-                  @click="notice = null"
-                >
-                  <X class="h-3 w-3" />
-                </button>
-              </div>
-            </Transition>
+            <WorkbenchStatusBanners
+              :show-needs-file-hint="showNeedsFileHint"
+              :interrupted-tasks="interruptedTasks"
+              :fatal-error="fatalError"
+              :running-tasks="runningTasks"
+              :active-module="activeModule"
+              :module-titles="MODULE_TITLES"
+              :notice="notice"
+              @pick-file="handlePickFile"
+              @recover-interrupted="
+                () => {
+                  const first = interruptedTasks[0]
+                  if (first?.filePath) void applyFilePath(first.filePath)
+                  if (first && MODULE_ORDER.includes(first.module as WorkbenchModule)) {
+                    activeModule = first.module as WorkbenchModule
+                  }
+                  interruptedTasks = []
+                }
+              "
+              @dismiss-interrupted="interruptedTasks = []"
+              @dismiss-fatal="fatalError = null"
+              @jump-module="activeModule = $event"
+              @cancel-task="handleCancelTask"
+              @reveal-path="handleRevealPath"
+              @dismiss-notice="notice = null"
+              @pause-notice-timer="clearNoticeTimer"
+              @resume-notice-timer="scheduleNoticeAutoDismiss"
+            />
 
             <div class="flex min-h-0 flex-1 flex-col gap-4">
               <EmptyWorkbenchState
