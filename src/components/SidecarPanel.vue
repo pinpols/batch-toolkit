@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { FileCheck2, FolderSearch, ShieldCheck } from 'lucide-vue-next'
+import { Download, FileCheck2, FolderSearch, ShieldCheck } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -9,8 +9,10 @@ import {
   createTaskId,
   generateChk,
   pickLocalDirectory,
+  pickSavePath,
   verifyChk,
   verifyDirectoryChk,
+  writeTextFile,
 } from '@/lib/ipc'
 import type {
   ChkManifest,
@@ -113,6 +115,29 @@ async function runVerifyDirectory() {
     emit('notify', 'error', String(e))
   } finally {
     emit('taskEnd')
+  }
+}
+
+async function exportArrivalSummary() {
+  if (!dirReport.value) return
+  const target = await pickSavePath('arrival-group-summary.json')
+  if (!target) return
+  try {
+    await writeTextFile(
+      target,
+      JSON.stringify(
+        {
+          exportedAt: new Date().toISOString(),
+          summaryVersion: 'arrival-group-summary-v1',
+          ...dirReport.value,
+        },
+        null,
+        2,
+      ),
+    )
+    emit('notify', 'info', `到达组核验清单已导出至：${target}`)
+  } catch (e) {
+    emit('notify', 'error', String(e))
   }
 }
 </script>
@@ -261,10 +286,15 @@ async function runVerifyDirectory() {
             {{ dirReport.directory }}
           </span>
         </div>
-        <span class="font-mono text-xs tabular text-[var(--muted-foreground)]">
-          通过 {{ dirReport.verifiedCount }} / 缺 .chk {{ dirReport.missingChkCount }} / 失败
-          {{ dirReport.failedCount }}
-        </span>
+        <div class="flex items-center gap-2">
+          <span class="font-mono text-xs tabular text-[var(--muted-foreground)]">
+            通过 {{ dirReport.verifiedCount }} / 缺 .chk {{ dirReport.missingChkCount }} / 失败
+            {{ dirReport.failedCount }}
+          </span>
+          <UiButton size="sm" variant="ghost" @click="exportArrivalSummary">
+            <Download class="h-3.5 w-3.5" /> 导出清单摘要
+          </UiButton>
+        </div>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full border-collapse text-left text-xs">

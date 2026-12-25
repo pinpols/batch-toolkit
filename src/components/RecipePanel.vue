@@ -2,6 +2,8 @@
 import { ref } from 'vue'
 import { Download, FolderOpen, Play, Plus, Trash2, Workflow } from 'lucide-vue-next'
 
+import CronToolsCard from '@/components/CronToolsCard.vue'
+import RecipeFlowPreview from '@/components/RecipeFlowPreview.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { formatDuration } from '@/lib/format'
@@ -29,6 +31,7 @@ const emit = defineEmits<{
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
+const activeSubTab = ref<'recipe' | 'cron'>('recipe')
 const recipeName = ref('标准入库清洗与出包')
 const steps = ref<RecipeStep[]>([
   { kind: 'NORMALIZE', target_line_ending: 'LF', strip_utf8_bom: true },
@@ -221,124 +224,162 @@ async function executeRecipe() {
 
 <template>
   <div class="flex flex-col gap-4">
-    <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div
-        class="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+    <div class="inline-flex w-fit items-center gap-1 rounded-lg bg-[var(--muted)] p-0.5 text-xs">
+      <button
+        v-for="t in [
+          { id: 'recipe', label: '自动流程' },
+          { id: 'cron', label: '定时推演' },
+        ] as const"
+        :key="t.id"
+        type="button"
+        class="cursor-pointer rounded-md px-3 py-1 transition"
+        :class="
+          activeSubTab === t.id
+            ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-xs'
+            : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+        "
+        @click="activeSubTab = t.id"
       >
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              一键多步自动处理
-            </h2>
-            <UiBadge tone="primary">流程模板 v1</UiBadge>
-          </div>
-          <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-            把转码、清理、脱敏、拆分、压缩和生成 .chk 串成一条流程，保存后可反复使用
-          </p>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <UiButton size="sm" @click="importRecipeFile">
-            <FolderOpen class="h-3.5 w-3.5" /> 导入流程
-          </UiButton>
-          <UiButton size="sm" @click="exportRecipeFile">
-            <Download class="h-3.5 w-3.5" /> 保存流程
-          </UiButton>
-          <UiButton
-            variant="primary"
-            size="sm"
-            class="w-28 shrink-0 whitespace-nowrap"
-            :disabled="busy || !filePath || steps.length === 0"
-            @click="executeRecipe"
-          >
-            <Play class="h-3.5 w-3.5" /> 开始执行
-          </UiButton>
-        </div>
-      </div>
+        {{ t.label }}
+      </button>
+    </div>
 
-      <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <label
-          class="flex min-w-56 flex-1 items-center gap-2 text-xs text-[var(--muted-foreground)]"
-        >
-          <span class="shrink-0">流程名称</span>
-          <input v-model="recipeName" class="ot-input flex-1" placeholder="输入流程名称" />
-        </label>
-        <div class="flex flex-wrap items-center gap-1.5 text-xs">
-          <span class="text-[var(--muted-foreground)]">常用模板：</span>
-          <UiButton size="sm" variant="ghost" @click="applyPreset('clean')">标准清理出包</UiButton>
-          <UiButton size="sm" variant="ghost" @click="applyPreset('gbk')">旧编码转 UTF-8</UiButton>
-          <UiButton size="sm" variant="ghost" @click="applyPreset('maskSplit')"
-            >脱敏并拆分</UiButton
-          >
-        </div>
-      </div>
+    <CronToolsCard v-if="activeSubTab === 'cron'" />
 
-      <div class="flex flex-col gap-2">
+    <template v-else>
+      <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
         <div
-          v-for="(step, idx) in steps"
-          :key="`${step.kind}-${idx}`"
-          class="ot-tile flex items-center justify-between gap-3"
+          class="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
         >
-          <div class="flex items-center gap-2.5 text-xs">
-            <span
-              class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--primary)]/15 font-mono text-[11px] font-semibold text-[var(--primary)]"
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+                一键多步自动处理
+              </h2>
+              <UiBadge tone="primary">流程模板 v1</UiBadge>
+            </div>
+            <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+              把转码、清理、脱敏、拆分、压缩和生成 .chk 串成一条流程，保存后可反复使用
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <UiButton size="sm" @click="importRecipeFile">
+              <FolderOpen class="h-3.5 w-3.5" /> 导入流程
+            </UiButton>
+            <UiButton size="sm" @click="exportRecipeFile">
+              <Download class="h-3.5 w-3.5" /> 保存流程
+            </UiButton>
+            <UiButton
+              variant="primary"
+              size="sm"
+              class="w-28 shrink-0 whitespace-nowrap"
+              :disabled="busy || !filePath || steps.length === 0"
+              @click="executeRecipe"
             >
-              {{ idx + 1 }}
-            </span>
-            <Workflow class="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
-            <span class="font-medium text-[var(--foreground)]">{{ STEP_LABELS[step.kind] }}</span>
+              <Play class="h-3.5 w-3.5" /> 开始执行
+            </UiButton>
           </div>
-          <button
-            type="button"
-            class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--destructive)]"
-            title="移除步骤"
-            @click="removeStep(idx)"
+        </div>
+
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <label
+            class="flex min-w-56 flex-1 items-center gap-2 text-xs text-[var(--muted-foreground)]"
           >
-            <Trash2 class="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-
-      <div
-        class="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[var(--border)]/50 pt-3 text-xs"
-      >
-        <select v-model="newStepKind" class="ot-select min-w-56">
-          <option value="TRANSCODE">{{ STEP_LABELS.TRANSCODE }}</option>
-          <option value="NORMALIZE">{{ STEP_LABELS.NORMALIZE }}</option>
-          <option value="CLEAN">{{ STEP_LABELS.CLEAN }}</option>
-          <option value="MASK">{{ STEP_LABELS.MASK }}</option>
-          <option value="SPLIT">{{ STEP_LABELS.SPLIT }}</option>
-          <option value="COMPRESS_GZIP">{{ STEP_LABELS.COMPRESS_GZIP }}</option>
-          <option value="GENERATE_CHK">{{ STEP_LABELS.GENERATE_CHK }}</option>
-        </select>
-        <UiButton size="sm" @click="addStep"> <Plus class="h-3.5 w-3.5" /> 追加步骤 </UiButton>
-      </div>
-    </section>
-
-    <section v-if="report" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      <div class="mb-3 flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
-          <UiBadge tone="success">执行成功</UiBadge>
-          <span class="text-xs font-medium text-[var(--foreground)]">{{ report.recipeName }}</span>
-        </div>
-        <span class="font-mono text-xs tabular text-[var(--muted-foreground)]">
-          总耗时 {{ formatDuration(report.elapsedMs) }}
-        </span>
-      </div>
-      <div class="flex flex-col gap-2">
-        <div
-          v-for="item in report.stepResults"
-          :key="item.stepIndex"
-          class="ot-tile flex flex-wrap items-center justify-between gap-2 text-xs"
-        >
-          <div class="flex items-center gap-2">
-            <UiBadge tone="primary">#{{ item.stepIndex }} {{ item.stepName }}</UiBadge>
-            <span>{{ item.summary }}</span>
+            <span class="shrink-0">流程名称</span>
+            <input v-model="recipeName" class="ot-input flex-1" placeholder="输入流程名称" />
+          </label>
+          <div class="flex flex-wrap items-center gap-1.5 text-xs">
+            <span class="text-[var(--muted-foreground)]">常用模板：</span>
+            <UiButton size="sm" variant="ghost" @click="applyPreset('clean')"
+              >标准清理出包</UiButton
+            >
+            <UiButton size="sm" variant="ghost" @click="applyPreset('gbk')"
+              >旧编码转 UTF-8</UiButton
+            >
+            <UiButton size="sm" variant="ghost" @click="applyPreset('maskSplit')"
+              >脱敏并拆分</UiButton
+            >
           </div>
-          <span class="truncate font-mono text-[11px] text-[var(--muted-foreground)]">
-            {{ item.outputPath }} · {{ formatDuration(item.elapsedMs) }}
+        </div>
+
+        <RecipeFlowPreview
+          v-if="steps.length > 0"
+          class="mb-3"
+          :steps="steps"
+          :step-labels="STEP_LABELS"
+          :report="report"
+        />
+
+        <div class="flex flex-col gap-2">
+          <div
+            v-for="(step, idx) in steps"
+            :key="`${step.kind}-${idx}`"
+            class="ot-tile flex items-center justify-between gap-3"
+          >
+            <div class="flex items-center gap-2.5 text-xs">
+              <span
+                class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--primary)]/15 font-mono text-[11px] font-semibold text-[var(--primary)]"
+              >
+                {{ idx + 1 }}
+              </span>
+              <Workflow class="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
+              <span class="font-medium text-[var(--foreground)]">{{ STEP_LABELS[step.kind] }}</span>
+            </div>
+            <button
+              type="button"
+              class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--destructive)]"
+              title="移除步骤"
+              @click="removeStep(idx)"
+            >
+              <Trash2 class="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div
+          class="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[var(--border)]/50 pt-3 text-xs"
+        >
+          <select v-model="newStepKind" class="ot-select min-w-56">
+            <option value="TRANSCODE">{{ STEP_LABELS.TRANSCODE }}</option>
+            <option value="NORMALIZE">{{ STEP_LABELS.NORMALIZE }}</option>
+            <option value="CLEAN">{{ STEP_LABELS.CLEAN }}</option>
+            <option value="MASK">{{ STEP_LABELS.MASK }}</option>
+            <option value="SPLIT">{{ STEP_LABELS.SPLIT }}</option>
+            <option value="COMPRESS_GZIP">{{ STEP_LABELS.COMPRESS_GZIP }}</option>
+            <option value="GENERATE_CHK">{{ STEP_LABELS.GENERATE_CHK }}</option>
+          </select>
+          <UiButton size="sm" @click="addStep"> <Plus class="h-3.5 w-3.5" /> 追加步骤 </UiButton>
+        </div>
+      </section>
+
+      <section v-if="report" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+        <div class="mb-3 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <UiBadge tone="success">执行成功</UiBadge>
+            <span class="text-xs font-medium text-[var(--foreground)]">{{
+              report.recipeName
+            }}</span>
+          </div>
+          <span class="font-mono text-xs tabular text-[var(--muted-foreground)]">
+            总耗时 {{ formatDuration(report.elapsedMs) }}
           </span>
         </div>
-      </div>
-    </section>
+        <div class="flex flex-col gap-2">
+          <div
+            v-for="item in report.stepResults"
+            :key="item.stepIndex"
+            class="ot-tile flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <div class="flex items-center gap-2">
+              <UiBadge tone="primary">#{{ item.stepIndex }} {{ item.stepName }}</UiBadge>
+              <span>{{ item.summary }}</span>
+            </div>
+            <span class="truncate font-mono text-[11px] text-[var(--muted-foreground)]">
+              {{ item.outputPath }} · {{ formatDuration(item.elapsedMs) }}
+            </span>
+          </div>
+        </div>
+      </section>
+    </template>
   </div>
 </template>

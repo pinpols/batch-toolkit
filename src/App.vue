@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { AlertCircle, CheckCircle2, Sparkles, Upload, X } from 'lucide-vue-next'
 
+import CommandPalette from '@/components/CommandPalette.vue'
 import EmptyWorkbenchState from '@/components/EmptyWorkbenchState.vue'
 import ExplorePanel from '@/components/ExplorePanel.vue'
 import InspectPanel from '@/components/InspectPanel.vue'
@@ -44,6 +45,7 @@ const { isDark, setThemeMode } = useTheme()
 
 const activeModule = ref<WorkbenchModule>('inspect')
 const sidebarOpen = ref(true)
+const paletteOpen = ref(false)
 const filePath = ref('')
 const sniff = ref<FileSniffResult | null>(null)
 const isDragging = ref(false)
@@ -207,7 +209,10 @@ function handleGlobalKeydown(event: KeyboardEvent) {
 
   if (!meta) return
   const key = event.key.toLowerCase()
-  if (key === 'o') {
+  if (key === 'k') {
+    event.preventDefault()
+    paletteOpen.value = !paletteOpen.value
+  } else if (key === 'o') {
     event.preventDefault()
     if (!busy.value) void handlePickFile()
   } else if (key === '\\' || (key === 'b' && !inInput)) {
@@ -262,7 +267,20 @@ onUnmounted(() => {
       @select-recent="applyFilePath"
       @clear-recent="clearRecentFiles"
       @clear-file="clearFile"
+      @open-palette="paletteOpen = true"
       @notify="handleNotify"
+    />
+
+    <CommandPalette
+      :open="paletteOpen"
+      :is-dark="isDark"
+      :recent-files="recentFiles"
+      @close="paletteOpen = false"
+      @select-module="activeModule = $event"
+      @pick-file="handlePickFile"
+      @select-recent="applyFilePath"
+      @toggle-sidebar="sidebarOpen = !sidebarOpen"
+      @toggle-theme="setThemeMode(isDark ? 'light' : 'dark')"
     />
 
     <!-- 主体区：左侧克制导航 + 右侧内嵌圆角画布（统一单一布局） -->

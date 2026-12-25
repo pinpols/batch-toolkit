@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { Check, Copy, FolderOpen, History, PanelLeft, X } from 'lucide-vue-next'
+import { Check, Copy, FolderOpen, History, PanelLeft, Search, X } from 'lucide-vue-next'
 
 import { formatBytes } from '@/lib/format'
 import type { FileSniffResult } from '@/types/toolkit'
@@ -20,6 +20,7 @@ const emit = defineEmits<{
   selectRecent: [path: string]
   clearRecent: []
   clearFile: []
+  openPalette: []
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -107,6 +108,16 @@ onUnmounted(() => {
         @click="emit('pickFile')"
       >
         <FolderOpen class="h-4 w-4" />
+      </button>
+
+      <button
+        type="button"
+        class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+        title="快速搜索命令与文件 (⌘K)"
+        aria-label="快速搜索命令与文件"
+        @click="emit('openPalette')"
+      >
+        <Search class="h-4 w-4" />
       </button>
 
       <div v-if="recentFiles.length > 0" ref="recentMenuRef" class="relative">

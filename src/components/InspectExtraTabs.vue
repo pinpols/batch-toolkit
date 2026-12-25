@@ -4,6 +4,7 @@ import { BarChart3, Download, FileCode2, FolderOpen, FolderSearch, Play } from '
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { buildBatchConsoleFileTemplate, buildTenantPackageSchemaPreset } from '@/lib/fileTemplate'
 import { formatBytes, formatDuration } from '@/lib/format'
 import {
   createTaskId,
@@ -82,6 +83,38 @@ async function handleExportSchema() {
   try {
     await writeTextFile(target, schemaJson.value)
     emit('notify', 'info', `Schema 契约已导出至：${target}`)
+  } catch (e) {
+    emit('notify', 'error', String(e))
+  }
+}
+
+function handleLoadTenantPackagePreset() {
+  schemaJson.value = JSON.stringify(buildTenantPackageSchemaPreset(), null, 2)
+  emit('notify', 'info', '已加载租户配置包上传前自检模板')
+}
+
+async function handleExportFileTemplateFromSchema() {
+  if (!schemaJson.value.trim()) return
+  try {
+    const parsed = JSON.parse(schemaJson.value) as OttokSchemaContract
+    const draft = buildBatchConsoleFileTemplate(parsed, props.delimiter || ',')
+    const target = await pickSavePath(`${draft.templateName}.file-template.json`)
+    if (!target) return
+    await writeTextFile(target, JSON.stringify(draft, null, 2))
+    emit('notify', 'info', `已导出 batch-console FileTemplate 草案：${target}`)
+  } catch (e) {
+    emit('notify', 'error', `导出模板草案失败：${String(e)}`)
+  }
+}
+
+async function handleExportFileTemplateFromProfile() {
+  if (!profileReport.value) return
+  const draft = buildBatchConsoleFileTemplate(profileReport.value, props.delimiter || ',')
+  const target = await pickSavePath(`${draft.templateName}.file-template.json`)
+  if (!target) return
+  try {
+    await writeTextFile(target, JSON.stringify(draft, null, 2))
+    emit('notify', 'info', `已从列级统计导出 batch-console FileTemplate 草案：${target}`)
   } catch (e) {
     emit('notify', 'error', String(e))
   }
@@ -221,11 +254,19 @@ async function exportDirMarkdown() {
           <UiButton size="sm" :disabled="!filePath" @click="handleInferSchema">
             <FileCode2 class="h-3.5 w-3.5" /> 按表头生成
           </UiButton>
+          <UiButton size="sm" @click="handleLoadTenantPackagePreset"> 配置包模板 </UiButton>
           <UiButton size="sm" @click="handleImportSchema">
             <FolderOpen class="h-3.5 w-3.5" /> 导入规则
           </UiButton>
           <UiButton size="sm" :disabled="!schemaJson.trim()" @click="handleExportSchema">
             <Download class="h-3.5 w-3.5" /> 保存规则
+          </UiButton>
+          <UiButton
+            size="sm"
+            :disabled="!schemaJson.trim()"
+            @click="handleExportFileTemplateFromSchema"
+          >
+            导出模板草案
           </UiButton>
           <UiButton
             variant="primary"
@@ -319,6 +360,9 @@ async function exportDirMarkdown() {
             @click="runProfile"
           >
             <BarChart3 class="h-3.5 w-3.5" /> 开始统计
+          </UiButton>
+          <UiButton v-if="profileReport" size="sm" @click="handleExportFileTemplateFromProfile">
+            <Download class="h-3.5 w-3.5" /> 导出模板草案
           </UiButton>
         </div>
       </div>
