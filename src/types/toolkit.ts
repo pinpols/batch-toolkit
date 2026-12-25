@@ -6,8 +6,11 @@ export type MaskStrategy =
   'PHONE' | 'ID_CARD' | 'BANK_CARD' | 'NAME' | 'EMAIL' | 'HASH_SHA256' | 'REDACT'
 export type MockFormat = 'CSV' | 'FIXED_WIDTH'
 
+export type SourceEncoding =
+  'AUTO' | 'UTF8' | 'GB18030' | 'GBK' | 'UTF16_LE' | 'UTF16_BE' | 'WINDOWS1252'
+
 export type WorkbenchModule =
-  'inspect' | 'sidecar' | 'explore' | 'transform' | 'reconcile' | 'maskMock'
+  'inspect' | 'sidecar' | 'explore' | 'transform' | 'reconcile' | 'maskMock' | 'recipe'
 
 export interface TaskProgress {
   bytesProcessed: number
@@ -248,6 +251,10 @@ export interface ReconcileOptions {
   delimiter: string | null
   csvQuoted: boolean
   keyColumn: number | null
+  keyColumns?: number[]
+  ignoreColumns?: number[]
+  amountColumn?: number | null
+  amountTolerance?: string | null
   skipHeader: boolean
   maxDiffs: number | null
   maxKeys: number | null
@@ -315,5 +322,237 @@ export interface MockGenerateReport {
   totalLines: number
   injectedBadLines: number
   byteSize: number
+  elapsedMs: number
+}
+
+export interface EncodingDetectResult {
+  detected: string
+  hasBom: boolean
+  confidence: string
+}
+
+export interface TranscodeOptions {
+  outputPath: string
+  sourceEncoding: SourceEncoding
+  targetLineEnding: TargetLineEnding | null
+  stripUtf8Bom: boolean
+  generateChk: boolean
+}
+
+export interface TranscodeReport {
+  inputPath: string
+  outputPath: string
+  detectedEncoding: string
+  bytesRead: number
+  bytesWritten: number
+  hadMalformedSequences: boolean
+  outputSha256: string
+  chkPath: string | null
+  elapsedMs: number
+}
+
+export interface GzipInspectOptions {
+  delimiter: string | null
+  csvQuoted: boolean
+  maxIssues: number
+}
+
+export interface GzipInspectReport {
+  filePath: string
+  compressedBytes: number
+  uncompressedBytes: number
+  compressedSha256: string
+  uncompressedSha256: string
+  lineCount: number
+  invalidUtf8Lines: number
+  formatMismatchLines: number
+  expectedColumns: number | null
+  issues: LineIssue[]
+  healthy: boolean
+  elapsedMs: number
+}
+
+export interface GzipTransformReport {
+  inputPath: string
+  outputPath: string
+  inputBytes: number
+  outputBytes: number
+  outputSha256: string
+  chkPath: string | null
+  elapsedMs: number
+}
+
+export interface JsonlKeyStat {
+  key: string
+  presentCount: number
+  nullCount: number
+  dominantType: string
+}
+
+export interface JsonlIssue {
+  lineNumber: number
+  detail: string
+}
+
+export interface JsonlInspectReport {
+  filePath: string
+  byteSize: number
+  totalLines: number
+  validObjects: number
+  invalidLines: number
+  keys: JsonlKeyStat[]
+  issues: JsonlIssue[]
+  healthy: boolean
+  elapsedMs: number
+}
+
+export interface TrailerSpec {
+  enabled: boolean
+  delimiter: string | null
+  countColumn: number | null
+  amountColumn: number | null
+}
+
+export interface OttokSchemaContract {
+  schemaVersion: string
+  name: string
+  description?: string | null
+  delimiter: string
+  csvQuoted: boolean
+  hasHeader: boolean
+  amountColumn: number | null
+  trailer?: TrailerSpec | null
+  columnRules: ColumnSchemaRule[]
+}
+
+export interface SchemaValidateReport {
+  schemaName: string
+  extractedTrailerCount: number | null
+  extractedTrailerAmount: string | null
+  rulesReport: RulesValidateReport
+}
+
+export interface ProfileOptions {
+  delimiter: string
+  csvQuoted: boolean
+  hasHeader: boolean
+  topK: number
+}
+
+export interface ValueFrequency {
+  value: string
+  count: number
+}
+
+export interface ColumnProfile {
+  columnIndex: number
+  name: string
+  nonEmptyCount: number
+  emptyCount: number
+  emptyRate: number
+  minByteLen: number
+  maxByteLen: number
+  numericCount: number
+  numericMin: string | null
+  numericMax: string | null
+  numericSum: string | null
+  distinctCapped: boolean
+  topValues: ValueFrequency[]
+}
+
+export interface FileProfileReport {
+  filePath: string
+  totalRows: number
+  columnCount: number
+  columns: ColumnProfile[]
+  elapsedMs: number
+}
+
+export interface DirectoryInspectItem {
+  fileName: string
+  filePath: string
+  byteSize: number
+  lineCount: number
+  invalidUtf8Lines: number
+  formatMismatchLines: number
+  hasUtf8Bom: boolean
+  lineEnding: string
+  healthy: boolean
+  sha256: string
+}
+
+export interface DirectoryInspectReport {
+  directory: string
+  totalFiles: number
+  healthyFiles: number
+  unhealthyFiles: number
+  totalBytes: number
+  totalLines: number
+  items: DirectoryInspectItem[]
+  elapsedMs: number
+}
+
+export type RecipeStep =
+  | {
+      kind: 'TRANSCODE'
+      source_encoding: SourceEncoding
+      target_line_ending: TargetLineEnding | null
+      strip_utf8_bom: boolean
+    }
+  | {
+      kind: 'NORMALIZE'
+      target_line_ending: TargetLineEnding
+      strip_utf8_bom: boolean
+    }
+  | {
+      kind: 'CLEAN'
+      delimiter: string | null
+      csv_quoted: boolean
+    }
+  | {
+      kind: 'MASK'
+      delimiter: string
+      has_header: boolean
+      rules: ColumnMaskRule[]
+    }
+  | {
+      kind: 'SPLIT'
+      max_lines: number
+      preserve_header: boolean
+      generate_chk: boolean
+    }
+  | {
+      kind: 'COMPRESS_GZIP'
+      generate_chk: boolean
+    }
+  | {
+      kind: 'GENERATE_CHK'
+      schema_version: string | null
+      biz_date: string | null
+      batch_no: string | null
+      file_group_code: string | null
+      tenant_id: string | null
+    }
+
+export interface OttokRecipe {
+  recipeVersion: string
+  name: string
+  description?: string | null
+  steps: RecipeStep[]
+}
+
+export interface RecipeStepResult {
+  stepIndex: number
+  stepName: string
+  outputPath: string
+  summary: string
+  elapsedMs: number
+}
+
+export interface RecipeRunReport {
+  recipeName: string
+  inputPath: string
+  finalOutputPath: string
+  stepResults: RecipeStepResult[]
   elapsedMs: number
 }

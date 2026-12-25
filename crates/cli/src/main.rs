@@ -2,13 +2,18 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use batch_toolkit_core::{
-    clean_file_with_progress, generate_chk_file_with_progress, generate_mock_file_with_progress,
-    inspect_file, mask_file_with_progress, merge_files_with_progress, normalize_file_with_progress,
-    preview_lines, preview_tail, reconcile_files_with_progress, search_file_with_progress,
-    sniff_file, split_file_with_progress, validate_rules_with_progress, verify_chk_file,
-    verify_directory_chk, ChkGenerateOptions, ColumnMaskRule, ColumnSchemaRule, FileInspectOptions,
-    FileSearchOptions, MaskOptions, MaskStrategy, MergeOptions, MockFormat, MockGenerateOptions,
-    NormalizeOptions, ReconcileOptions, RulesValidateOptions, SplitOptions, TargetLineEnding,
+    clean_file_with_progress, compress_gzip_with_progress, decompress_gzip_with_progress,
+    detect_encoding, generate_chk_file_with_progress, generate_mock_file_with_progress,
+    inspect_directory_with_progress, inspect_file, inspect_gzip_with_progress,
+    inspect_jsonl_with_progress, mask_file_with_progress, merge_files_with_progress,
+    normalize_file_with_progress, preview_lines, preview_tail, profile_file_with_progress,
+    reconcile_files_with_progress, run_recipe_with_progress, search_file_with_progress, sniff_file,
+    split_file_with_progress, transcode_file_with_progress, validate_rules_with_progress,
+    validate_with_schema_with_progress, verify_chk_file, verify_directory_chk, ChkGenerateOptions,
+    ColumnMaskRule, ColumnSchemaRule, FileInspectOptions, FileSearchOptions, GzipInspectOptions,
+    MaskOptions, MaskStrategy, MergeOptions, MockFormat, MockGenerateOptions, NormalizeOptions,
+    OttokRecipe, OttokSchemaContract, ProfileOptions, ReconcileOptions, RulesValidateOptions,
+    SourceEncoding, SplitOptions, TargetLineEnding, TranscodeOptions,
 };
 use clap::{Parser, Subcommand};
 use serde::Serialize;
@@ -194,6 +199,66 @@ enum Commands {
         bad_every: u64,
         #[arg(long, default_value_t = false)]
         no_chk: bool,
+    },
+    /// 流式字符集转码（GB18030 / GBK / UTF-16 / Windows-1252 → UTF-8）
+    Transcode {
+        file: PathBuf,
+        #[arg(short, long)]
+        output: String,
+        #[arg(long, default_value = "auto")]
+        from: String,
+        #[arg(long)]
+        eol: Option<String>,
+        #[arg(long, default_value_t = false)]
+        generate_chk: bool,
+    },
+    /// 探测文件字符集
+    DetectEncoding { file: PathBuf },
+    /// 零临时文件流式直检 .gz 压缩文件
+    GzipInspect {
+        file: PathBuf,
+        #[arg(long, default_value_t = ',')]
+        delimiter: char,
+    },
+    /// 流式压缩或解压 .gz 文件
+    Gzip {
+        file: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = false)]
+        decompress: bool,
+        #[arg(long, default_value_t = false)]
+        generate_chk: bool,
+    },
+    /// 流式校验 JSONL / NDJSON 文件结构与顶层字段覆盖率
+    JsonlInspect {
+        file: PathBuf,
+        #[arg(long, default_value_t = 50)]
+        max_issues: usize,
+    },
+    /// 单趟流式列级数据画像（空值率、字节长、数值分布、Top-K）
+    Profile {
+        file: PathBuf,
+        #[arg(long, default_value_t = ',')]
+        delimiter: char,
+        #[arg(long, default_value_t = 5)]
+        top_k: usize,
+    },
+    /// 目录级批量流式预检
+    InspectDir { dir: PathBuf },
+    /// 按 .ottok-schema.json 契约校验数据文件（含自动尾标提取）
+    ValidateSchema {
+        file: PathBuf,
+        #[arg(long)]
+        schema: PathBuf,
+    },
+    /// 按 .ottok-recipe.json 编排执行多步离线批处理流水线
+    RunRecipe {
+        file: PathBuf,
+        #[arg(long)]
+        recipe: PathBuf,
+        #[arg(long)]
+        output_dir: PathBuf,
     },
 }
 
@@ -498,6 +563,10 @@ fn main() -> ExitCode {
                 delimiter: Some(delimiter),
                 csv_quoted: true,
                 key_column: key_col,
+                key_columns: Vec::new(),
+                ignore_columns: Vec::new(),
+                amount_column: None,
+                amount_tolerance: None,
                 skip_header: !no_skip_header,
                 max_diffs: Some(100),
                 max_keys: None,
@@ -562,6 +631,130 @@ fn main() -> ExitCode {
                 generate_chk: !no_chk,
             };
             match generate_mock_file_with_progress(&opts, None, |_| {}) {
+                Ok(report) => print_json(&report),
+                Err(err) => fail_err(err),
+            }
+        }
+        Commands::DetectEncoding { file } => match detect_encoding(&file) {
+            Ok(res) => print_json(&res),
+            Err(err) => fail_err(err),
+        },
+        Commands::Transcode {
+            file,
+            output,
+            from,
+            eol,
+            generate_chk,
+        } => {
+            let source_encoding = match from.to_ascii_lowercase().as_str() {
+                "utf8" | "utf-8" => SourceEncoding::Utf8,
+                "gb18030" => SourceEncoding::Gb18030,
+                "gbk" => SourceEncoding::Gbk,
+                "utf16le" | "utf-16le" => SourceEncoding::Utf16Le,
+                "utf16be" | "utf-16be" => SourceEncoding::Utf16Be,
+                "windows-1252" | "latin1" => SourceEncoding::Windows1252,
+                _ => SourceEncoding::Auto,
+            };
+            let target_line_ending = eol.as_deref().map(|v| {
+                if v.eq_ignore_ascii_case("crlf") {
+                    TargetLineEnding::Crlf
+                } else {
+                    TargetLineEnding::Lf
+                }
+            });
+            let opts = TranscodeOptions {
+                output_path: output,
+                source_encoding,
+                target_line_ending,
+                strip_utf8_bom: true,
+                generate_chk,
+            };
+            match transcode_file_with_progress(&file, &opts, None, |_| {}) {
+                Ok(report) => print_json(&report),
+                Err(err) => fail_err(err),
+            }
+        }
+        Commands::GzipInspect { file, delimiter } => {
+            let opts = GzipInspectOptions {
+                delimiter: Some(delimiter),
+                csv_quoted: true,
+                max_issues: 50,
+            };
+            match inspect_gzip_with_progress(&file, &opts, None, |_| {}) {
+                Ok(report) => print_json(&report),
+                Err(err) => fail_err(err),
+            }
+        }
+        Commands::Gzip {
+            file,
+            output,
+            decompress,
+            generate_chk,
+        } => {
+            let res = if decompress {
+                decompress_gzip_with_progress(&file, &output, generate_chk, None, |_| {})
+            } else {
+                compress_gzip_with_progress(&file, &output, generate_chk, None, |_| {})
+            };
+            match res {
+                Ok(report) => print_json(&report),
+                Err(err) => fail_err(err),
+            }
+        }
+        Commands::JsonlInspect { file, max_issues } => {
+            match inspect_jsonl_with_progress(&file, max_issues, None, |_| {}) {
+                Ok(report) => print_json(&report),
+                Err(err) => fail_err(err),
+            }
+        }
+        Commands::Profile {
+            file,
+            delimiter,
+            top_k,
+        } => {
+            let opts = ProfileOptions {
+                delimiter,
+                csv_quoted: true,
+                has_header: true,
+                top_k,
+            };
+            match profile_file_with_progress(&file, &opts, None, |_| {}) {
+                Ok(report) => print_json(&report),
+                Err(err) => fail_err(err),
+            }
+        }
+        Commands::InspectDir { dir } => match inspect_directory_with_progress(&dir, None, |_| {}) {
+            Ok(report) => print_json(&report),
+            Err(err) => fail_err(err),
+        },
+        Commands::ValidateSchema { file, schema } => {
+            let raw = match std::fs::read_to_string(&schema) {
+                Ok(s) => s,
+                Err(err) => return fail_err(format!("读取 Schema 失败: {err}")),
+            };
+            let contract: OttokSchemaContract = match serde_json::from_str(&raw) {
+                Ok(c) => c,
+                Err(err) => return fail_err(format!("解析 Schema JSON 失败: {err}")),
+            };
+            match validate_with_schema_with_progress(&file, &contract, None, |_| {}) {
+                Ok(report) => print_json(&report),
+                Err(err) => fail_err(err),
+            }
+        }
+        Commands::RunRecipe {
+            file,
+            recipe,
+            output_dir,
+        } => {
+            let raw = match std::fs::read_to_string(&recipe) {
+                Ok(s) => s,
+                Err(err) => return fail_err(format!("读取 Recipe 失败: {err}")),
+            };
+            let parsed: OttokRecipe = match serde_json::from_str(&raw) {
+                Ok(r) => r,
+                Err(err) => return fail_err(format!("解析 Recipe JSON 失败: {err}")),
+            };
+            match run_recipe_with_progress(&file, &output_dir, &parsed, None, |_| {}) {
                 Ok(report) => print_json(&report),
                 Err(err) => fail_err(err),
             }

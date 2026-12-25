@@ -8,12 +8,19 @@ import type {
   ChkVerifyResult,
   CleanFileReport,
   DirectoryChkVerifyReport,
+  DirectoryInspectReport,
+  EncodingDetectResult,
   FileInspectOptions,
   FileInspectReport,
   FilePreview,
+  FileProfileReport,
   FileSearchOptions,
   FileSearchReport,
   FileSniffResult,
+  GzipInspectOptions,
+  GzipInspectReport,
+  GzipTransformReport,
+  JsonlInspectReport,
   MaskOptions,
   MaskReport,
   MergeOptions,
@@ -22,13 +29,20 @@ import type {
   MockGenerateReport,
   NormalizeOptions,
   NormalizeReport,
+  OttokRecipe,
+  OttokSchemaContract,
+  ProfileOptions,
+  RecipeRunReport,
   ReconcileOptions,
   ReconcileReport,
   RulesValidateOptions,
   RulesValidateReport,
+  SchemaValidateReport,
   SplitOptions,
   SplitReport,
   TaskProgress,
+  TranscodeOptions,
+  TranscodeReport,
 } from '@/types/toolkit'
 
 export type ProgressHandler = (progress: TaskProgress) => void
@@ -281,6 +295,152 @@ export async function generateMockFile(
     options,
     onProgress: makeProgressChannel(onProgress),
   })
+}
+
+export async function detectEncoding(path: string): Promise<EncodingDetectResult> {
+  return invoke<EncodingDetectResult>('cmd_detect_encoding', { path })
+}
+
+export async function transcodeFile(
+  taskId: string,
+  path: string,
+  options: TranscodeOptions,
+  onProgress?: ProgressHandler,
+): Promise<TranscodeReport> {
+  return invoke<TranscodeReport>('cmd_transcode_file', {
+    taskId,
+    path,
+    options,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function inspectGzip(
+  taskId: string,
+  path: string,
+  options: GzipInspectOptions,
+  onProgress?: ProgressHandler,
+): Promise<GzipInspectReport> {
+  return invoke<GzipInspectReport>('cmd_inspect_gzip', {
+    taskId,
+    path,
+    options,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function compressGzip(
+  taskId: string,
+  path: string,
+  outputPath: string,
+  generateChkFlag: boolean,
+  onProgress?: ProgressHandler,
+): Promise<GzipTransformReport> {
+  return invoke<GzipTransformReport>('cmd_compress_gzip', {
+    taskId,
+    path,
+    outputPath,
+    generateChk: generateChkFlag,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function decompressGzip(
+  taskId: string,
+  path: string,
+  outputPath: string,
+  generateChkFlag: boolean,
+  onProgress?: ProgressHandler,
+): Promise<GzipTransformReport> {
+  return invoke<GzipTransformReport>('cmd_decompress_gzip', {
+    taskId,
+    path,
+    outputPath,
+    generateChk: generateChkFlag,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function inspectJsonl(
+  taskId: string,
+  path: string,
+  maxIssues = 50,
+  onProgress?: ProgressHandler,
+): Promise<JsonlInspectReport> {
+  return invoke<JsonlInspectReport>('cmd_inspect_jsonl', {
+    taskId,
+    path,
+    maxIssues,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function inferSchema(
+  path: string,
+  delimiter = ',',
+  csvQuoted = true,
+): Promise<OttokSchemaContract> {
+  return invoke<OttokSchemaContract>('cmd_infer_schema', { path, delimiter, csvQuoted })
+}
+
+export async function validateSchema(
+  taskId: string,
+  path: string,
+  contract: OttokSchemaContract,
+  onProgress?: ProgressHandler,
+): Promise<SchemaValidateReport> {
+  return invoke<SchemaValidateReport>('cmd_validate_schema', {
+    taskId,
+    path,
+    contract,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function profileFile(
+  taskId: string,
+  path: string,
+  options: ProfileOptions,
+  onProgress?: ProgressHandler,
+): Promise<FileProfileReport> {
+  return invoke<FileProfileReport>('cmd_profile_file', {
+    taskId,
+    path,
+    options,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function inspectDirectory(
+  taskId: string,
+  dir: string,
+  onProgress?: ProgressHandler,
+): Promise<DirectoryInspectReport> {
+  return invoke<DirectoryInspectReport>('cmd_inspect_directory', {
+    taskId,
+    dir,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function runRecipe(
+  taskId: string,
+  path: string,
+  outputDir: string,
+  recipe: OttokRecipe,
+  onProgress?: ProgressHandler,
+): Promise<RecipeRunReport> {
+  return invoke<RecipeRunReport>('cmd_run_recipe', {
+    taskId,
+    path,
+    outputDir,
+    recipe,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function readTextFile(path: string): Promise<string> {
+  return invoke<string>('cmd_read_text_file', { path })
 }
 
 export async function writeTextFile(path: string, content: string): Promise<void> {

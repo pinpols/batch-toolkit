@@ -31,6 +31,9 @@ const emit = defineEmits<{
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
+const schemaVersion = ref<'file-sidecar-manifest-v1' | 'dispatch-sidecar-manifest-v1'>(
+  'file-sidecar-manifest-v1',
+)
 const bizDate = ref('')
 const batchNo = ref('')
 const fileGroupCode = ref('')
@@ -54,6 +57,7 @@ async function runGenerate() {
       taskId,
       props.filePath,
       {
+        schemaVersion: schemaVersion.value,
         bizDate: bizDate.value.trim() || null,
         batchNo: batchNo.value.trim() || null,
         fileGroupCode: fileGroupCode.value.trim() || null,
@@ -62,7 +66,7 @@ async function runGenerate() {
       (p) => emit('taskProgress', p),
     )
     generatedManifest.value = manifest
-    emit('notify', 'info', `已生成合规 file-sidecar-manifest-v1：${chkPath}`)
+    emit('notify', 'info', `已生成合规 ${schemaVersion.value}：${chkPath}`)
   } catch (e) {
     emit('notify', 'error', String(e))
   } finally {
@@ -124,7 +128,12 @@ async function runVerifyDirectory() {
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
               .chk 伴随清单生成与验签
             </h2>
-            <UiBadge tone="primary">file-sidecar-manifest-v1</UiBadge>
+            <select v-model="schemaVersion" class="ot-select !h-6 !px-2 !text-[11px]">
+              <option value="file-sidecar-manifest-v1">入站 file-sidecar-manifest-v1</option>
+              <option value="dispatch-sidecar-manifest-v1">
+                出站 dispatch-sidecar-manifest-v1
+              </option>
+            </select>
           </div>
           <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
             遵循 batch-platform 交接契约：强制 SHA-256 校验，自动拦截 MD5 与路径穿越

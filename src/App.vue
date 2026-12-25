@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { FolderOpen, PanelLeft, Sparkles, X } from 'lucide-vue-next'
+import { FolderOpen, History, PanelLeft, Sparkles, X } from 'lucide-vue-next'
 
 import EmptyWorkbenchState from '@/components/EmptyWorkbenchState.vue'
 import ExplorePanel from '@/components/ExplorePanel.vue'
 import InspectPanel from '@/components/InspectPanel.vue'
 import MaskMockPanel from '@/components/MaskMockPanel.vue'
+import RecipePanel from '@/components/RecipePanel.vue'
 import ReconcilePanel from '@/components/ReconcilePanel.vue'
 import SidecarPanel from '@/components/SidecarPanel.vue'
 import TaskProgressBar from '@/components/TaskProgressBar.vue'
@@ -16,13 +17,16 @@ import { formatBytes } from '@/lib/format'
 import { cancelTask, listenFileDrop, pickLocalFile, sniffFile } from '@/lib/ipc'
 import type { FileSniffResult, TaskProgress, WorkbenchModule } from '@/types/toolkit'
 
+const RECENT_STORAGE_KEY = 'ottok.recentFiles'
+
 const MODULE_TITLES: Record<WorkbenchModule, string> = {
   inspect: '文件预检',
   sidecar: '.chk 验签',
   explore: '浏览与检索',
-  transform: '清洗与分合',
+  transform: '清洗与转码',
   reconcile: '离线对账',
   maskMock: '脱敏与造数',
+  recipe: '离线流水线',
 }
 
 const activeModule = ref<WorkbenchModule>('inspect')
@@ -31,6 +35,29 @@ const filePath = ref('')
 const sniff = ref<FileSniffResult | null>(null)
 const isDragging = ref(false)
 const jumpTargetLine = ref<number | null>(null)
+const recentFiles = ref<string[]>(loadRecentFiles())
+const recentMenuOpen = ref(false)
+
+function loadRecentFiles(): string[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function recordRecentFile(path: string) {
+  const next = [path, ...recentFiles.value.filter((p) => p !== path)].slice(0, 8)
+  recentFiles.value = next
+  try {
+    window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next))
+  } catch {
+    // 忽略受限环境存储异常
+  }
+}
 
 const activeTaskId = ref<string | null>(null)
 const activeTaskLabel = ref('')
@@ -52,7 +79,9 @@ let unlistenDrop: (() => void) | null = null
 
 async function applyFilePath(nextPath: string) {
   filePath.value = nextPath
+  recentMenuOpen.value = false
   notice.value = null
+  recordRecentFile(nextPath)
   try {
     const res = await sniffFile(nextPath)
     sniff.value = res
@@ -167,6 +196,37 @@ onUnmounted(() => {
         >
           <FolderOpen class="h-4 w-4" />
         </button>
+
+        <div v-if="recentFiles.length > 0" class="relative">
+          <button
+            type="button"
+            :disabled="busy"
+            class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+            title="最近打开的文件"
+            aria-label="最近打开的文件"
+            @click="recentMenuOpen = !recentMenuOpen"
+          >
+            <History class="h-4 w-4" />
+          </button>
+          <div
+            v-if="recentMenuOpen"
+            class="absolute left-0 top-8 z-30 w-72 rounded-xl border border-[var(--border)] bg-[var(--card)] p-1.5 shadow-lg"
+          >
+            <div class="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)]">
+              最近打开的文件
+            </div>
+            <button
+              v-for="item in recentFiles"
+              :key="item"
+              type="button"
+              class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left font-mono text-[11px] text-[var(--foreground)] transition hover:bg-[var(--muted)]"
+              :title="item"
+              @click="applyFilePath(item)"
+            >
+              <span class="truncate">{{ item.split(/[\\/]/).pop() || item }}</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <div
@@ -348,6 +408,16 @@ onUnmounted(() => {
                   @notify="handleNotify"
                 />
                 <MaskMockPanel
+                  v-else-if="activeModule === 'maskMock'"
+                  :file-path="filePath"
+                  :delimiter="detectedDelimiter"
+                  :busy="busy"
+                  @task-start="handleTaskStart"
+                  @task-progress="handleTaskProgress"
+                  @task-end="handleTaskEnd"
+                  @notify="handleNotify"
+                />
+                <RecipePanel
                   v-else
                   :file-path="filePath"
                   :delimiter="detectedDelimiter"

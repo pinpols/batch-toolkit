@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
+  Ruler,
   Search,
   Table2,
   Terminal,
@@ -33,9 +34,44 @@ const emit = defineEmits<{
 
 const startLine = ref(1)
 const pageSize = ref(50)
-const viewMode = ref<'raw' | 'table'>('raw')
+const viewMode = ref<'raw' | 'table' | 'ruler'>('raw')
+const rulerWidthsRaw = ref('12,10,10,16')
 const preview = ref<FilePreview | null>(null)
 const activeHighlight = ref<number | null>(null)
+
+const rulerWidths = computed(() =>
+  rulerWidthsRaw.value
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0),
+)
+
+const rulerScaleHeader = computed(() => {
+  const total = Math.max(
+    48,
+    rulerWidths.value.reduce((a, b) => a + b, 0),
+  )
+  let bar = ''
+  for (let i = 0; i < total; i += 10) {
+    const label = String(i)
+    bar += label + '.'.repeat(Math.max(0, 10 - label.length))
+  }
+  return bar.slice(0, total)
+})
+
+function sliceFixedLine(line: string, widths: number[]): string[] {
+  if (widths.length === 0) return [line]
+  const out: string[] = []
+  let offset = 0
+  for (const w of widths) {
+    out.push(line.slice(offset, offset + w))
+    offset += w
+  }
+  if (offset < line.length) {
+    out.push(line.slice(offset))
+  }
+  return out
+}
 
 const searchQuery = ref('')
 const searchCol = ref('')
@@ -190,7 +226,24 @@ watch(
           >
             <Table2 class="h-3 w-3" /> 表格
           </button>
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs transition"
+            :class="
+              viewMode === 'ruler'
+                ? 'bg-[var(--card)] font-medium text-[var(--foreground)]'
+                : 'text-[var(--muted-foreground)]'
+            "
+            @click="viewMode = 'ruler'"
+          >
+            <Ruler class="h-3 w-3" /> 标尺
+          </button>
         </div>
+      </div>
+
+      <div v-if="viewMode === 'ruler'" class="mt-2.5 flex items-center gap-2 text-xs">
+        <span class="text-[var(--muted-foreground)]">定长列宽（逗号分隔）</span>
+        <input v-model="rulerWidthsRaw" class="ot-input w-48" placeholder="例如 12,10,10,16" />
       </div>
 
       <div v-if="preview" class="mt-3 max-h-80 overflow-auto rounded-lg bg-[var(--muted)] p-2">
@@ -211,6 +264,35 @@ watch(
               {{ preview.startLine + idx }}
             </span>
             <span class="whitespace-pre">{{ line }}</span>
+          </div>
+        </div>
+        <div v-else-if="viewMode === 'ruler'" class="font-mono text-xs leading-relaxed">
+          <div
+            class="sticky top-0 flex gap-3 border-b border-[var(--border)] bg-[var(--muted)] px-1.5 py-1 text-[11px] text-[var(--muted-foreground)]"
+          >
+            <span class="w-14 shrink-0 text-right">标尺</span>
+            <span class="whitespace-pre">{{ rulerScaleHeader }}</span>
+          </div>
+          <div
+            v-for="(line, idx) in preview.lines"
+            :key="preview.startLine + idx"
+            class="flex gap-3 rounded px-1.5 py-0.5"
+            :class="activeHighlight === preview.startLine + idx ? 'bg-[var(--destructive)]/15' : ''"
+          >
+            <span
+              class="w-14 shrink-0 select-none text-right tabular text-[var(--muted-foreground)]"
+            >
+              {{ preview.startLine + idx }}
+            </span>
+            <span class="whitespace-pre">
+              <span
+                v-for="(seg, sIdx) in sliceFixedLine(line, rulerWidths)"
+                :key="sIdx"
+                class="border-r border-[var(--primary)]/35 px-0.5"
+                :class="sIdx % 2 === 0 ? 'bg-[var(--primary)]/8' : ''"
+                >{{ seg }}</span
+              >
+            </span>
           </div>
         </div>
         <table v-else class="w-full border-collapse text-left font-mono text-xs">

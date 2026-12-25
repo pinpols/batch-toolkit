@@ -23,8 +23,20 @@ const emit = defineEmits<{
 
 const rightPath = ref('')
 const keyColumn = ref('0')
+const ignoreColumnsRaw = ref('')
+const amountColumnRaw = ref('')
+const amountTolerance = ref('')
 const skipHeader = ref(true)
 const report = ref<ReconcileReport | null>(null)
+
+function parseIndexList(raw: string): number[] {
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+    .map((s) => Number(s))
+    .filter((n) => Number.isInteger(n) && n >= 0)
+}
 
 function diffKindLabel(kind: string): string {
   if (kind === 'VALUE_MISMATCH') return '内容不一致'
@@ -47,7 +59,9 @@ async function runReconcile(withExport = false) {
   const taskId = createTaskId('reconcile')
   emit('taskStart', taskId, '正在流式执行双文件离线对账…')
   try {
-    const col = keyColumn.value.trim() ? Number(keyColumn.value.trim()) : null
+    const parsedKeys = parseIndexList(keyColumn.value)
+    const parsedIgnores = parseIndexList(ignoreColumnsRaw.value)
+    const amtCol = amountColumnRaw.value.trim() ? Number(amountColumnRaw.value.trim()) : null
     report.value = await reconcileFiles(
       taskId,
       props.filePath,
@@ -55,7 +69,11 @@ async function runReconcile(withExport = false) {
       {
         delimiter: props.delimiter ? props.delimiter[0] : ',',
         csvQuoted: true,
-        keyColumn: col !== null && col >= 0 ? col : null,
+        keyColumn: parsedKeys.length === 1 ? parsedKeys[0] : null,
+        keyColumns: parsedKeys.length > 1 ? parsedKeys : [],
+        ignoreColumns: parsedIgnores,
+        amountColumn: amtCol !== null && Number.isInteger(amtCol) && amtCol >= 0 ? amtCol : null,
+        amountTolerance: amountTolerance.value.trim() || null,
         skipHeader: skipHeader.value,
         maxDiffs: 100,
         maxKeys: null,
@@ -113,8 +131,8 @@ async function runReconcile(withExport = false) {
         </div>
       </div>
 
-      <div class="flex flex-wrap items-end gap-3">
-        <label class="flex min-w-60 flex-1 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)] sm:col-span-2">
           <span>右侧对比文件</span>
           <div class="flex gap-2">
             <input
@@ -127,14 +145,28 @@ async function runReconcile(withExport = false) {
             </UiButton>
           </div>
         </label>
-        <label class="flex w-28 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-          <span>主键列（0 起）</span>
-          <input v-model="keyColumn" class="ot-input" placeholder="留空整行比" />
+        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+          <span>主键列（支持复合如 0,1）</span>
+          <input v-model="keyColumn" class="ot-input w-full" placeholder="留空整行比" />
         </label>
-        <label class="inline-flex h-8 cursor-pointer items-center gap-1.5 text-xs">
-          <input v-model="skipHeader" type="checkbox" class="accent-[var(--primary)]" />
-          <span>跳过首行表头</span>
+        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+          <span>忽略列（逗号分隔）</span>
+          <input v-model="ignoreColumnsRaw" class="ot-input w-full" placeholder="可选，如 5,6" />
         </label>
+        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+          <span>容差金额列（0 起）</span>
+          <input v-model="amountColumnRaw" class="ot-input w-full" placeholder="可选，如 3" />
+        </label>
+        <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+          <span>允许金额容差</span>
+          <input v-model="amountTolerance" class="ot-input w-full" placeholder="可选，如 0.01" />
+        </label>
+        <div class="flex items-end">
+          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5 text-xs">
+            <input v-model="skipHeader" type="checkbox" class="accent-[var(--primary)]" />
+            <span>跳过首行表头</span>
+          </label>
+        </div>
       </div>
     </section>
 

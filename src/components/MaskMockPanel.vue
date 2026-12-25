@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Plus, Shield, Sparkles, Trash2 } from 'lucide-vue-next'
+import { Download, Plus, Shield, Sparkles, Trash2 } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { deriveSiblingPath, formatBytes } from '@/lib/format'
-import { createTaskId, generateMockFile, maskFile, pickSavePath } from '@/lib/ipc'
+import { createTaskId, generateMockFile, maskFile, pickSavePath, writeTextFile } from '@/lib/ipc'
 import type {
   ColumnMaskRule,
   MaskReport,
@@ -52,6 +52,34 @@ function addMaskRule() {
 function removeMaskRule(index: number) {
   if (maskRules.value.length <= 1) return
   maskRules.value.splice(index, 1)
+}
+
+async function exportMaskAuditReport() {
+  if (!maskReport.value) return
+  const target = await pickSavePath('mask-audit-report.md')
+  if (!target) return
+  const rulesText = maskRules.value
+    .map((r) => `- 列 \`${r.columnIndex}\` → \`${r.strategy}\``)
+    .join('\n')
+  const md = [
+    '# OttoK 离线脱敏合规审计摘要',
+    '',
+    `- 脱敏时间：${new Date().toISOString()}`,
+    `- 源文件：\`${props.filePath}\``,
+    `- 脱敏产物：\`${maskReport.value.outputPath}\``,
+    `- 伴随 .chk：\`${maskReport.value.chkPath ?? '未生成'}\``,
+    `- 总处理行数：${maskReport.value.totalLines.toLocaleString()}`,
+    `- 已脱敏单元格：${maskReport.value.maskedCells.toLocaleString()}`,
+    '',
+    '## 应用的脱敏规则',
+    rulesText,
+  ].join('\n')
+  try {
+    await writeTextFile(target, md)
+    emit('notify', 'info', `脱敏合规审计报告已导出至：${target}`)
+  } catch (e) {
+    emit('notify', 'error', String(e))
+  }
 }
 
 async function runMask() {
@@ -198,11 +226,19 @@ async function runMock() {
           </label>
         </div>
 
-        <div v-if="maskReport" class="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
-          <UiBadge tone="success">脱敏 {{ maskReport.maskedCells.toLocaleString() }} 处</UiBadge>
-          <span class="truncate font-mono text-[11px] text-[var(--muted-foreground)]">
-            {{ maskReport.outputPath }}
-          </span>
+        <div
+          v-if="maskReport"
+          class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div class="flex min-w-0 items-center gap-2">
+            <UiBadge tone="success">脱敏 {{ maskReport.maskedCells.toLocaleString() }} 处</UiBadge>
+            <span class="truncate font-mono text-[11px] text-[var(--muted-foreground)]">
+              {{ maskReport.outputPath }}
+            </span>
+          </div>
+          <UiButton size="sm" variant="ghost" @click="exportMaskAuditReport">
+            <Download class="h-3.5 w-3.5" /> 导出审计报告
+          </UiButton>
         </div>
       </div>
     </section>

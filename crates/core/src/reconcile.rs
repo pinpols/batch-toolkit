@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::inspect::{split_delimited_fields, InspectError};
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::rules::parse_decimal_scaled;
 
 const DEFAULT_MAX_DIFFS: usize = 100;
 /// 防止极端大基数文件吃光内存的键数量上限保护（默认 2,000,000 键）。
@@ -22,6 +23,17 @@ pub struct ReconcileOptions {
     pub csv_quoted: bool,
     /// 可选主键列（0-based）；为空时按整行内容哈希比对。
     pub key_column: Option<usize>,
+    /// 可选复合主键列（0-based，如 `[0, 1]`）；非空时优先于 `key_column`。
+    #[serde(default)]
+    pub key_columns: Vec<usize>,
+    /// 可选忽略对比列（如时间戳、流水备注等不参与差异判定）。
+    #[serde(default)]
+    pub ignore_columns: Vec<usize>,
+    /// 可选金额容差列（0-based）与允许的最大绝对差值（十进制字符串，如 `"0.01"`）。
+    #[serde(default)]
+    pub amount_column: Option<usize>,
+    #[serde(default)]
+    pub amount_tolerance: Option<String>,
     #[serde(default)]
     pub skip_header: bool,
     pub max_diffs: Option<usize>,
@@ -39,6 +51,10 @@ impl Default for ReconcileOptions {
             delimiter: Some(','),
             csv_quoted: true,
             key_column: Some(0),
+            key_columns: Vec::new(),
+            ignore_columns: Vec::new(),
+            amount_column: None,
+            amount_tolerance: None,
             skip_header: true,
             max_diffs: Some(DEFAULT_MAX_DIFFS),
             max_keys: Some(DEFAULT_MAX_KEYS),
@@ -122,10 +138,15 @@ where
         .unwrap_or(DEFAULT_MAX_DIFFS)
         .clamp(1, 5000);
     let max_keys = options.max_keys.unwrap_or(DEFAULT_MAX_KEYS).max(100);
+    let tolerance_scaled = options
+        .amount_tolerance
+        .as_deref()
+        .and_then(|s| parse_decimal_scaled(s.trim()))
+        .map(i128::abs);
     let mut emitter = ProgressEmitter::new(total_bytes, on_progress);
 
     // 第一趟：流式扫描左侧文件，用紧凑 32 字节 SHA-256 哈希索引每条记录
-    let mut left_index: HashMap<String, (u64, [u8; 32], bool)> = HashMap::new();
+    let mut left_index: HashMap<String, (u64, [u8; 32], Option<i128>, bool)> = HashMap::new();
     let mut left_reader = BufReader::with_capacity(256 * 1024, left_file);
     let mut buf = Vec::with_capacity(4096);
     let mut bytes_processed: u64 = 0;
@@ -157,10 +178,10 @@ where
             continue;
         }
         left_records += 1;
-        let row_hash = sha256_bytes(content);
-        let key = extract_key(content, row_hash, options);
+        let (key, row_hash, amount_val) =
+            extract_row_signature(content, options, tolerance_scaled.is_some());
         if left_index.len() < max_keys {
-            left_index.insert(key, (left_line, row_hash, false));
+            left_index.insert(key, (left_line, row_hash, amount_val, false));
         } else {
             key_limit_reached = true;
         }
@@ -200,13 +221,18 @@ where
             continue;
         }
         right_records += 1;
-        let row_hash = sha256_bytes(content);
-        let key = extract_key(content, row_hash, options);
+        let (key, row_hash, amount_val) =
+            extract_row_signature(content, options, tolerance_scaled.is_some());
 
         match left_index.get_mut(&key) {
-            Some((l_line, l_hash, seen)) => {
+            Some((l_line, l_hash, l_amt, seen)) => {
                 *seen = true;
-                if *l_hash == row_hash {
+                let within_tolerance = match (tolerance_scaled, *l_amt, amount_val) {
+                    (Some(tol), Some(la), Some(ra)) => (la - ra).abs() <= tol,
+                    (None, _, _) => true,
+                    _ => false,
+                };
+                if *l_hash == row_hash && within_tolerance {
                     matched_count += 1;
                 } else {
                     mismatch_count += 1;
@@ -216,7 +242,11 @@ where
                             key,
                             left_line: Some(*l_line),
                             right_line: Some(right_line),
-                            detail: "同主键但字段内容不一致".to_string(),
+                            detail: if *l_hash == row_hash {
+                                "金额差异超出允许容差".to_string()
+                            } else {
+                                "同主键但字段内容不一致".to_string()
+                            },
                         });
                     }
                 }
@@ -239,7 +269,7 @@ where
 
     // 统计左侧独有记录
     let mut left_only_count: u64 = 0;
-    for (key, (l_line, _, seen)) in left_index {
+    for (key, (l_line, _, _, seen)) in left_index {
         if !seen {
             left_only_count += 1;
             if diffs.len() < max_diffs {
@@ -314,19 +344,84 @@ where
     })
 }
 
-fn extract_key(content: &[u8], row_hash: [u8; 32], options: &ReconcileOptions) -> String {
-    if let (Some(col_idx), Some(delim)) = (options.key_column, options.delimiter) {
-        let text = String::from_utf8_lossy(content);
-        let fields = split_delimited_fields(&text, delim, options.csv_quoted);
-        if let Some(cell) = fields.get(col_idx) {
-            return cell.clone();
-        }
+fn extract_row_signature(
+    content: &[u8],
+    options: &ReconcileOptions,
+    use_tolerance: bool,
+) -> (String, [u8; 32], Option<i128>) {
+    let needs_fields = options.delimiter.is_some()
+        && (!options.key_columns.is_empty()
+            || options.key_column.is_some()
+            || !options.ignore_columns.is_empty()
+            || (use_tolerance && options.amount_column.is_some()));
+
+    if !needs_fields {
+        let row_hash = sha256_bytes(content);
+        let key = row_hash
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        return (key, row_hash, None);
     }
-    row_hash
-        .iter()
-        .take(8)
-        .map(|b| format!("{b:02x}"))
-        .collect()
+
+    let delim = options.delimiter.unwrap_or(',');
+    let text = String::from_utf8_lossy(content);
+    let fields = split_delimited_fields(&text, delim, options.csv_quoted);
+
+    // 计算参与内容比对的规范哈希（跳过忽略列与启用容差时的金额列）
+    let row_hash = if options.ignore_columns.is_empty()
+        && !(use_tolerance && options.amount_column.is_some())
+    {
+        sha256_bytes(content)
+    } else {
+        let mut hasher = Sha256::new();
+        for (idx, cell) in fields.iter().enumerate() {
+            if options.ignore_columns.contains(&idx) {
+                continue;
+            }
+            if use_tolerance && options.amount_column == Some(idx) {
+                continue;
+            }
+            hasher.update(cell.as_bytes());
+            hasher.update([0x1F]);
+        }
+        hasher.finalize().into()
+    };
+
+    let amount_val = if use_tolerance {
+        options
+            .amount_column
+            .and_then(|idx| fields.get(idx))
+            .and_then(|s| parse_decimal_scaled(s.trim()))
+    } else {
+        None
+    };
+
+    let key = if !options.key_columns.is_empty() {
+        options
+            .key_columns
+            .iter()
+            .map(|&idx| fields.get(idx).map_or("", String::as_str))
+            .collect::<Vec<_>>()
+            .join("|")
+    } else if let Some(col_idx) = options.key_column {
+        fields.get(col_idx).cloned().unwrap_or_else(|| {
+            row_hash
+                .iter()
+                .take(8)
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        })
+    } else {
+        row_hash
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+
+    (key, row_hash, amount_val)
 }
 
 fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {

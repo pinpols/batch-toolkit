@@ -5,17 +5,24 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 use batch_toolkit_core::{
-    clean_file_with_progress, generate_chk_file_with_progress, generate_mock_file_with_progress,
-    inspect_file_with_progress, mask_file_with_progress, merge_files_with_progress,
-    new_cancel_token, normalize_file_with_progress, preview_lines_with_index, preview_tail,
-    reconcile_files_with_progress, search_file_with_progress, sniff_file, split_file_with_progress,
-    validate_rules_with_progress, verify_chk_file_with_progress,
+    clean_file_with_progress, compress_gzip_with_progress, decompress_gzip_with_progress,
+    detect_encoding, generate_chk_file_with_progress, generate_mock_file_with_progress,
+    infer_schema_template, inspect_directory_with_progress, inspect_file_with_progress,
+    inspect_gzip_with_progress, inspect_jsonl_with_progress, mask_file_with_progress,
+    merge_files_with_progress, new_cancel_token, normalize_file_with_progress,
+    preview_lines_with_index, preview_tail, profile_file_with_progress,
+    reconcile_files_with_progress, run_recipe_with_progress, search_file_with_progress, sniff_file,
+    split_file_with_progress, transcode_file_with_progress, validate_rules_with_progress,
+    validate_with_schema_with_progress, verify_chk_file_with_progress,
     verify_directory_chk_with_progress, CancelToken, ChkGenerateOptions, ChkManifest,
-    ChkVerifyResult, CleanFileReport, DirectoryChkVerifyReport, FileInspectOptions,
-    FileInspectReport, FilePreview, FileSearchOptions, FileSearchReport, FileSniffResult,
-    MaskOptions, MaskReport, MergeOptions, MergeReport, MockGenerateOptions, MockGenerateReport,
-    NormalizeOptions, NormalizeReport, ReconcileOptions, ReconcileReport, RulesValidateOptions,
-    RulesValidateReport, SparseLineIndex, SplitOptions, SplitReport, TaskProgress,
+    ChkVerifyResult, CleanFileReport, DirectoryChkVerifyReport, DirectoryInspectReport,
+    EncodingDetectResult, FileInspectOptions, FileInspectReport, FilePreview, FileProfileReport,
+    FileSearchOptions, FileSearchReport, FileSniffResult, GzipInspectOptions, GzipInspectReport,
+    GzipTransformReport, JsonlInspectReport, MaskOptions, MaskReport, MergeOptions, MergeReport,
+    MockGenerateOptions, MockGenerateReport, NormalizeOptions, NormalizeReport, OttokRecipe,
+    OttokSchemaContract, ProfileOptions, RecipeRunReport, ReconcileOptions, ReconcileReport,
+    RulesValidateOptions, RulesValidateReport, SchemaValidateReport, SparseLineIndex, SplitOptions,
+    SplitReport, TaskProgress, TranscodeOptions, TranscodeReport,
 };
 use tauri::ipc::Channel;
 use tauri::State;
@@ -402,6 +409,242 @@ fn cmd_cancel_task(task_id: String, registry: State<'_, TaskRegistry>) -> bool {
 }
 
 #[tauri::command]
+async fn cmd_detect_encoding(path: String) -> Result<EncodingDetectResult, String> {
+    tauri::async_runtime::spawn_blocking(move || detect_encoding(&PathBuf::from(path)))
+        .await
+        .map_err(|e| format!("任务执行异常: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_transcode_file(
+    task_id: String,
+    path: String,
+    options: TranscodeOptions,
+    on_progress: Channel<TaskProgress>,
+    registry: State<'_, TaskRegistry>,
+) -> Result<TranscodeReport, String> {
+    let cancel = registry.register(&task_id);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        transcode_file_with_progress(&PathBuf::from(path), &options, Some(&cancel), |p| {
+            let _ = on_progress.send(p);
+        })
+    })
+    .await;
+    registry.remove(&task_id);
+    res.map_err(|e| format!("任务执行异常: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_inspect_gzip(
+    task_id: String,
+    path: String,
+    options: GzipInspectOptions,
+    on_progress: Channel<TaskProgress>,
+    registry: State<'_, TaskRegistry>,
+) -> Result<GzipInspectReport, String> {
+    let cancel = registry.register(&task_id);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        inspect_gzip_with_progress(&PathBuf::from(path), &options, Some(&cancel), |p| {
+            let _ = on_progress.send(p);
+        })
+    })
+    .await;
+    registry.remove(&task_id);
+    res.map_err(|e| format!("任务执行异常: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_compress_gzip(
+    task_id: String,
+    path: String,
+    output_path: String,
+    generate_chk: bool,
+    on_progress: Channel<TaskProgress>,
+    registry: State<'_, TaskRegistry>,
+) -> Result<GzipTransformReport, String> {
+    let cancel = registry.register(&task_id);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        compress_gzip_with_progress(
+            &PathBuf::from(path),
+            &PathBuf::from(output_path),
+            generate_chk,
+            Some(&cancel),
+            |p| {
+                let _ = on_progress.send(p);
+            },
+        )
+    })
+    .await;
+    registry.remove(&task_id);
+    res.map_err(|e| format!("任务执行异常: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_decompress_gzip(
+    task_id: String,
+    path: String,
+    output_path: String,
+    generate_chk: bool,
+    on_progress: Channel<TaskProgress>,
+    registry: State<'_, TaskRegistry>,
+) -> Result<GzipTransformReport, String> {
+    let cancel = registry.register(&task_id);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        decompress_gzip_with_progress(
+            &PathBuf::from(path),
+            &PathBuf::from(output_path),
+            generate_chk,
+            Some(&cancel),
+            |p| {
+                let _ = on_progress.send(p);
+            },
+        )
+    })
+    .await;
+    registry.remove(&task_id);
+    res.map_err(|e| format!("任务执行异常: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_inspect_jsonl(
+    task_id: String,
+    path: String,
+    max_issues: usize,
+    on_progress: Channel<TaskProgress>,
+    registry: State<'_, TaskRegistry>,
+) -> Result<JsonlInspectReport, String> {
+    let cancel = registry.register(&task_id);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        inspect_jsonl_with_progress(&PathBuf::from(path), max_issues, Some(&cancel), |p| {
+            let _ = on_progress.send(p);
+        })
+    })
+    .await;
+    registry.remove(&task_id);
+    res.map_err(|e| format!("任务执行异常: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_infer_schema(
+    path: String,
+    delimiter: char,
+    csv_quoted: bool,
+) -> Result<OttokSchemaContract, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        infer_schema_template(&PathBuf::from(path), delimiter, csv_quoted)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_validate_schema(
+    task_id: String,
+    path: String,
+    contract: OttokSchemaContract,
+    on_progress: Channel<TaskProgress>,
+    registry: State<'_, TaskRegistry>,
+) -> Result<SchemaValidateReport, String> {
+    let cancel = registry.register(&task_id);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        validate_with_schema_with_progress(&PathBuf::from(path), &contract, Some(&cancel), |p| {
+            let _ = on_progress.send(p);
+        })
+    })
+    .await;
+    registry.remove(&task_id);
+    res.map_err(|e| format!("任务执行异常: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_profile_file(
+    task_id: String,
+    path: String,
+    options: ProfileOptions,
+    on_progress: Channel<TaskProgress>,
+    registry: State<'_, TaskRegistry>,
+) -> Result<FileProfileReport, String> {
+    let cancel = registry.register(&task_id);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        profile_file_with_progress(&PathBuf::from(path), &options, Some(&cancel), |p| {
+            let _ = on_progress.send(p);
+        })
+    })
+    .await;
+    registry.remove(&task_id);
+    res.map_err(|e| format!("任务执行异常: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_inspect_directory(
+    task_id: String,
+    dir: String,
+    on_progress: Channel<TaskProgress>,
+    registry: State<'_, TaskRegistry>,
+) -> Result<DirectoryInspectReport, String> {
+    let cancel = registry.register(&task_id);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        inspect_directory_with_progress(&PathBuf::from(dir), Some(&cancel), |p| {
+            let _ = on_progress.send(p);
+        })
+    })
+    .await;
+    registry.remove(&task_id);
+    res.map_err(|e| format!("任务执行异常: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_run_recipe(
+    task_id: String,
+    path: String,
+    output_dir: String,
+    recipe: OttokRecipe,
+    on_progress: Channel<TaskProgress>,
+    registry: State<'_, TaskRegistry>,
+) -> Result<RecipeRunReport, String> {
+    let cancel = registry.register(&task_id);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        run_recipe_with_progress(
+            &PathBuf::from(path),
+            &PathBuf::from(output_dir),
+            &recipe,
+            Some(&cancel),
+            |p| {
+                let _ = on_progress.send(p);
+            },
+        )
+    })
+    .await;
+    registry.remove(&task_id);
+    res.map_err(|e| format!("任务执行异常: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+/// 仅用于读取小型配置/契约 JSON 文件（上限 1 MiB，严禁用于读取业务大文件）。
+#[tauri::command]
+async fn cmd_read_text_file(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let meta = fs::metadata(&path).map_err(|e| format!("无法访问文件: {e}"))?;
+        if meta.len() > 1024 * 1024 {
+            return Err("配置文件超过 1 MiB 安全上限".to_string());
+        }
+        fs::read_to_string(&path).map_err(|e| format!("读取文件失败: {e}"))
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
 async fn cmd_write_text_file(path: String, content: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || fs::write(&path, content))
         .await
@@ -444,6 +687,18 @@ pub fn run() {
             cmd_reconcile_files,
             cmd_mask_file,
             cmd_generate_mock,
+            cmd_detect_encoding,
+            cmd_transcode_file,
+            cmd_inspect_gzip,
+            cmd_compress_gzip,
+            cmd_decompress_gzip,
+            cmd_inspect_jsonl,
+            cmd_infer_schema,
+            cmd_validate_schema,
+            cmd_profile_file,
+            cmd_inspect_directory,
+            cmd_run_recipe,
+            cmd_read_text_file,
             cmd_cancel_task,
             cmd_write_text_file,
             cmd_set_window_theme,

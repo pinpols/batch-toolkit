@@ -1,0 +1,342 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { Download, FolderOpen, Play, Plus, Trash2, Workflow } from 'lucide-vue-next'
+
+import UiBadge from '@/components/ui/UiBadge.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+import { formatDuration } from '@/lib/format'
+import {
+  createTaskId,
+  pickLocalDirectory,
+  pickLocalFile,
+  pickSavePath,
+  readTextFile,
+  runRecipe,
+  writeTextFile,
+} from '@/lib/ipc'
+import type { OttokRecipe, RecipeRunReport, RecipeStep, TaskProgress } from '@/types/toolkit'
+
+const props = defineProps<{
+  filePath: string
+  delimiter: string
+  busy: boolean
+}>()
+
+const emit = defineEmits<{
+  taskStart: [taskId: string, label: string]
+  taskProgress: [progress: TaskProgress]
+  taskEnd: []
+  notify: [kind: 'info' | 'error', message: string]
+}>()
+
+const recipeName = ref('标准入库清洗与出包')
+const steps = ref<RecipeStep[]>([
+  { kind: 'NORMALIZE', target_line_ending: 'LF', strip_utf8_bom: true },
+  { kind: 'CLEAN', delimiter: ',', csv_quoted: true },
+  {
+    kind: 'GENERATE_CHK',
+    schema_version: null,
+    biz_date: null,
+    batch_no: null,
+    file_group_code: null,
+    tenant_id: null,
+  },
+])
+const newStepKind = ref<RecipeStep['kind']>('TRANSCODE')
+const report = ref<RecipeRunReport | null>(null)
+
+const STEP_LABELS: Record<RecipeStep['kind'], string> = {
+  TRANSCODE: '字符集转码 (Auto/GB18030 → UTF-8)',
+  NORMALIZE: '去 BOM 与换行符规范化 (LF)',
+  CLEAN: '一键坏行剥离 (.clean / .bad)',
+  MASK: '敏感字段脱敏 (手机号/姓名)',
+  SPLIT: '流式分片 (每 100,000 行)',
+  COMPRESS_GZIP: 'Gzip 流式压缩 (.gz)',
+  GENERATE_CHK: '生成合规 .chk 清单 (SHA-256)',
+}
+
+function applyPreset(kind: 'clean' | 'gbk' | 'maskSplit') {
+  if (kind === 'clean') {
+    recipeName.value = '标准入库清洗与出包'
+    steps.value = [
+      { kind: 'NORMALIZE', target_line_ending: 'LF', strip_utf8_bom: true },
+      { kind: 'CLEAN', delimiter: props.delimiter || ',', csv_quoted: true },
+      {
+        kind: 'GENERATE_CHK',
+        schema_version: null,
+        biz_date: null,
+        batch_no: null,
+        file_group_code: null,
+        tenant_id: null,
+      },
+    ]
+  } else if (kind === 'gbk') {
+    recipeName.value = '老系统 GB18030 转码入库'
+    steps.value = [
+      {
+        kind: 'TRANSCODE',
+        source_encoding: 'GB18030',
+        target_line_ending: 'LF',
+        strip_utf8_bom: true,
+      },
+      { kind: 'CLEAN', delimiter: props.delimiter || ',', csv_quoted: true },
+      {
+        kind: 'GENERATE_CHK',
+        schema_version: null,
+        biz_date: null,
+        batch_no: null,
+        file_group_code: null,
+        tenant_id: null,
+      },
+    ]
+  } else {
+    recipeName.value = '生产样本脱敏与分片外发'
+    steps.value = [
+      {
+        kind: 'MASK',
+        delimiter: props.delimiter || ',',
+        has_header: true,
+        rules: [
+          { columnIndex: 2, strategy: 'NAME' },
+          { columnIndex: 3, strategy: 'PHONE' },
+        ],
+      },
+      { kind: 'SPLIT', max_lines: 100000, preserve_header: true, generate_chk: true },
+    ]
+  }
+}
+
+function addStep() {
+  const delim = props.delimiter || ','
+  switch (newStepKind.value) {
+    case 'TRANSCODE':
+      steps.value.push({
+        kind: 'TRANSCODE',
+        source_encoding: 'AUTO',
+        target_line_ending: 'LF',
+        strip_utf8_bom: true,
+      })
+      break
+    case 'NORMALIZE':
+      steps.value.push({ kind: 'NORMALIZE', target_line_ending: 'LF', strip_utf8_bom: true })
+      break
+    case 'CLEAN':
+      steps.value.push({ kind: 'CLEAN', delimiter: delim, csv_quoted: true })
+      break
+    case 'MASK':
+      steps.value.push({
+        kind: 'MASK',
+        delimiter: delim,
+        has_header: true,
+        rules: [{ columnIndex: 2, strategy: 'PHONE' }],
+      })
+      break
+    case 'SPLIT':
+      steps.value.push({
+        kind: 'SPLIT',
+        max_lines: 100000,
+        preserve_header: true,
+        generate_chk: true,
+      })
+      break
+    case 'COMPRESS_GZIP':
+      steps.value.push({ kind: 'COMPRESS_GZIP', generate_chk: true })
+      break
+    case 'GENERATE_CHK':
+      steps.value.push({
+        kind: 'GENERATE_CHK',
+        schema_version: null,
+        biz_date: null,
+        batch_no: null,
+        file_group_code: null,
+        tenant_id: null,
+      })
+      break
+  }
+}
+
+function removeStep(idx: number) {
+  steps.value.splice(idx, 1)
+}
+
+function buildRecipe(): OttokRecipe {
+  return {
+    recipeVersion: 'ottok-recipe-v1',
+    name: recipeName.value.trim() || '自定义流水线',
+    steps: steps.value,
+  }
+}
+
+async function importRecipeFile() {
+  const selected = await pickLocalFile()
+  if (!selected) return
+  try {
+    const raw = await readTextFile(selected)
+    const parsed = JSON.parse(raw) as OttokRecipe
+    if (!Array.isArray(parsed.steps)) {
+      emit('notify', 'error', 'Recipe JSON 缺少 steps 数组')
+      return
+    }
+    recipeName.value = parsed.name || '已导入流水线'
+    steps.value = parsed.steps
+    emit('notify', 'info', `已导入流水线配方：${recipeName.value}（${steps.value.length} 步）`)
+  } catch (e) {
+    emit('notify', 'error', `导入 Recipe 失败：${String(e)}`)
+  }
+}
+
+async function exportRecipeFile() {
+  const target = await pickSavePath('pipeline.ottok-recipe.json')
+  if (!target) return
+  try {
+    await writeTextFile(target, JSON.stringify(buildRecipe(), null, 2))
+    emit('notify', 'info', `已导出 Recipe 配方至：${target}`)
+  } catch (e) {
+    emit('notify', 'error', String(e))
+  }
+}
+
+async function executeRecipe() {
+  if (!props.filePath || props.busy || steps.value.length === 0) return
+  const outDir = await pickLocalDirectory()
+  if (!outDir) return
+  const taskId = createTaskId('recipe')
+  emit('taskStart', taskId, `正在执行离线流水线：${recipeName.value}…`)
+  try {
+    report.value = await runRecipe(taskId, props.filePath, outDir, buildRecipe(), (p) =>
+      emit('taskProgress', p),
+    )
+    emit(
+      'notify',
+      'info',
+      `流水线执行完成（共 ${report.value.stepResults.length} 步，耗时 ${formatDuration(report.value.elapsedMs)}）`,
+    )
+  } catch (e) {
+    emit('notify', 'error', String(e))
+  } finally {
+    emit('taskEnd')
+  }
+}
+</script>
+
+<template>
+  <div class="flex flex-col gap-4">
+    <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+      <div
+        class="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+      >
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+              离线批处理流水线（Recipe）
+            </h2>
+            <UiBadge tone="primary">ottok-recipe-v1</UiBadge>
+          </div>
+          <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+            串联转码、清洗、脱敏、分片、压缩与 .chk 生成；导出 JSON 后可由 ottok run-recipe 复跑
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <UiButton size="sm" @click="importRecipeFile">
+            <FolderOpen class="h-3.5 w-3.5" /> 导入配方
+          </UiButton>
+          <UiButton size="sm" @click="exportRecipeFile">
+            <Download class="h-3.5 w-3.5" /> 导出配方
+          </UiButton>
+          <UiButton
+            variant="primary"
+            size="sm"
+            class="w-28 shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath || steps.length === 0"
+            @click="executeRecipe"
+          >
+            <Play class="h-3.5 w-3.5" /> 执行流水线
+          </UiButton>
+        </div>
+      </div>
+
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <label
+          class="flex min-w-56 flex-1 items-center gap-2 text-xs text-[var(--muted-foreground)]"
+        >
+          <span class="shrink-0">配方名称</span>
+          <input v-model="recipeName" class="ot-input flex-1" placeholder="输入流水线名称" />
+        </label>
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <span class="text-[var(--muted-foreground)]">快捷模板：</span>
+          <UiButton size="sm" variant="ghost" @click="applyPreset('clean')">标准清洗出包</UiButton>
+          <UiButton size="sm" variant="ghost" @click="applyPreset('gbk')">GB18030 转码</UiButton>
+          <UiButton size="sm" variant="ghost" @click="applyPreset('maskSplit')">脱敏分片</UiButton>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <div
+          v-for="(step, idx) in steps"
+          :key="`${step.kind}-${idx}`"
+          class="ot-tile flex items-center justify-between gap-3"
+        >
+          <div class="flex items-center gap-2.5 text-xs">
+            <span
+              class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--primary)]/15 font-mono text-[11px] font-semibold text-[var(--primary)]"
+            >
+              {{ idx + 1 }}
+            </span>
+            <Workflow class="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
+            <span class="font-medium text-[var(--foreground)]">{{ STEP_LABELS[step.kind] }}</span>
+          </div>
+          <button
+            type="button"
+            class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--destructive)]"
+            title="移除步骤"
+            @click="removeStep(idx)"
+          >
+            <Trash2 class="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div
+        class="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[var(--border)]/50 pt-3 text-xs"
+      >
+        <select v-model="newStepKind" class="ot-select min-w-56">
+          <option value="TRANSCODE">{{ STEP_LABELS.TRANSCODE }}</option>
+          <option value="NORMALIZE">{{ STEP_LABELS.NORMALIZE }}</option>
+          <option value="CLEAN">{{ STEP_LABELS.CLEAN }}</option>
+          <option value="MASK">{{ STEP_LABELS.MASK }}</option>
+          <option value="SPLIT">{{ STEP_LABELS.SPLIT }}</option>
+          <option value="COMPRESS_GZIP">{{ STEP_LABELS.COMPRESS_GZIP }}</option>
+          <option value="GENERATE_CHK">{{ STEP_LABELS.GENERATE_CHK }}</option>
+        </select>
+        <UiButton size="sm" @click="addStep"> <Plus class="h-3.5 w-3.5" /> 追加步骤 </UiButton>
+      </div>
+    </section>
+
+    <section v-if="report" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <UiBadge tone="success">执行成功</UiBadge>
+          <span class="text-xs font-medium text-[var(--foreground)]">{{ report.recipeName }}</span>
+        </div>
+        <span class="font-mono text-xs tabular text-[var(--muted-foreground)]">
+          总耗时 {{ formatDuration(report.elapsedMs) }}
+        </span>
+      </div>
+      <div class="flex flex-col gap-2">
+        <div
+          v-for="item in report.stepResults"
+          :key="item.stepIndex"
+          class="ot-tile flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div class="flex items-center gap-2">
+            <UiBadge tone="primary">#{{ item.stepIndex }} {{ item.stepName }}</UiBadge>
+            <span>{{ item.summary }}</span>
+          </div>
+          <span class="truncate font-mono text-[11px] text-[var(--muted-foreground)]">
+            {{ item.outputPath }} · {{ formatDuration(item.elapsedMs) }}
+          </span>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>

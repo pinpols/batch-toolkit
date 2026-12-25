@@ -10,6 +10,7 @@ import {
   Sparkles,
   Sun,
   WifiOff,
+  Workflow,
 } from 'lucide-vue-next'
 
 import { useTheme } from '@/composables/useTheme'
@@ -41,7 +42,7 @@ interface NavItem {
 
 const navGroups: Array<{ title: string; items: NavItem[] }> = [
   {
-    title: '预检与排障',
+    title: '巡检与契约',
     items: [
       { id: 'inspect', label: '文件预检', icon: ScanSearch },
       { id: 'sidecar', label: '.chk 验签', icon: ShieldCheck },
@@ -51,10 +52,14 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
   {
     title: '加工与对账',
     items: [
-      { id: 'transform', label: '清洗与分合', icon: Scissors },
+      { id: 'transform', label: '清洗与转码', icon: Scissors },
       { id: 'reconcile', label: '离线对账', icon: GitCompareArrows },
       { id: 'maskMock', label: '脱敏与造数', icon: Sparkles },
     ],
+  },
+  {
+    title: '自动化',
+    items: [{ id: 'recipe', label: '离线流水线', icon: Workflow }],
   },
 ]
 </script>
