@@ -164,7 +164,8 @@ fn reconcile_bucket_pair(
     }
     let l_size = fs::metadata(l_path).map(|m| m.len()).unwrap_or(0);
     let r_size = fs::metadata(r_path).map(|m| m.len()).unwrap_or(0);
-    if depth < MAX_SUB_PARTITION_DEPTH && l_size.max(r_size) > SUB_PARTITION_THRESHOLD_BYTES {
+    let parent_max = l_size.max(r_size);
+    if depth < MAX_SUB_PARTITION_DEPTH && parent_max > SUB_PARTITION_THRESHOLD_BYTES {
         let sub_dir = TempBucketDir::create()?;
         repartition_bucket_file(l_path, &sub_dir.path, "left", depth + 1, cancel)?;
         if r_path.exists() {
@@ -174,10 +175,20 @@ fn reconcile_bucket_pair(
             let sl = sub_dir.path.join(format!("left_{sub}.bin"));
             let sr = sub_dir.path.join(format!("right_{sub}.bin"));
             if sl.exists() || sr.exists() {
+                let child_max = fs::metadata(&sl)
+                    .map(|m| m.len())
+                    .unwrap_or(0)
+                    .max(fs::metadata(&sr).map(|m| m.len()).unwrap_or(0));
+                // 若子分桶体积未明显缩小（>= 父桶 80%，说明单热点主键倾斜），立即停止继续无意义递归
+                let next_depth = if child_max * 5 >= parent_max * 4 {
+                    MAX_SUB_PARTITION_DEPTH
+                } else {
+                    depth + 1
+                };
                 reconcile_bucket_pair(
                     &sl,
                     &sr,
-                    depth + 1,
+                    next_depth,
                     tolerance_scaled,
                     max_diffs,
                     cancel,

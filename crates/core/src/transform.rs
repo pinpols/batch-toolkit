@@ -507,6 +507,17 @@ where
         });
     }
 
+    // 若需为每个分片生成 .chk，先统一校验全部「分片 + 派生 .chk」之间及与源文件无冲突，再提交事务
+    if options.generate_chk {
+        let mut all_targets: Vec<PathBuf> = Vec::with_capacity(shards.len() * 2);
+        for s in &shards {
+            all_targets.push(PathBuf::from(&s.path));
+            all_targets.push(PathBuf::from(format!("{}.chk", s.path)));
+        }
+        let target_refs: Vec<&Path> = all_targets.iter().map(PathBuf::as_path).collect();
+        ensure_distinct_io_paths(&[path], &target_refs).map_err(SidecarError::Inspect)?;
+    }
+
     // 所有分片均已写毕且全部通过路径冲突检查后，再执行多文件原子事务提交（失败自动保留已有历史分片）
     OutputTransaction::commit(&[path], staged_files).map_err(SidecarError::Inspect)?;
 
