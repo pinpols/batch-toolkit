@@ -1,12 +1,22 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Activity, Clock, Copy, Filter, Play, Scissors, ScrollText } from 'lucide-vue-next'
+import {
+  Activity,
+  Clock,
+  Copy,
+  Download,
+  Filter,
+  Play,
+  Scissors,
+  ScrollText,
+} from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { deriveSiblingPath, formatBytes } from '@/lib/format'
-import { createTaskId, pickSavePath, revealInFolder } from '@/lib/ipc'
+import { createTaskId, pickSavePath, revealInFolder, writeTextFile } from '@/lib/ipc'
 import { analyzeLogFile, extractLogTrace, sliceLogByTime } from '@/lib/ipcOps'
+import { formatLogAnalyzeReportMarkdown } from '@/lib/reportExport'
 import type {
   LogAnalyzeReport,
   LogLevel,
@@ -94,6 +104,18 @@ async function copySnippet(text: string) {
     emit('notify', 'info', '已复制异常堆栈样例')
   } catch {
     emit('notify', 'error', '复制失败')
+  }
+}
+
+async function exportLogReportMd() {
+  if (!report.value) return
+  const out = await pickSavePath(`${deriveSiblingPath(report.value.path, 'log_report')}.md`)
+  if (!out) return
+  try {
+    await writeTextFile(out, formatLogAnalyzeReportMarkdown(report.value))
+    emit('notify', 'info', `已导出大日志诊断报告：${out}`)
+  } catch (e) {
+    emit('notify', 'error', String(e))
   }
 }
 
@@ -281,10 +303,16 @@ async function runTraceExtract() {
             {{ report.elapsedMs }}ms
           </span>
         </div>
-        <UiButton variant="primary" size="sm" :disabled="!filePath || busy" @click="runAnalyze">
-          <Play class="h-3.5 w-3.5" />
-          开始单遍流式诊断
-        </UiButton>
+        <div class="flex items-center gap-2">
+          <UiButton v-if="report" variant="secondary" size="sm" @click="exportLogReportMd">
+            <Download class="h-3.5 w-3.5" />
+            导出报告 (.md)
+          </UiButton>
+          <UiButton variant="primary" size="sm" :disabled="!filePath || busy" @click="runAnalyze">
+            <Play class="h-3.5 w-3.5" />
+            开始单遍流式诊断
+          </UiButton>
+        </div>
       </section>
 
       <section v-if="!report" class="ot-card grid grid-cols-1 gap-3 p-4 text-[12px] sm:grid-cols-3">

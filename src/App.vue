@@ -43,6 +43,7 @@ import {
   takeInitialLaunchFile,
   takeInterruptedTasks,
 } from '@/lib/ipc'
+import { getDiagnosticSummary, listenMenuAction, logFrontendEvent } from '@/lib/ipcOps'
 import type {
   DeepLinkPayload,
   FileSniffResult,
@@ -86,6 +87,7 @@ const lastModuleNotice = new Map<
 const notice = ref<WorkbenchNotice | null>(null)
 let noticeTimer: number | null = null
 let unlistenDrop: (() => void) | null = null
+let unlistenMenu: (() => void) | null = null
 
 const detectedDelimiter = computed(() => sniff.value?.suggestedDelimiter ?? ',')
 
@@ -96,19 +98,13 @@ watch(activeModule, (mod) => {
 })
 const activeTitle = computed(() => MODULE_TITLES[activeModule.value])
 const showEmptyGuide = computed(
-  () =>
-    !filePath.value &&
-    (activeModule.value === 'inspect' ||
-      activeModule.value === 'explore' ||
-      activeModule.value === 'reconcile'),
+  () => !filePath.value && ['inspect', 'explore', 'reconcile'].includes(activeModule.value),
 )
 const showNeedsFileHint = computed(
   () =>
     !filePath.value &&
     !showEmptyGuide.value &&
-    (activeModule.value === 'sidecar' ||
-      activeModule.value === 'transform' ||
-      activeModule.value === 'logOps'),
+    ['sidecar', 'transform', 'logOps'].includes(activeModule.value),
 )
 
 function clearNoticeTimer() {
@@ -171,9 +167,7 @@ async function applyFilePath(nextPath: string) {
 
 async function handlePickFile() {
   const selected = await pickLocalFile()
-  if (selected) {
-    await applyFilePath(selected)
-  }
+  if (selected) await applyFilePath(selected)
 }
 
 function clearFile() {
@@ -279,7 +273,9 @@ function handleGlobalKeydown(event: KeyboardEvent) {
 }
 
 onErrorCaptured((err) => {
-  fatalError.value = err instanceof Error ? err.message : String(err)
+  const msg = err instanceof Error ? err.message : String(err)
+  fatalError.value = msg
+  void logFrontendEvent('error', 'vue', msg)
   return false
 })
 
@@ -302,12 +298,22 @@ onMounted(async () => {
     (paths) => paths[0] && void applyFilePath(paths[0]),
     (hovering) => (isDragging.value = hovering),
   )
+  unlistenMenu = await listenMenuAction({
+    'open-file': () => void handlePickFile(),
+    'open-tips': () => (tipsOpen.value = true),
+    'check-update': () => (tipsOpen.value = true),
+    'open-logs': () => void getDiagnosticSummary().then((d) => revealInFolder(d.logDir)),
+    'command-palette': () => (paletteOpen.value = !paletteOpen.value),
+    'toggle-sidebar': () => (sidebarOpen.value = !sidebarOpen.value),
+    'toggle-theme': () => setThemeMode(isDark.value ? 'light' : 'dark'),
+  })
 })
 
 onUnmounted(() => {
   clearNoticeTimer()
   window.removeEventListener('keydown', handleGlobalKeydown)
   unlistenDrop?.()
+  unlistenMenu?.()
 })
 </script>
 

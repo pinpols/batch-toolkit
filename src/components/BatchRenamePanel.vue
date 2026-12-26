@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { AlertTriangle, Check, Eye, FolderOpen, FolderPen, Play, Undo2 } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { pickLocalDirectory } from '@/lib/ipc'
-import { executeBatchRename, previewBatchRename, undoBatchRename } from '@/lib/ipcOps'
+import {
+  executeBatchRename,
+  getLastRenameJournal,
+  previewBatchRename,
+  undoBatchRename,
+} from '@/lib/ipcOps'
 import type {
   BatchRenameOptions,
   BatchRenamePreviewReport,
@@ -58,6 +63,17 @@ watch(
     }, 260)
   },
 )
+
+onMounted(async () => {
+  try {
+    const saved = await getLastRenameJournal()
+    if (saved.length > 0) {
+      lastJournal.value = saved
+    }
+  } catch {
+    // 浏览器预览环境无 Tauri 后端时静默跳过
+  }
+})
 
 onUnmounted(() => {
   if (previewTimer !== null) window.clearTimeout(previewTimer)

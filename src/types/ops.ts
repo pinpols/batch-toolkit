@@ -288,3 +288,23 @@ export interface HexDumpReport {
   magicHint: string
   rows: HexDumpRow[]
 }
+
+export interface DiagnosticSummary {
+  appVersion: string
+  os: string
+  arch: string
+  cpuCores: number
+  logDir: string
+  logFile: string
+  logSizeBytes: number
+  recentTaskCount: number
+  summaryText: string
+}
+
+export interface AppUpdateCheckResult {
+  currentVersion: string
+  latestVersion: string
+  hasUpdate: boolean
+  releaseUrl: string
+  notes: string
+}

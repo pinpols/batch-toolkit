@@ -1,10 +1,23 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { Check, Copy, Download, HelpCircle, Terminal, Trash2, X } from 'lucide-vue-next'
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  HelpCircle,
+  RefreshCw,
+  Terminal,
+  Trash2,
+  X,
+} from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { getCliInstallStatus, installCli, uninstallCli } from '@/lib/ipc'
+import { getCliInstallStatus, installCli, revealInFolder, uninstallCli } from '@/lib/ipc'
+import { checkAppUpdate, getDiagnosticSummary } from '@/lib/ipcOps'
+import type { AppUpdateCheckResult, DiagnosticSummary } from '@/types/ops'
 import type { CliInstallStatus } from '@/types/toolkit'
 
 const props = defineProps<{
@@ -19,6 +32,47 @@ const copiedId = ref<string | null>(null)
 const cliStatus = ref<CliInstallStatus | null>(null)
 const cliBusy = ref(false)
 const cliFeedback = ref<{ kind: 'info' | 'error'; text: string } | null>(null)
+const updateBusy = ref(false)
+const updateResult = ref<AppUpdateCheckResult | null>(null)
+const updateError = ref<string | null>(null)
+const diagSummary = ref<DiagnosticSummary | null>(null)
+const diagCopied = ref(false)
+
+async function handleCheckUpdate() {
+  updateBusy.value = true
+  updateError.value = null
+  try {
+    updateResult.value = await checkAppUpdate()
+  } catch (e) {
+    updateError.value = String(e)
+  } finally {
+    updateBusy.value = false
+  }
+}
+
+async function handleCopyDiag() {
+  try {
+    const summary = diagSummary.value ?? (await getDiagnosticSummary())
+    diagSummary.value = summary
+    await navigator.clipboard.writeText(summary.summaryText)
+    diagCopied.value = true
+    window.setTimeout(() => {
+      diagCopied.value = false
+    }, 1800)
+  } catch {
+    // 剪贴板不可用时静默
+  }
+}
+
+async function handleOpenLogDir() {
+  try {
+    const summary = diagSummary.value ?? (await getDiagnosticSummary())
+    diagSummary.value = summary
+    await revealInFolder(summary.logDir)
+  } catch {
+    // 非桌面端忽略
+  }
+}
 
 async function refreshCliStatus() {
   try {
@@ -99,7 +153,7 @@ const COPYABLE_COMMANDS = [
 const SHORTCUTS = [
   { key: '⌘K', label: '快速搜索功能与最近文件' },
   { key: '⌘O', label: '打开本地文件' },
-  { key: '⌘1 ~ ⌘7', label: '切换 7 大功能模块' },
+  { key: '⌘1 ~ ⌘9', label: '切换 9 大功能模块' },
   { key: '⌘\\', label: '收起 / 展开左侧导航栏' },
   { key: '⌘⇧D', label: '切换明亮 / 暗黑模式' },
 ]
@@ -197,6 +251,68 @@ async function copyCmd(id: string, cmd: string) {
               "
             >
               {{ cliFeedback.text }}
+            </div>
+          </div>
+
+          <!-- 工具运行日志（5MB 滚动）与手动检查更新 -->
+          <div class="ot-tile flex flex-col gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-medium text-[var(--foreground)]">
+                版本更新与本地排障日志
+              </span>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <UiButton
+                  variant="secondary"
+                  size="sm"
+                  :disabled="updateBusy"
+                  @click="handleCheckUpdate"
+                >
+                  <RefreshCw class="h-3.5 w-3.5" :class="updateBusy ? 'animate-spin' : ''" />
+                  检查更新
+                </UiButton>
+                <UiButton variant="secondary" size="sm" @click="handleOpenLogDir">
+                  <FolderOpen class="h-3.5 w-3.5" /> 打开日志目录
+                </UiButton>
+                <UiButton variant="secondary" size="sm" @click="handleCopyDiag">
+                  <Check v-if="diagCopied" class="h-3.5 w-3.5 text-[var(--success)]" />
+                  <Copy v-else class="h-3.5 w-3.5" />
+                  {{ diagCopied ? '已复制摘要' : '复制诊断摘要' }}
+                </UiButton>
+              </div>
+            </div>
+            <p class="text-[11px] text-[var(--muted-foreground)]">
+              本地日志按 5 MiB 自动轮转（最多保留 3
+              份，严禁记录业务数据与凭据）；检查更新仅在点击时单次请求，平时 0 网络请求。
+            </p>
+            <div
+              v-if="updateResult"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[var(--muted)]/70 px-2.5 py-1.5 text-[11px]"
+            >
+              <span>
+                <template v-if="updateResult.hasUpdate">
+                  发现新版本 <strong class="font-mono">v{{ updateResult.latestVersion }}</strong
+                  >（当前 v{{ updateResult.currentVersion }}）
+                </template>
+                <template v-else>
+                  当前已是最新版本（<span class="font-mono">v{{ updateResult.currentVersion }}</span
+                  >）
+                </template>
+              </span>
+              <a
+                v-if="updateResult.hasUpdate"
+                :href="updateResult.releaseUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 font-medium text-[var(--primary)] hover:underline"
+              >
+                前往下载 <ExternalLink class="h-3 w-3" />
+              </a>
+            </div>
+            <div
+              v-if="updateError"
+              class="rounded-md bg-[var(--destructive)]/10 px-2.5 py-1.5 text-[11px] text-[var(--destructive)]"
+            >
+              {{ updateError }}
             </div>
           </div>
 

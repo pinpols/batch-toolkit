@@ -4,6 +4,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use batch_toolkit_core::RenameJournalEntry;
 use serde::{Deserialize, Serialize};
 
 const MAX_HISTORY_RECORDS: usize = 300;
@@ -144,6 +145,60 @@ impl LocalHistoryStore {
         let parsed = serde_json::from_str::<Vec<InterruptedTask>>(&raw).unwrap_or_default();
         Ok(parsed)
     }
+
+    fn rename_journal_path(&self) -> PathBuf {
+        self.base_dir.join("rename-journal.json")
+    }
+
+    /// 原子持久化最近一次批量重命名回滚日志，支持关闭重启后依然可一键撤销。
+    pub fn save_rename_journal(&self, entries: &[RenameJournalEntry]) -> Result<(), String> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| "重命名日志存储锁异常".to_string())?;
+        let path = self.rename_journal_path();
+        if entries.is_empty() {
+            if path.exists() {
+                let _ = fs::remove_file(&path);
+            }
+            return Ok(());
+        }
+        self.ensure_dir()?;
+        let json = serde_json::to_string_pretty(entries)
+            .map_err(|e| format!("序列化重命名回滚日志失败: {e}"))?;
+        write_bytes_atomic(&path, json.as_bytes())
+    }
+
+    /// 读取上次持久化的批量重命名回滚日志。
+    pub fn load_rename_journal(&self) -> Result<Vec<RenameJournalEntry>, String> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| "重命名日志存储锁异常".to_string())?;
+        let path = self.rename_journal_path();
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        let raw = fs::read_to_string(&path).unwrap_or_default();
+        Ok(serde_json::from_str::<Vec<RenameJournalEntry>>(&raw).unwrap_or_default())
+    }
+
+    /// 清空批量重命名回滚日志（撤销成功后调用）。
+    pub fn clear_rename_journal(&self) -> Result<(), String> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| "重命名日志存储锁异常".to_string())?;
+        let path = self.rename_journal_path();
+        if path.exists() {
+            let _ = fs::remove_file(&path);
+        }
+        Ok(())
+    }
+}
+
+pub fn resolve_data_dir_pub() -> PathBuf {
+    resolve_data_dir()
 }
 
 fn resolve_data_dir() -> PathBuf {
