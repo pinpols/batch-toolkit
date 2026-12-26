@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
+export { Channel, invoke }
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open, save } from '@tauri-apps/plugin-dialog'
 

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import {
   FileSearch,
+  FolderPen,
   GitCompareArrows,
   Moon,
   ScanSearch,
   Scissors,
+  ScrollText,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -55,8 +57,12 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
     ],
   },
   {
-    title: '批量自动化',
-    items: [{ id: 'recipe', label: '流程编排', shortcut: '⌘7', icon: Workflow }],
+    title: '运维与批量',
+    items: [
+      { id: 'recipe', label: '流程编排', shortcut: '⌘7', icon: Workflow },
+      { id: 'logOps', label: '大日志分析', shortcut: '⌘8', icon: ScrollText },
+      { id: 'rename', label: '批量重命名', shortcut: '⌘9', icon: FolderPen },
+    ],
   },
 ]
 </script>

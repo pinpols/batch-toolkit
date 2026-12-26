@@ -137,6 +137,12 @@ main section:hover {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent);
 }
 
+.ot-card {
+  border-radius: 0.75rem;
+  border: 1px solid var(--border);
+  background-color: var(--card);
+}
+
 .ot-tile {
   border-radius: 0.5rem;
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
