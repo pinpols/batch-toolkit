@@ -748,6 +748,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn split_rejects_shard_path_colliding_with_source_via_hardlink() {
         let dir = tempdir().unwrap();
@@ -777,6 +778,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn split_failure_on_second_shard_preserves_existing_first_shard() {
         let dir = tempdir().unwrap();

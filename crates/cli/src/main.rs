@@ -85,8 +85,24 @@ fn parse_mask_rules(raw: &str) -> Result<Vec<ColumnMaskRule>, String> {
 }
 
 fn main() -> ExitCode {
+    // Windows 默认主线程栈仅 1 MiB，Debug 构建下 30+ 子命令的 clap/match 栈帧容易溢出；
+    // 统一以 8 MiB 栈空间执行（与 macOS/Linux 主线程默认栈一致）。
+    match std::thread::Builder::new()
+        .name("ottok-cli".to_string())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(run_cli)
+    {
+        Ok(handle) => match handle.join() {
+            Ok(code) => code,
+            Err(_) => fail_err("CLI 线程异常退出"),
+        },
+        Err(_) => run_cli(),
+    }
+}
+
+fn run_cli() -> ExitCode {
     let cli = Cli::parse();
-    match cli.command {
+    match *cli.command {
         Commands::Sniff { file } => match sniff_file(&file) {
             Ok(res) => print_json(&res),
             Err(err) => fail_err(err),

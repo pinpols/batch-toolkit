@@ -111,15 +111,13 @@ mod tests {
         // 合法不同路径放行
         assert!(ensure_distinct_io_paths(&[&src], &[&other]).is_ok());
 
-        // 硬链接拦截
-        let hard = dir.path().join("src_hard.csv");
-        if fs::hard_link(&src, &hard).is_ok() {
-            assert!(ensure_distinct_io_paths(&[&src], &[&hard]).is_err());
-        }
-
-        // 符号链接拦截
+        // 硬链接与符号链接拦截（Unix 通过 (dev, ino) 识别同一物理文件实体）
         #[cfg(unix)]
         {
+            let hard = dir.path().join("src_hard.csv");
+            if fs::hard_link(&src, &hard).is_ok() {
+                assert!(ensure_distinct_io_paths(&[&src], &[&hard]).is_err());
+            }
             let sym = dir.path().join("src_sym.csv");
             std::os::unix::fs::symlink(&src, &sym).unwrap();
             assert!(ensure_distinct_io_paths(&[&src], &[&sym]).is_err());

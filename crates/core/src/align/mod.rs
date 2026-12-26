@@ -530,6 +530,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn rejects_hardlinked_preexisting_group_outputs_without_corruption() {
         let dir = tempdir().unwrap();
