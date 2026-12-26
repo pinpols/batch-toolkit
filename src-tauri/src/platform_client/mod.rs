@@ -141,15 +141,17 @@ impl PlatformClientState {
                 "password": password,
             }))
             .send()
-            .map_err(|e| format!("连接平台失败（请检查地址与网络）: {e}"))?;
+            .map_err(|e| format_connect_error(&base_url, &e))?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().unwrap_or_default();
-            return Err(extract_api_error(
-                &text,
-                &format!("登录失败（HTTP {status}）"),
-            ));
+            let fallback = match status.as_u16() {
+                401 | 403 => "账号或密码错误，请核对后重试".to_string(),
+                404 => format!("未找到登录接口（{base_url}），请确认填写的是平台后端地址"),
+                code => format!("登录失败（HTTP {code}）"),
+            };
+            return Err(extract_api_error(&text, &fallback));
         }
 
         // 拉取当前用户画像（租户与角色）
@@ -393,6 +395,16 @@ impl PlatformClientState {
             }
         }
         Ok((targets, channels))
+    }
+}
+
+fn format_connect_error(base_url: &str, err: &reqwest::Error) -> String {
+    if err.is_timeout() {
+        format!("连接超时（{base_url}），请检查网络或服务响应")
+    } else if err.is_connect() {
+        format!("无法连接到后端服务（{base_url}），请确认服务已启动且地址/端口正确")
+    } else {
+        format!("网络请求失败（{base_url}），请检查地址或代理配置")
     }
 }
 

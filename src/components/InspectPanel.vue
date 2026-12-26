@@ -38,6 +38,7 @@ const props = defineProps<{
   filePath: string
   sniff: FileSniffResult | null
   busy: boolean
+  droppedDir?: string
 }>()
 
 const emit = defineEmits<{
@@ -57,6 +58,13 @@ const report = ref<FileInspectReport | null>(null)
 const copiedSha = ref(false)
 
 const activeSubTab = ref<'basic' | 'schema' | 'profile' | 'directory'>('basic')
+watch(
+  () => props.droppedDir,
+  (dir) => {
+    if (dir) activeSubTab.value = 'directory'
+  },
+  { immediate: true },
+)
 const gzipReport = ref<GzipInspectReport | null>(null)
 const jsonlReport = ref<JsonlInspectReport | null>(null)
 
@@ -305,6 +313,7 @@ async function exportReport(kind: 'json' | 'md') {
       :file-path="filePath"
       :delimiter="delimiter || ','"
       :busy="busy"
+      :dropped-dir="droppedDir"
       @task-start="(id, label) => emit('taskStart', id, label)"
       @task-progress="(p) => emit('taskProgress', p)"
       @task-end="emit('taskEnd')"

@@ -181,6 +181,7 @@ async function runMock() {
             size="sm"
             class="w-28 shrink-0 whitespace-nowrap"
             :disabled="busy || !filePath"
+            :title="!filePath ? '请先拖入文件或点击顶栏「打开文件」(⌘O)' : undefined"
             @click="runMask"
           >
             <Shield class="h-3.5 w-3.5" /> 开始脱敏

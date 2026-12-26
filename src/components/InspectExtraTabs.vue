@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { BarChart3, Download, FileCode2, FolderOpen, FolderSearch, Play } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
@@ -31,6 +31,7 @@ const props = defineProps<{
   filePath: string
   delimiter: string
   busy: boolean
+  droppedDir?: string
 }>()
 
 const emit = defineEmits<{
@@ -185,9 +186,9 @@ async function runProfile() {
   }
 }
 
-async function runDirInspect() {
+async function runDirInspect(overrideDir?: string) {
   if (props.busy) return
-  const dir = await pickLocalDirectory()
+  const dir = overrideDir || (await pickLocalDirectory())
   if (!dir) return
   const taskId = createTaskId('dir-inspect')
   emit('taskStart', taskId, '正在批量巡检目录下全部数据文件…')
@@ -204,6 +205,14 @@ async function runDirInspect() {
     emit('taskEnd')
   }
 }
+
+watch(
+  () => props.droppedDir,
+  (dir) => {
+    if (dir && props.tab === 'directory') void runDirInspect(dir)
+  },
+  { immediate: true },
+)
 
 async function exportDirMarkdown() {
   if (!dirReport.value) return
@@ -366,7 +375,7 @@ async function exportDirMarkdown() {
               type="number"
               min="1"
               max="20"
-              class="ot-input w-16 tabular"
+              class="ot-input h-7 w-16 tabular"
             />
           </label>
           <UiButton
@@ -458,7 +467,7 @@ async function exportDirMarkdown() {
             size="sm"
             class="w-28 shrink-0 whitespace-nowrap"
             :disabled="busy"
-            @click="runDirInspect"
+            @click="runDirInspect()"
           >
             <FolderSearch class="h-3.5 w-3.5" /> 选择目录
           </UiButton>

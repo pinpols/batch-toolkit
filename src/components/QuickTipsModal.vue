@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Check, Copy, HelpCircle, Terminal, X } from 'lucide-vue-next'
 
 import UiButton from '@/components/ui/UiButton.vue'
@@ -13,50 +13,62 @@ const emit = defineEmits<{
 }>()
 
 const copiedId = ref<string | null>(null)
+const isWindowsDefault =
+  typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('windows')
+const platformTab = ref<'macos' | 'windows'>(isWindowsDefault ? 'windows' : 'macos')
 
 interface CopyCommandItem {
   id: string
   label: string
+  hint?: string
   command: string
+  platform?: 'macos' | 'windows'
 }
 
-const COMMANDS: CopyCommandItem[] = [
+const ALL_COMMANDS: CopyCommandItem[] = [
   {
     id: 'mac-xattr',
-    label: 'macOS 首次打开解除隔离提示',
+    label: '解除 macOS 应用隔离',
+    platform: 'macos',
     command: 'xattr -cr /Applications/OttoK.app',
   },
   {
     id: 'win-install',
-    label: 'Windows 一键自动选盘安装（有 D 装 D，无 D 装 C）',
+    label: 'Windows 安装脚本',
+    hint: '自动选择安装盘符',
+    platform: 'windows',
     command:
       '$dir = if (Test-Path "D:\\") { "D:\\OttoK" } else { "C:\\OttoK" }; Start-Process .\\OttoK_*_x64-setup.exe -ArgumentList "/S /D=$dir" -Wait',
   },
   {
     id: 'cli-inspect',
-    label: '命令行快速体检大文件',
+    label: '大文件体检',
     command: 'ottok inspect ./orders.csv --delimiter ,',
   },
   {
     id: 'cli-chk',
-    label: '命令行生成 / 核验 .chk 校验清单',
+    label: '生成与校验 .chk',
     command: 'ottok chk-gen ./orders.csv && ottok chk-verify ./orders.csv',
   },
   {
     id: 'cli-log',
-    label: '命令行诊断大日志与时间窗二分切片',
+    label: '日志分析与切片',
     command:
       'ottok log-analyze ./app.log && ottok log-slice ./app.log -o ./slice.log --start "2026-12-26 02:10:00" --end "2026-12-26 02:15:00"',
   },
 ]
 
+const visibleCommands = computed(() =>
+  ALL_COMMANDS.filter((item) => !item.platform || item.platform === platformTab.value),
+)
+
 const SHORTCUTS = [
-  { key: '⌘K', label: '快速搜索功能与最近文件' },
-  { key: '⌘O', label: '打开本地文件' },
-  { key: '⌘1 ~ ⌘9', label: '切换 9 大功能模块' },
-  { key: '⌘,', label: '打开偏好设置与系统维护' },
-  { key: '⌘\\', label: '收起 / 展开左侧导航栏' },
-  { key: '⌘⇧D', label: '切换明亮 / 暗黑模式' },
+  { key: '⌘K', label: '命令面板' },
+  { key: '⌘O', label: '打开文件' },
+  { key: '⌘1–9', label: '切换模块' },
+  { key: '⌘,', label: '偏好设置' },
+  { key: '⌘\\', label: '切换侧边栏' },
+  { key: '⌘⇧D', label: '切换主题' },
 ]
 
 async function copyCmd(item: CopyCommandItem) {
@@ -85,7 +97,7 @@ async function copyCmd(item: CopyCommandItem) {
         <div class="flex items-center justify-between border-b border-[var(--border)]/70 px-4 py-3">
           <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
             <HelpCircle class="h-4 w-4 text-[var(--primary)]" />
-            <span>快捷键与常用命令速查</span>
+            <span>快捷键与命令</span>
           </div>
           <button
             type="button"
@@ -99,9 +111,7 @@ async function copyCmd(item: CopyCommandItem) {
 
         <div class="flex flex-col gap-4 overflow-y-auto p-4">
           <div>
-            <div class="mb-2 text-[11px] font-semibold text-[var(--muted-foreground)]">
-              常用快捷键
-            </div>
+            <div class="mb-2 text-[11px] font-semibold text-[var(--muted-foreground)]">快捷键</div>
             <div class="grid grid-cols-2 gap-2">
               <div
                 v-for="s in SHORTCUTS"
@@ -119,22 +129,47 @@ async function copyCmd(item: CopyCommandItem) {
           </div>
 
           <div>
-            <div
-              class="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted-foreground)]"
-            >
-              <Terminal class="h-3.5 w-3.5" />
-              <span>一键复制常用命令（含首次打开提示）</span>
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <div
+                class="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted-foreground)]"
+              >
+                <Terminal class="h-3.5 w-3.5" />
+                <span>常用命令</span>
+              </div>
+              <div class="inline-flex items-center gap-0.5 rounded-md bg-[var(--muted)] p-0.5">
+                <button
+                  v-for="p in [
+                    { id: 'macos', label: 'macOS' },
+                    { id: 'windows', label: 'Windows' },
+                  ] as const"
+                  :key="p.id"
+                  type="button"
+                  class="cursor-pointer rounded px-2 py-0.5 text-[11px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+                  :class="
+                    platformTab === p.id
+                      ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-xs'
+                      : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                  "
+                  @click="platformTab = p.id"
+                >
+                  {{ p.label }}
+                </button>
+              </div>
             </div>
+
             <div class="flex flex-col gap-2">
               <div
-                v-for="item in COMMANDS"
+                v-for="item in visibleCommands"
                 :key="item.id"
                 class="ot-tile flex items-center justify-between gap-3 !py-2"
               >
                 <div class="min-w-0 flex-1">
-                  <div class="text-[11px] text-[var(--muted-foreground)]">{{ item.label }}</div>
+                  <div class="flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground)]">
+                    <span class="font-medium text-[var(--foreground)]/85">{{ item.label }}</span>
+                    <span v-if="item.hint" class="opacity-80">· {{ item.hint }}</span>
+                  </div>
                   <code
-                    class="mt-0.5 block truncate font-mono text-[11px] text-[var(--foreground)]"
+                    class="mt-1 block overflow-x-auto whitespace-nowrap pb-0.5 font-mono text-[11px] text-[var(--foreground)]"
                   >
                     {{ item.command }}
                   </code>

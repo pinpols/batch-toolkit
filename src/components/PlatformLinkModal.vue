@@ -1,15 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import {
-  Cloud,
-  CloudOff,
-  Download,
-  FileCode2,
-  LogOut,
-  RefreshCw,
-  UploadCloud,
-  X,
-} from 'lucide-vue-next'
+import { Cloud, Download, FileCode2, LogOut, RefreshCw, UploadCloud, X } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -264,11 +255,13 @@ watch(
           class="flex items-center justify-between border-b border-[var(--border)] px-4 py-3 text-xs"
         >
           <div class="flex items-center gap-2 font-semibold text-[var(--foreground)]">
-            <Cloud v-if="status.connected" class="h-4 w-4 text-[var(--success)]" />
-            <CloudOff v-else class="h-4 w-4 text-[var(--muted-foreground)]" />
-            <span>OtterFlow 平台联动（可选）</span>
+            <Cloud
+              class="h-4 w-4"
+              :class="status.connected ? 'text-[var(--success)]' : 'text-[var(--muted-foreground)]'"
+            />
+            <span>OtterFlow 平台</span>
             <UiBadge :tone="status.connected ? 'success' : 'neutral'">
-              {{ status.connected ? `${status.username} @ ${status.tenantId}` : '纯离线模式' }}
+              {{ status.connected ? `${status.username} @ ${status.tenantId}` : '未连接' }}
             </UiBadge>
           </div>
           <div class="flex items-center gap-1.5">
@@ -305,12 +298,10 @@ watch(
         </div>
 
         <!-- 未连接：可选登录表单 -->
-        <div v-if="!status.connected" class="flex flex-col gap-4 p-4 text-xs">
-          <div class="ot-tile text-[var(--muted-foreground)] leading-relaxed">
-            默认纯离线运行、零网络请求。主动连接内网 <code class="font-mono">batch-platform</code>
-            后，可按需解锁：拉取平台模板契约、4 MiB
-            流式分片断点续传直投、一键拉取失败错误行排障。会话 Cookie 仅驻留内存，断开即毁。
-          </div>
+        <div v-if="!status.connected" class="flex flex-col gap-3.5 p-4 text-xs">
+          <p class="text-[11px] text-[var(--muted-foreground)]">
+            连接后可同步平台模板、直传文件与拉取错误行；断开后恢复纯离线。
+          </p>
           <div class="grid gap-3">
             <label class="flex flex-col gap-1">
               <span class="text-[11px] font-medium text-[var(--muted-foreground)]">平台地址</span>
@@ -338,9 +329,9 @@ watch(
               </label>
             </div>
           </div>
-          <div class="flex justify-end">
+          <div class="flex justify-end pt-1">
             <UiButton variant="primary" :disabled="submitting" @click="handleLogin">
-              <Cloud class="h-3.5 w-3.5" /> {{ submitting ? '连接中…' : '登录并开启联动' }}
+              <Cloud class="h-3.5 w-3.5" /> {{ submitting ? '连接中…' : '登录连接' }}
             </UiButton>
           </div>
         </div>

@@ -19,7 +19,12 @@
         "minHeight": 580,
         "resizable": true,
         "titleBarStyle": "Overlay",
-        "hiddenTitle": true
+        "hiddenTitle": true,
+        "acceptFirstMouse": true,
+        "trafficLightPosition": {
+          "x": 18,
+          "y": 23
+        }
       }
     ],
     "security": {

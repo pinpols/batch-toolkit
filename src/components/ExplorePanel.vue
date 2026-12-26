@@ -199,7 +199,12 @@ watch(
         <div class="flex flex-wrap items-center gap-2">
           <label class="inline-flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
             <span>起始行</span>
-            <input v-model.number="startLine" type="number" min="1" class="ot-input w-24 tabular" />
+            <input
+              v-model.number="startLine"
+              type="number"
+              min="1"
+              class="ot-input h-7 w-24 tabular"
+            />
           </label>
           <UiButton size="sm" :disabled="!filePath" @click="loadPage(startLine, null)">
             跳转

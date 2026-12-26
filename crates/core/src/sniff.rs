@@ -40,6 +40,12 @@ pub struct FileSniffResult {
 
 /// 毫秒级嗅探文件头部（最多 64 KiB），自动推断分隔符、定长宽度、BOM、换行符及配对 `.chk` 文件。
 pub fn sniff_file(path: &Path) -> Result<FileSniffResult, InspectError> {
+    if path.is_dir() {
+        return Err(InspectError::InvalidOption(format!(
+            "所选路径是文件夹而非单个文件：{}",
+            path.display()
+        )));
+    }
     let mut file = File::open(path).map_err(|source| InspectError::Io {
         path: path.display().to_string(),
         source,

@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Sparkles, Upload } from 'lucide-vue-next'
+import { PanelLeft, Upload } from 'lucide-vue-next'
 
 import BatchRenamePanel from '@/components/BatchRenamePanel.vue'
 import CommandPalette from '@/components/CommandPalette.vue'
-import EmptyWorkbenchState from '@/components/EmptyWorkbenchState.vue'
 import ExplorePanel from '@/components/ExplorePanel.vue'
 import InspectPanel from '@/components/InspectPanel.vue'
 import LogAnalyzerPanel from '@/components/LogAnalyzerPanel.vue'
@@ -15,14 +14,14 @@ import RecipePanel from '@/components/RecipePanel.vue'
 import ReconcilePanel from '@/components/ReconcilePanel.vue'
 import SettingsModal from '@/components/SettingsModal.vue'
 import SidecarPanel from '@/components/SidecarPanel.vue'
-import TaskHistoryModal from '@/components/TaskHistoryModal.vue'
 import TransformPanel from '@/components/TransformPanel.vue'
-import UiBadge from '@/components/ui/UiBadge.vue'
+import WorkbenchRightDrawer from '@/components/WorkbenchRightDrawer.vue'
 import WorkbenchSidebar from '@/components/WorkbenchSidebar.vue'
 import WorkbenchStatusBanners, {
   type WorkbenchNotice,
 } from '@/components/WorkbenchStatusBanners.vue'
 import WorkbenchTopbar from '@/components/WorkbenchTopbar.vue'
+import { useRightDrawer } from '@/composables/useRightDrawer'
 import { useTaskQueue } from '@/composables/useTaskQueue'
 import { useTheme } from '@/composables/useTheme'
 import {
@@ -31,6 +30,7 @@ import {
   MODULE_TITLES,
   useWorkbenchPrefs,
 } from '@/composables/useWorkbenchPrefs'
+import { runSilentUpdateCheck, useWorkbenchShortcuts } from '@/composables/useWorkbenchShortcuts'
 import {
   appendTaskHistory,
   cancelTask,
@@ -55,6 +55,14 @@ import type {
 } from '@/types/toolkit'
 
 const { isDark, setThemeMode } = useTheme()
+const {
+  rightDrawerOpen,
+  leftSidebarOverlay,
+  rightDrawerShellClass,
+  rightDrawerShellStyle,
+  toggleDrawer,
+  clearDetail,
+} = useRightDrawer()
 const { runningTasks, runningModules, isModuleBusy, startTask, updateProgress, endTask } =
   useTaskQueue()
 
@@ -65,7 +73,7 @@ const visitedModules = ref<Set<WorkbenchModule>>(new Set([activeModule.value]))
 const paletteOpen = ref(false)
 const platformOpen = ref(false)
 const pendingDeepLink = ref<DeepLinkPayload | null>(null)
-const historyOpen = ref(false)
+const historyVersion = ref(0)
 const tipsOpen = ref(false)
 const settingsOpen = ref(false)
 const platformStatus = ref<PlatformSessionStatus>({
@@ -76,6 +84,7 @@ const platformStatus = ref<PlatformSessionStatus>({
   authorities: [],
 })
 const filePath = ref('')
+const droppedDirs = ref({ rename: '', sidecar: '', inspect: '' })
 const sniff = ref<FileSniffResult | null>(null)
 const isDragging = ref(false)
 const jumpTargetLine = ref<number | null>(null)
@@ -97,26 +106,23 @@ watch(activeModule, (mod) => {
   if (!visitedModules.value.has(mod)) {
     visitedModules.value = new Set([...visitedModules.value, mod])
   }
+  clearDetail()
+  // 切换页面时自动清理上一页面的提示/报错，避免跨页常驻干扰
+  if (notice.value && notice.value.targetModule !== mod) {
+    clearNoticeTimer()
+    notice.value = null
+  }
 })
 const activeTitle = computed(() => MODULE_TITLES[activeModule.value])
-const showEmptyGuide = computed(
-  () => !filePath.value && ['inspect', 'explore', 'reconcile'].includes(activeModule.value),
-)
-const showNeedsFileHint = computed(
-  () =>
-    !filePath.value &&
-    !showEmptyGuide.value &&
-    ['sidecar', 'transform', 'logOps'].includes(activeModule.value),
-)
 
-function clearNoticeTimer() {
+const clearNoticeTimer = () => {
   if (noticeTimer !== null) {
     window.clearTimeout(noticeTimer)
     noticeTimer = null
   }
 }
 
-function scheduleNoticeAutoDismiss() {
+const scheduleNoticeAutoDismiss = () => {
   clearNoticeTimer()
   if (notice.value?.kind === 'info') {
     noticeTimer = window.setTimeout(() => {
@@ -128,42 +134,51 @@ function scheduleNoticeAutoDismiss() {
 
 function handleNotify(kind: 'info' | 'error', message: string, targetModule?: WorkbenchModule) {
   const revealPath = kind === 'info' ? extractOutputPath(message) : undefined
-  if (targetModule) {
-    lastModuleNotice.set(targetModule, { kind, message, revealPath })
-  }
+  if (targetModule) lastModuleNotice.set(targetModule, { kind, message, revealPath })
   notice.value = { kind, message, targetModule, revealPath }
   scheduleNoticeAutoDismiss()
 }
 
-async function handleRevealPath(path: string) {
-  try {
-    await revealInFolder(path)
-  } catch (e) {
-    handleNotify('error', String(e))
-  }
-}
+const handleRevealPath = (path: string) =>
+  void revealInFolder(path).catch((e) => handleNotify('error', String(e)))
 
 async function applyFilePath(nextPath: string) {
-  filePath.value = nextPath
   notice.value = null
-  recordRecentFile(nextPath)
   try {
     const res = await sniffFile(nextPath)
+    if (activeModule.value === 'rename') {
+      return handleNotify('info', '批量重命名仅支持拖入文件夹，请拖入目标目录。')
+    }
+    filePath.value = nextPath
     sniff.value = res
-    // 借鉴 DevToys Smart Detection：拖入 .chk 时自动切至验签并关联配对数据文件
+    recordRecentFile(nextPath)
     if (res.isChkFile) {
       activeModule.value = 'sidecar'
       if (res.pairedDataPath) {
         filePath.value = res.pairedDataPath
-        handleNotify(
-          'info',
-          `智能嗅探到 .chk 文件，已自动关联同目录数据文件：${res.pairedDataPath}`,
-        )
+        handleNotify('info', `已自动关联同目录数据文件：${res.pairedDataPath}`)
       }
     }
   } catch (e) {
-    sniff.value = null
-    handleNotify('error', String(e))
+    const msg = String(e)
+    if (msg.includes('所选路径是文件夹') || msg.includes('Is a directory')) {
+      const dirName = nextPath.split(/[\\/]/).filter(Boolean).pop() || nextPath
+      if (activeModule.value === 'rename') {
+        droppedDirs.value.rename = nextPath
+        return handleNotify('info', `已载入目录「${dirName}」`)
+      }
+      if (activeModule.value === 'sidecar') return void (droppedDirs.value.sidecar = nextPath)
+      if (activeModule.value === 'inspect') return void (droppedDirs.value.inspect = nextPath)
+      droppedDirs.value.rename = nextPath
+      notice.value = {
+        kind: 'info',
+        message: `检测到文件夹「${dirName}」：当前模块仅支持单个文件，可用于批量重命名。`,
+        targetModule: 'rename',
+        actionLabel: '用于批量重命名 →',
+      }
+      return scheduleNoticeAutoDismiss()
+    }
+    handleNotify('error', msg)
   }
 }
 
@@ -180,14 +195,15 @@ function clearFile() {
 }
 
 function syncRecoverySnapshot() {
-  const snapshot: InterruptedTask[] = runningTasks.value.map((t) => ({
-    taskId: t.id,
-    module: t.module,
-    label: t.label,
-    filePath: filePath.value || null,
-    startedAtMs: t.startedAt,
-  }))
-  void syncActiveTasks(snapshot)
+  void syncActiveTasks(
+    runningTasks.value.map((t) => ({
+      taskId: t.id,
+      module: t.module,
+      label: t.label,
+      filePath: filePath.value || null,
+      startedAtMs: t.startedAt,
+    })),
+  )
 }
 
 function handleTaskStart(module: WorkbenchModule, taskId: string, label: string) {
@@ -197,9 +213,8 @@ function handleTaskStart(module: WorkbenchModule, taskId: string, label: string)
   syncRecoverySnapshot()
 }
 
-function handleTaskProgress(module: WorkbenchModule, progress: TaskProgress) {
+const handleTaskProgress = (module: WorkbenchModule, progress: TaskProgress) =>
   updateProgress(module, progress)
-}
 
 function handleTaskEnd(module: WorkbenchModule) {
   const finished = endTask(module)
@@ -218,6 +233,8 @@ function handleTaskEnd(module: WorkbenchModule) {
       outputPath: last?.revealPath ?? null,
       durationMs: Math.max(0, Date.now() - finished.startedAt),
       summary: last?.message ?? `${finished.label}已完成`,
+    }).finally(() => {
+      historyVersion.value += 1
     })
     if (activeModule.value !== module) {
       handleNotify('info', `「${MODULE_TITLES[module]}」${finished.label}已完成`, module)
@@ -225,43 +242,40 @@ function handleTaskEnd(module: WorkbenchModule) {
   }
 }
 
-async function handleCancelTask(taskId: string) {
-  await cancelTask(taskId)
-}
-
-function handleJumpToLine(lineNumber: number) {
+const handleCancelTask = (taskId: string) => void cancelTask(taskId)
+const handleJumpToLine = (lineNumber: number) => {
   jumpTargetLine.value = lineNumber
   activeModule.value = 'explore'
 }
+const handleOpenHistoryFile = (path: string, mod?: WorkbenchModule) => {
+  void applyFilePath(path)
+  if (mod && MODULE_ORDER.includes(mod)) activeModule.value = mod
+}
 
-function handleGlobalKeydown(event: KeyboardEvent) {
-  const meta = event.metaKey || event.ctrlKey
-  const target = event.target as HTMLElement | null
-  const inInput =
-    target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT'
+function handleRecoverInterrupted() {
+  const first = interruptedTasks.value[0]
+  if (first?.filePath) void applyFilePath(first.filePath)
+  if (first && MODULE_ORDER.includes(first.module as WorkbenchModule)) {
+    activeModule.value = first.module as WorkbenchModule
+  }
+  interruptedTasks.value = []
+}
 
-  if (event.key === 'Escape') {
+useWorkbenchShortcuts({
+  onEscape: () => {
     if (platformOpen.value) return void (platformOpen.value = false)
-    if (historyOpen.value) return void (historyOpen.value = false)
     if (settingsOpen.value) return void (settingsOpen.value = false)
     if (tipsOpen.value) return void (tipsOpen.value = false)
     if (notice.value) return void (clearNoticeTimer(), (notice.value = null))
-  }
-
-  if (!meta) return
-  const key = event.key.toLowerCase()
-  if (key === 'k') return void (event.preventDefault(), (paletteOpen.value = !paletteOpen.value))
-  if (key === 'o') return void (event.preventDefault(), void handlePickFile())
-  if (key === ',') return void (event.preventDefault(), (settingsOpen.value = !settingsOpen.value))
-  if (key === '\\' || (key === 'b' && !inInput))
-    return void (event.preventDefault(), (sidebarOpen.value = !sidebarOpen.value))
-  if (event.shiftKey && key === 'd')
-    return void (event.preventDefault(), setThemeMode(isDark.value ? 'light' : 'dark'))
-  if (!event.shiftKey && key >= '1' && key <= '9') {
-    const mod = MODULE_ORDER[Number(key) - 1]
-    if (mod) return void (event.preventDefault(), (activeModule.value = mod))
-  }
-}
+  },
+  onTogglePalette: () => (paletteOpen.value = !paletteOpen.value),
+  onPickFile: () => void handlePickFile(),
+  onToggleSettings: () => (settingsOpen.value = !settingsOpen.value),
+  onToggleSidebar: () => (sidebarOpen.value = !sidebarOpen.value),
+  onToggleRightDrawer: toggleDrawer,
+  onToggleTheme: () => setThemeMode(isDark.value ? 'light' : 'dark'),
+  onSelectModule: (mod) => (activeModule.value = mod),
+})
 
 onErrorCaptured((err) => {
   const msg = err instanceof Error ? err.message : String(err)
@@ -271,7 +285,6 @@ onErrorCaptured((err) => {
 })
 
 onMounted(async () => {
-  window.addEventListener('keydown', handleGlobalKeydown)
   const [initialFile, recovered, pStatus, deepLink] = await Promise.all([
     takeInitialLaunchFile(),
     takeInterruptedTasks(),
@@ -293,7 +306,7 @@ onMounted(async () => {
     'open-file': () => void handlePickFile(),
     'open-tips': () => (tipsOpen.value = true),
     'open-settings': () => (settingsOpen.value = true),
-    'check-update': () => (settingsOpen.value = true),
+    'check-update': () => runSilentUpdateCheck(handleNotify),
     'open-logs': () => void getDiagnosticSummary().then((d) => revealInFolder(d.logDir)),
     'command-palette': () => (paletteOpen.value = !paletteOpen.value),
     'toggle-sidebar': () => (sidebarOpen.value = !sidebarOpen.value),
@@ -303,7 +316,6 @@ onMounted(async () => {
 
 onUnmounted(() => {
   clearNoticeTimer()
-  window.removeEventListener('keydown', handleGlobalKeydown)
   unlistenDrop?.()
   unlistenMenu?.()
 })
@@ -311,32 +323,18 @@ onUnmounted(() => {
 
 <template>
   <div
-    class="flex h-screen select-none flex-col overflow-hidden bg-[var(--shell)] text-[var(--foreground)]"
+    class="relative flex h-screen select-none overflow-hidden bg-[var(--shell)] text-[var(--foreground)]"
   >
-    <WorkbenchTopbar
-      :sidebar-open="sidebarOpen"
-      :active-title="activeTitle"
-      :file-path="filePath"
-      :sniff="sniff"
-      :busy="false"
-      :recent-files="recentFiles"
-      :platform-connected="platformStatus.connected"
-      :platform-user-label="
-        platformStatus.username ? `${platformStatus.username}@${platformStatus.tenantId}` : ''
-      "
-      @toggle-sidebar="sidebarOpen = !sidebarOpen"
-      @pick-file="handlePickFile"
-      @select-recent="applyFilePath"
-      @clear-recent="clearRecentFiles"
-      @clear-file="clearFile"
-      @open-palette="paletteOpen = true"
-      @open-platform="platformOpen = true"
-      @open-history="historyOpen = true"
-      @open-settings="settingsOpen = true"
-      @open-tips="tipsOpen = true"
-      @reveal-file="handleRevealPath"
-      @notify="handleNotify"
-    />
+    <!-- 单一常驻侧栏折叠按钮：固定在红绿灯右侧 82px、中轴 24px，展开/收起永不卸载或位移，彻底消除闪烁 -->
+    <button
+      type="button"
+      class="ot-tip absolute left-[82px] top-[10px] z-20 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)]/80 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+      :data-tip="sidebarOpen ? '收起侧栏 ⌘\\' : '展开侧栏 ⌘\\'"
+      :aria-label="sidebarOpen ? '收起侧栏' : '展开侧栏'"
+      @click="sidebarOpen = !sidebarOpen"
+    >
+      <PanelLeft class="h-[15px] w-[15px]" :stroke-width="1.5" />
+    </button>
 
     <PlatformLinkModal
       :open="platformOpen"
@@ -345,32 +343,18 @@ onUnmounted(() => {
       :deep-link="pendingDeepLink"
       @close="platformOpen = false"
       @status-change="platformStatus = $event"
-      @open-local-file="
-        (path) => {
-          void applyFilePath(path)
-          activeModule = 'explore'
-        }
-      "
+      @open-local-file="(path) => handleOpenHistoryFile(path, 'explore')"
       @task-start="(id, label) => handleTaskStart('sidecar', id, label)"
       @task-progress="(p) => handleTaskProgress('sidecar', p)"
       @task-end="handleTaskEnd('sidecar')"
       @notify="(k, m) => handleNotify(k, m, 'sidecar')"
     />
 
-    <TaskHistoryModal
-      :open="historyOpen"
-      @close="historyOpen = false"
-      @open-file="
-        (path, mod) => {
-          void applyFilePath(path)
-          if (mod && MODULE_ORDER.includes(mod)) activeModule = mod
-        }
-      "
-      @reveal-path="handleRevealPath"
-      @notify="handleNotify"
+    <SettingsModal
+      :open="settingsOpen"
+      @close="settingsOpen = false"
+      @open-tips="((settingsOpen = false), (tipsOpen = true))"
     />
-
-    <SettingsModal :open="settingsOpen" @close="settingsOpen = false" />
     <QuickTipsModal :open="tipsOpen" @close="tipsOpen = false" />
 
     <CommandPalette
@@ -385,93 +369,72 @@ onUnmounted(() => {
       @toggle-theme="setThemeMode(isDark ? 'light' : 'dark')"
     />
 
-    <!-- 主体区：左侧克制导航 + 右侧内嵌圆角画布（统一单一布局） -->
-    <div class="flex min-h-0 flex-1 overflow-hidden">
+    <!-- 主体区：左侧全高侧栏（宽窗并排分栏、窄窗浮层滑出不挤压中间表单）+ 右侧四边圆角浮动画布 -->
+    <div
+      class="h-full overflow-hidden transition-[width,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+      :class="[
+        leftSidebarOverlay
+          ? 'absolute inset-y-0 left-0 z-15 bg-[var(--shell)] shadow-xl'
+          : 'shrink-0',
+        sidebarOpen ? 'w-52 opacity-100' : 'pointer-events-none w-0 opacity-0',
+      ]"
+      :aria-hidden="!sidebarOpen"
+    >
       <WorkbenchSidebar
-        v-if="sidebarOpen"
         :active-module="activeModule"
         :running-modules="runningModules"
+        :recent-files="recentFiles"
+        :platform-connected="platformStatus.connected"
+        :platform-user-label="
+          platformStatus.username ? `${platformStatus.username}@${platformStatus.tenantId}` : ''
+        "
         @select="activeModule = $event"
+        @open-palette="paletteOpen = true"
+        @select-recent="applyFilePath"
+        @clear-recent="clearRecentFiles"
+        @open-platform="platformOpen = true"
+        @open-settings="settingsOpen = true"
       />
+    </div>
 
-      <main
-        class="relative mb-2 mr-2 flex min-h-0 min-w-0 flex-1 select-text flex-col overflow-hidden rounded-[10px] border bg-[var(--canvas)] transition duration-150"
-        :class="[
-          sidebarOpen ? 'ml-0' : 'ml-2',
-          isDragging ? 'border-dashed border-[var(--primary)]' : 'border-[var(--border)]',
-        ]"
-      >
-        <!-- 全画布拖放毛玻璃引导浮层 -->
-        <Transition name="overlay-fade">
-          <div
-            v-if="isDragging"
-            class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[var(--canvas)]/80 backdrop-blur-xs"
-          >
-            <div
-              class="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[var(--primary)]/70 bg-[var(--card)]/95 px-8 py-6 text-center shadow-lg"
-            >
-              <span
-                class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--primary)]/14 text-[var(--primary)]"
-              >
-                <Upload class="h-5 w-5" />
-              </span>
-              <div class="text-sm font-semibold text-[var(--foreground)]">松手打开文件</div>
-              <div class="text-xs text-[var(--muted-foreground)]">
-                自动识别文件格式，全程本地处理、不上传数据
-              </div>
-            </div>
-          </div>
-        </Transition>
+    <main
+      class="relative my-1 mr-1 flex min-h-0 min-w-0 flex-1 select-text overflow-hidden rounded-xl border bg-[var(--canvas)] shadow-2xs transition-colors duration-150"
+      :class="[
+        sidebarOpen && !leftSidebarOverlay ? 'ml-0' : 'ml-1',
+        isDragging ? 'border-dashed border-[var(--primary)]' : 'border-[var(--border)]/75',
+      ]"
+    >
+      <div class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <WorkbenchTopbar
+          :sidebar-open="sidebarOpen && !leftSidebarOverlay"
+          :right-drawer-open="rightDrawerOpen"
+          :has-running-tasks="runningTasks.length > 0"
+          :active-title="activeTitle"
+          :file-path="filePath"
+          :sniff="sniff"
+          :busy="false"
+          :recent-files="recentFiles"
+          :show-file-slot="activeModule !== 'rename'"
+          @pick-file="handlePickFile"
+          @select-recent="applyFilePath"
+          @clear-recent="clearRecentFiles"
+          @clear-file="clearFile"
+          @open-palette="paletteOpen = true"
+          @toggle-right-drawer="toggleDrawer"
+          @reveal-file="handleRevealPath"
+          @notify="handleNotify"
+        />
 
-        <div
-          v-if="sniff"
-          class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border)]/70 px-5 py-2 text-[11px]"
-        >
-          <span class="inline-flex items-center gap-1 text-[var(--muted-foreground)]">
-            <Sparkles class="h-3 w-3 text-[var(--primary)]" /> 已识别
-          </span>
-          <UiBadge :tone="sniff.lineEnding === 'MIXED' ? 'warning' : 'neutral'">
-            {{ sniff.lineEnding }}
-          </UiBadge>
-          <UiBadge v-if="sniff.hasUtf8Bom" tone="warning">UTF-8 BOM</UiBadge>
-          <UiBadge v-if="sniff.suggestedDelimiter" tone="primary">
-            分隔符 "{{ sniff.suggestedDelimiter === '\t' ? '\\t' : sniff.suggestedDelimiter }}" · 约
-            {{ sniff.estimatedColumns }} 列
-          </UiBadge>
-          <UiBadge v-else-if="sniff.suggestedFixedByteWidth" tone="primary">
-            定长 {{ sniff.suggestedFixedByteWidth }} B
-          </UiBadge>
-          <button
-            v-if="sniff.pairedChkPath && activeModule !== 'sidecar'"
-            type="button"
-            class="cursor-pointer rounded-md bg-[var(--success)]/12 px-2 py-0.5 text-[11px] font-medium text-[var(--success)] transition hover:opacity-85"
-            @click="activeModule = 'sidecar'"
-          >
-            发现配套 .chk，去核验 →
-          </button>
-        </div>
-
-        <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5">
+        <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-5">
           <div class="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4">
             <WorkbenchStatusBanners
-              :show-needs-file-hint="showNeedsFileHint"
               :interrupted-tasks="interruptedTasks"
               :fatal-error="fatalError"
               :running-tasks="runningTasks"
               :active-module="activeModule"
               :module-titles="MODULE_TITLES"
               :notice="notice"
-              @pick-file="handlePickFile"
-              @recover-interrupted="
-                () => {
-                  const first = interruptedTasks[0]
-                  if (first?.filePath) void applyFilePath(first.filePath)
-                  if (first && MODULE_ORDER.includes(first.module as WorkbenchModule)) {
-                    activeModule = first.module as WorkbenchModule
-                  }
-                  interruptedTasks = []
-                }
-              "
+              @recover-interrupted="handleRecoverInterrupted"
               @dismiss-interrupted="interruptedTasks = []"
               @dismiss-fatal="fatalError = null"
               @jump-module="activeModule = $event"
@@ -483,18 +446,13 @@ onUnmounted(() => {
             />
 
             <div class="flex min-h-0 flex-1 flex-col gap-4">
-              <EmptyWorkbenchState
-                v-if="showEmptyGuide"
-                :dragging="isDragging"
-                @pick-file="handlePickFile"
-                @go-mock="activeModule = 'maskMock'"
-              />
               <InspectPanel
                 v-if="visitedModules.has('inspect')"
-                v-show="!showEmptyGuide && activeModule === 'inspect'"
+                v-show="activeModule === 'inspect'"
                 :file-path="filePath"
                 :sniff="sniff"
                 :busy="isModuleBusy('inspect')"
+                :dropped-dir="droppedDirs.inspect"
                 @task-start="(id, label) => handleTaskStart('inspect', id, label)"
                 @task-progress="(p) => handleTaskProgress('inspect', p)"
                 @task-end="handleTaskEnd('inspect')"
@@ -503,9 +461,10 @@ onUnmounted(() => {
               />
               <SidecarPanel
                 v-if="visitedModules.has('sidecar')"
-                v-show="!showEmptyGuide && activeModule === 'sidecar'"
+                v-show="activeModule === 'sidecar'"
                 :file-path="filePath"
                 :busy="isModuleBusy('sidecar')"
+                :dropped-dir="droppedDirs.sidecar"
                 @task-start="(id, label) => handleTaskStart('sidecar', id, label)"
                 @task-progress="(p) => handleTaskProgress('sidecar', p)"
                 @task-end="handleTaskEnd('sidecar')"
@@ -513,7 +472,7 @@ onUnmounted(() => {
               />
               <ExplorePanel
                 v-if="visitedModules.has('explore')"
-                v-show="!showEmptyGuide && activeModule === 'explore'"
+                v-show="activeModule === 'explore'"
                 :file-path="filePath"
                 :delimiter="detectedDelimiter"
                 :highlight-line="jumpTargetLine"
@@ -525,7 +484,7 @@ onUnmounted(() => {
               />
               <TransformPanel
                 v-if="visitedModules.has('transform')"
-                v-show="!showEmptyGuide && activeModule === 'transform'"
+                v-show="activeModule === 'transform'"
                 :file-path="filePath"
                 :delimiter="detectedDelimiter"
                 :busy="isModuleBusy('transform')"
@@ -536,7 +495,7 @@ onUnmounted(() => {
               />
               <ReconcilePanel
                 v-if="visitedModules.has('reconcile')"
-                v-show="!showEmptyGuide && activeModule === 'reconcile'"
+                v-show="activeModule === 'reconcile'"
                 :file-path="filePath"
                 :delimiter="detectedDelimiter"
                 :busy="isModuleBusy('reconcile')"
@@ -547,7 +506,7 @@ onUnmounted(() => {
               />
               <MaskMockPanel
                 v-if="visitedModules.has('maskMock')"
-                v-show="!showEmptyGuide && activeModule === 'maskMock'"
+                v-show="activeModule === 'maskMock'"
                 :file-path="filePath"
                 :delimiter="detectedDelimiter"
                 :busy="isModuleBusy('maskMock')"
@@ -558,7 +517,7 @@ onUnmounted(() => {
               />
               <RecipePanel
                 v-if="visitedModules.has('recipe')"
-                v-show="!showEmptyGuide && activeModule === 'recipe'"
+                v-show="activeModule === 'recipe'"
                 :file-path="filePath"
                 :delimiter="detectedDelimiter"
                 :busy="isModuleBusy('recipe')"
@@ -569,7 +528,7 @@ onUnmounted(() => {
               />
               <LogAnalyzerPanel
                 v-if="visitedModules.has('logOps')"
-                v-show="!showEmptyGuide && activeModule === 'logOps'"
+                v-show="activeModule === 'logOps'"
                 :file-path="filePath"
                 :busy="isModuleBusy('logOps')"
                 @task-start="(id, label) => handleTaskStart('logOps', id, label)"
@@ -580,13 +539,59 @@ onUnmounted(() => {
               />
               <BatchRenamePanel
                 v-if="visitedModules.has('rename')"
-                v-show="!showEmptyGuide && activeModule === 'rename'"
+                v-show="activeModule === 'rename'"
+                :dropped-dir="droppedDirs.rename"
                 @notify="(k, m) => handleNotify(k, m, 'rename')"
               />
             </div>
           </div>
         </div>
-      </main>
-    </div>
+      </div>
+
+      <!-- 全画布拖放毛玻璃引导浮层 -->
+      <Transition name="overlay-fade">
+        <div
+          v-if="isDragging"
+          class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[var(--canvas)]/80 backdrop-blur-xs"
+        >
+          <div
+            class="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[var(--primary)]/70 bg-[var(--card)]/95 px-8 py-6 text-center shadow-lg"
+          >
+            <span
+              class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--primary)]/14 text-[var(--primary)]"
+            >
+              <Upload class="h-5 w-5" />
+            </span>
+            <div class="text-sm font-semibold text-[var(--foreground)]">松手打开文件</div>
+            <div class="text-xs text-[var(--muted-foreground)]">
+              自动识别文件格式，全程本地处理、不上传数据
+            </div>
+          </div>
+        </div>
+      </Transition>
+
+      <!-- 右侧可折叠「检视 / 活动」公共抽屉：单层 40px 顶栏同轴（对齐 ChatGPT / AGY），宽窗并排、窄窗浮层 -->
+      <div
+        class="h-full overflow-hidden motion-reduce:transition-none"
+        :class="rightDrawerShellClass"
+        :style="rightDrawerShellStyle"
+        :aria-hidden="!rightDrawerOpen"
+      >
+        <WorkbenchRightDrawer
+          :sidebar-open="sidebarOpen && !leftSidebarOverlay"
+          :file-path="filePath"
+          :sniff="sniff"
+          :running-tasks="runningTasks"
+          :module-titles="MODULE_TITLES"
+          :history-version="historyVersion"
+          @pick-file="handlePickFile"
+          @open-file="handleOpenHistoryFile"
+          @reveal-path="handleRevealPath"
+          @jump-module="activeModule = $event"
+          @cancel-task="handleCancelTask"
+          @notify="handleNotify"
+        />
+      </div>
+    </main>
   </div>
 </template>

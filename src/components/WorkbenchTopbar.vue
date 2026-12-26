@@ -2,17 +2,12 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import {
   Check,
-  ClipboardList,
-  Cloud,
-  CloudOff,
   Copy,
   ExternalLink,
   FolderOpen,
-  HelpCircle,
   History,
-  PanelLeft,
+  PanelRight,
   Search,
-  Settings,
   X,
 } from 'lucide-vue-next'
 
@@ -21,26 +16,23 @@ import type { FileSniffResult } from '@/types/toolkit'
 
 const props = defineProps<{
   sidebarOpen: boolean
+  rightDrawerOpen: boolean
+  hasRunningTasks?: boolean
   activeTitle: string
   filePath: string
   sniff: FileSniffResult | null
   busy: boolean
   recentFiles: string[]
-  platformConnected?: boolean
-  platformUserLabel?: string
+  showFileSlot?: boolean
 }>()
 
 const emit = defineEmits<{
-  toggleSidebar: []
   pickFile: []
   selectRecent: [path: string]
   clearRecent: []
   clearFile: []
   openPalette: []
-  openPlatform: []
-  openHistory: []
-  openSettings: []
-  openTips: []
+  toggleRightDrawer: []
   revealFile: [path: string]
   notify: [kind: 'info' | 'error', message: string]
 }>()
@@ -103,201 +95,166 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- 统一 macOS 原生一体式顶栏：内容区 28px 居中对齐 y=14px 红绿灯中轴 -->
-  <header data-tauri-drag-region class="flex h-9 shrink-0 items-start">
-    <div
-      data-tauri-drag-region
-      class="flex h-7 shrink-0 items-center gap-1 pl-[76px] pr-2"
-      :class="sidebarOpen ? 'w-52' : 'w-auto'"
-    >
-      <button
-        type="button"
-        class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-        :title="sidebarOpen ? '收起侧栏 (⌘\\)' : '展开侧栏 (⌘\\)'"
-        :aria-label="sidebarOpen ? '收起侧栏' : '展开侧栏'"
-        @click="emit('toggleSidebar')"
+  <!-- 右侧圆角画布内嵌单层 40px 顶栏（与右侧抽屉 40px 顶栏严格同轴，无双层顶栏） -->
+  <header
+    data-tauri-drag-region
+    class="flex h-10 shrink-0 items-center justify-between gap-4 bg-[var(--canvas)] pr-4 transition-[padding-left] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+    :class="sidebarOpen ? 'pl-5' : 'pl-[112px]'"
+  >
+    <div data-tauri-drag-region class="flex min-w-0 items-center gap-1.5">
+      <div
+        class="flex shrink-0 items-center gap-0.5 overflow-hidden transition-[max-width,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+        :class="sidebarOpen ? 'pointer-events-none max-w-0 opacity-0' : 'max-w-20 pr-1 opacity-100'"
       >
-        <PanelLeft class="h-4 w-4" />
-      </button>
-
-      <button
-        type="button"
-        :disabled="busy"
-        class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-        title="打开本地文件 (⌘O)"
-        aria-label="打开本地文件"
-        @click="emit('pickFile')"
-      >
-        <FolderOpen class="h-4 w-4" />
-      </button>
-
-      <button
-        type="button"
-        class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-        title="快速搜索命令与文件 (⌘K)"
-        aria-label="快速搜索命令与文件"
-        @click="emit('openPalette')"
-      >
-        <Search class="h-4 w-4" />
-      </button>
-
-      <div v-if="recentFiles.length > 0" ref="recentMenuRef" class="relative">
         <button
           type="button"
-          :disabled="busy"
-          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          title="最近打开的文件"
-          aria-label="最近打开的文件"
-          @click="recentMenuOpen = !recentMenuOpen"
+          class="ot-tip inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)]/80 hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          data-tip="命令面板 ⌘K"
+          aria-label="命令面板"
+          @click="emit('openPalette')"
         >
-          <History class="h-4 w-4" />
+          <Search class="h-[15px] w-[15px]" :stroke-width="1.5" />
         </button>
-        <div
-          v-if="recentMenuOpen"
-          class="absolute left-0 top-8 z-30 w-80 rounded-xl border border-[var(--border)] bg-[var(--card)] p-1.5 shadow-lg"
-        >
-          <div class="flex items-center justify-between px-2 py-1">
-            <span class="text-[11px] font-medium text-[var(--muted-foreground)]">
-              最近打开的文件
-            </span>
+
+        <div v-if="recentFiles.length > 0" ref="recentMenuRef" class="relative">
+          <button
+            type="button"
+            :disabled="busy"
+            class="ot-tip inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)]/80 hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+            data-tip="最近文件"
+            aria-label="最近打开的文件"
+            @click="recentMenuOpen = !recentMenuOpen"
+          >
+            <History class="h-[15px] w-[15px]" :stroke-width="1.5" />
+          </button>
+          <div
+            v-if="recentMenuOpen"
+            class="absolute left-0 top-9 z-30 w-80 rounded-xl border border-[var(--border)] bg-[var(--card)] p-1.5 shadow-lg"
+          >
+            <div class="flex items-center justify-between px-2 py-1">
+              <span class="text-[11px] font-medium text-[var(--muted-foreground)]">
+                最近打开的文件
+              </span>
+              <button
+                type="button"
+                class="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+                @click="handleClearRecent"
+              >
+                清空
+              </button>
+            </div>
             <button
+              v-for="item in recentFiles"
+              :key="item"
               type="button"
-              class="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-              @click="handleClearRecent"
+              class="flex w-full cursor-pointer flex-col rounded-lg px-2 py-1.5 text-left transition hover:bg-[var(--muted)]"
+              :title="item"
+              @click="handlePickRecent(item)"
             >
-              清空
+              <span class="truncate font-mono text-[11px] font-medium text-[var(--foreground)]">
+                {{ item.split(/[\\/]/).pop() || item }}
+              </span>
+              <span
+                v-if="parentDirLabel(item)"
+                class="truncate font-mono text-[11px] text-[var(--muted-foreground)]"
+              >
+                {{ parentDirLabel(item) }}
+              </span>
             </button>
           </div>
-          <button
-            v-for="item in recentFiles"
-            :key="item"
-            type="button"
-            class="flex w-full cursor-pointer flex-col rounded-lg px-2 py-1.5 text-left transition hover:bg-[var(--muted)]"
-            :title="item"
-            @click="handlePickRecent(item)"
-          >
-            <span class="truncate font-mono text-[11px] font-medium text-[var(--foreground)]">
-              {{ item.split(/[\\/]/).pop() || item }}
-            </span>
-            <span
-              v-if="parentDirLabel(item)"
-              class="truncate font-mono text-[11px] text-[var(--muted-foreground)]"
-            >
-              {{ parentDirLabel(item) }}
-            </span>
-          </button>
         </div>
       </div>
+
+      <h1
+        data-tauri-drag-region
+        class="truncate text-[13px] font-medium tracking-tight text-[var(--foreground)]"
+      >
+        {{ activeTitle }}
+      </h1>
     </div>
 
-    <div
-      data-tauri-drag-region
-      class="flex h-7 min-w-0 flex-1 items-center justify-between gap-3 pr-3"
-      :class="sidebarOpen ? 'pl-0.5' : 'pl-2'"
-    >
-      <div
-        data-tauri-drag-region
-        class="flex min-w-0 items-center gap-1.5 text-xs leading-none text-[var(--muted-foreground)]"
-      >
-        <span class="font-medium text-[var(--foreground)]">OttoK</span>
-        <span>/</span>
-        <span class="truncate text-[var(--foreground)]">{{ activeTitle }}</span>
-      </div>
-
-      <div class="flex min-w-0 items-center gap-2">
+    <div class="flex min-w-0 items-center gap-2">
+      <!-- 全局统一文件上下文槽：纯目录模块（如批量重命名）自动隐藏 -->
+      <template v-if="showFileSlot !== false">
         <div
           v-if="filePath"
-          class="flex max-w-md items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5 text-[11px]"
+          class="flex h-7 max-w-md items-center gap-1.5 rounded-lg bg-[var(--muted)]/60 px-2.5 text-[11px] transition hover:bg-[var(--muted)]/85"
         >
-          <FolderOpen class="h-3 w-3 shrink-0 text-[var(--primary)]" />
-          <span class="truncate font-mono text-[var(--foreground)]" :title="filePath">
-            {{ sniff?.fileName || filePath }}
-          </span>
+          <button
+            type="button"
+            :disabled="busy"
+            class="flex min-w-0 cursor-pointer items-center gap-1.5 rounded text-left transition hover:text-[var(--primary)] disabled:pointer-events-none disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+            :title="`点击切换文件 (⌘O)\n${filePath}`"
+            @click="emit('pickFile')"
+          >
+            <FolderOpen
+              class="h-3.5 w-3.5 shrink-0 text-[var(--muted-foreground)]"
+              :stroke-width="1.5"
+            />
+            <span class="truncate font-mono text-[var(--foreground)]">
+              {{ sniff?.fileName || filePath }}
+            </span>
+          </button>
           <span v-if="sniff" class="shrink-0 font-mono tabular text-[var(--muted-foreground)]">
             {{ formatBytes(sniff.byteSize) }}
           </span>
           <button
             type="button"
-            class="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            class="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--foreground)]"
             title="在访达 / 资源管理器中显示"
             @click="emit('revealFile', filePath)"
           >
-            <ExternalLink class="h-3 w-3" />
+            <ExternalLink class="h-3 w-3" :stroke-width="1.6" />
           </button>
           <button
             type="button"
-            class="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            class="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--foreground)]"
             :title="copiedPath ? '已复制路径' : '复制绝对路径'"
             @click="copyCurrentPath"
           >
-            <Check v-if="copiedPath" class="h-3 w-3 text-[var(--success)]" />
-            <Copy v-else class="h-3 w-3" />
+            <Check v-if="copiedPath" class="h-3 w-3 text-[var(--success)]" :stroke-width="1.8" />
+            <Copy v-else class="h-3 w-3" :stroke-width="1.6" />
           </button>
           <button
             v-if="!busy"
             type="button"
-            class="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            class="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--foreground)]"
             title="关闭当前文件"
             @click="emit('clearFile')"
           >
-            <X class="h-3 w-3" />
+            <X class="h-3 w-3" :stroke-width="1.6" />
           </button>
         </div>
 
         <button
+          v-else
           type="button"
-          class="relative inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          :class="
-            platformConnected
-              ? 'text-[var(--success)] hover:bg-[var(--success)]/12'
-              : 'text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]'
-          "
-          :title="
-            platformConnected
-              ? `已连接 OtterFlow 平台 (${platformUserLabel || ''})`
-              : '纯离线模式 · 点击可选择连接 OtterFlow 平台'
-          "
-          aria-label="OtterFlow 平台联动"
-          @click="emit('openPlatform')"
+          :disabled="busy"
+          class="ot-tip inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)]/75 hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          data-tip="打开文件 ⌘O · 支持直接拖入"
+          data-tip-align="end"
+          aria-label="打开本地文件"
+          @click="emit('pickFile')"
         >
-          <Cloud v-if="platformConnected" class="h-4 w-4" />
-          <CloudOff v-else class="h-4 w-4" />
-          <span
-            v-if="platformConnected"
-            class="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--success)]"
-          />
+          <FolderOpen class="h-[15px] w-[15px]" :stroke-width="1.5" />
         </button>
+      </template>
 
-        <button
-          type="button"
-          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          title="任务执行历史"
-          aria-label="任务执行历史"
-          @click="emit('openHistory')"
-        >
-          <ClipboardList class="h-4 w-4" />
-        </button>
-
-        <button
-          type="button"
-          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          title="偏好设置与系统维护 (⌘,)"
-          aria-label="偏好设置"
-          @click="emit('openSettings')"
-        >
-          <Settings class="h-4 w-4" />
-        </button>
-
-        <button
-          type="button"
-          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          title="快捷键与常用命令速查"
-          aria-label="快捷键与常用命令速查"
-          @click="emit('openTips')"
-        >
-          <HelpCircle class="h-4 w-4" />
-        </button>
-      </div>
+      <button
+        v-if="!rightDrawerOpen"
+        type="button"
+        class="ot-tip relative inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)]/75 hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+        data-tip="检视与活动 ⌘⇧\"
+        data-tip-align="end"
+        aria-label="打开检视与活动栏"
+        @click="emit('toggleRightDrawer')"
+      >
+        <PanelRight class="h-[15px] w-[15px]" :stroke-width="1.5" />
+        <span
+          v-if="hasRunningTasks"
+          class="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--primary)] motion-safe:animate-pulse"
+        />
+      </button>
     </div>
   </header>
 </template>

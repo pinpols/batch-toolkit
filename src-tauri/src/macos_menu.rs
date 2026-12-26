@@ -7,11 +7,11 @@ use tauri::Emitter;
 
 #[cfg(target_os = "macos")]
 pub fn install_macos_menu(app: &tauri::App) -> tauri::Result<()> {
-    let about_item = MenuItemBuilder::with_id("open-tips", "快捷键与常用命令速查").build(app)?;
-    let settings_item = MenuItemBuilder::with_id("open-settings", "偏好设置…")
+    let about_item = MenuItemBuilder::with_id("open-tips", "快捷键").build(app)?;
+    let settings_item = MenuItemBuilder::with_id("open-settings", "设置")
         .accelerator("CmdOrCtrl+,")
         .build(app)?;
-    let update_item = MenuItemBuilder::with_id("check-update", "检查更新…").build(app)?;
+    let update_item = MenuItemBuilder::with_id("check-update", "检查更新").build(app)?;
     let app_submenu = SubmenuBuilder::new(app, "OttoK")
         .item(&about_item)
         .item(&settings_item)
@@ -24,10 +24,10 @@ pub fn install_macos_menu(app: &tauri::App) -> tauri::Result<()> {
         .item(&PredefinedMenuItem::quit(app, Some("退出 OttoK"))?)
         .build()?;
 
-    let open_file_item = MenuItemBuilder::with_id("open-file", "打开文件…")
+    let open_file_item = MenuItemBuilder::with_id("open-file", "打开文件")
         .accelerator("CmdOrCtrl+O")
         .build(app)?;
-    let open_logs_item = MenuItemBuilder::with_id("open-logs", "打开本地日志目录").build(app)?;
+    let open_logs_item = MenuItemBuilder::with_id("open-logs", "日志目录").build(app)?;
     let file_submenu = SubmenuBuilder::new(app, "文件")
         .item(&open_file_item)
         .item(&open_logs_item)
@@ -45,13 +45,13 @@ pub fn install_macos_menu(app: &tauri::App) -> tauri::Result<()> {
         .item(&PredefinedMenuItem::select_all(app, Some("全选"))?)
         .build()?;
 
-    let palette_item = MenuItemBuilder::with_id("command-palette", "命令面板…")
+    let palette_item = MenuItemBuilder::with_id("command-palette", "命令面板")
         .accelerator("CmdOrCtrl+K")
         .build(app)?;
-    let sidebar_item = MenuItemBuilder::with_id("toggle-sidebar", "收起 / 展开侧栏")
+    let sidebar_item = MenuItemBuilder::with_id("toggle-sidebar", "切换侧栏")
         .accelerator("CmdOrCtrl+B")
         .build(app)?;
-    let theme_item = MenuItemBuilder::with_id("toggle-theme", "切换明亮 / 暗黑主题")
+    let theme_item = MenuItemBuilder::with_id("toggle-theme", "切换主题")
         .accelerator("CmdOrCtrl+Shift+D")
         .build(app)?;
     let view_submenu = SubmenuBuilder::new(app, "视图")

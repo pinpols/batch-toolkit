@@ -64,6 +64,14 @@ const mergeGenChk = ref(true)
 const sourceEncoding = ref<SourceEncoding>('AUTO')
 const transcodeGenChk = ref(true)
 const gzipGenChk = ref(true)
+const ENCODING_OPTIONS: [SourceEncoding, string][] = [
+  ['AUTO', '自动探测'],
+  ['GB18030', 'GB18030'],
+  ['GBK', 'GBK'],
+  ['UTF16_LE', 'UTF-16LE'],
+  ['UTF16_BE', 'UTF-16BE'],
+  ['WINDOWS1252', 'Windows-1252'],
+]
 
 async function handleDetectEncoding() {
   if (!props.filePath) return
@@ -79,14 +87,29 @@ async function handleDetectEncoding() {
   }
 }
 
+async function runStreamTask(
+  prefix: string,
+  label: string,
+  runner: (taskId: string, onProgress: (p: TaskProgress) => void) => Promise<string>,
+) {
+  const taskId = createTaskId(prefix)
+  emit('taskStart', taskId, label)
+  try {
+    const summary = await runner(taskId, (p) => emit('taskProgress', p))
+    emit('notify', 'info', summary)
+  } catch (e) {
+    emit('notify', 'error', String(e))
+  } finally {
+    emit('taskEnd')
+  }
+}
+
 async function runTranscode() {
   if (!props.filePath || props.busy) return
   const out = await pickSavePath(deriveSiblingPath(props.filePath, 'utf8'))
   if (!out) return
-  const taskId = createTaskId('transcode')
-  emit('taskStart', taskId, '正在流式转码为 UTF-8…')
-  try {
-    transcodeReport.value = await transcodeFile(
+  await runStreamTask('transcode', '正在流式转码为 UTF-8…', async (taskId, onProgress) => {
+    const res = await transcodeFile(
       taskId,
       props.filePath,
       {
@@ -96,18 +119,11 @@ async function runTranscode() {
         stripUtf8Bom: true,
         generateChk: transcodeGenChk.value,
       },
-      (p) => emit('taskProgress', p),
+      onProgress,
     )
-    emit(
-      'notify',
-      'info',
-      `转码完成（${transcodeReport.value.detectedEncoding} → UTF-8，写出 ${formatBytes(transcodeReport.value.bytesWritten)}）`,
-    )
-  } catch (e) {
-    emit('notify', 'error', String(e))
-  } finally {
-    emit('taskEnd')
-  }
+    transcodeReport.value = res
+    return `转码完成（${res.detectedEncoding} → UTF-8，写出 ${formatBytes(res.bytesWritten)}）`
+  })
 }
 
 async function runGzip(decompress: boolean) {
@@ -117,36 +133,25 @@ async function runGzip(decompress: boolean) {
     : `${props.filePath}.gz`
   const out = await pickSavePath(defaultOut)
   if (!out) return
-  const taskId = createTaskId(decompress ? 'gunzip' : 'gzip')
-  emit('taskStart', taskId, decompress ? '正在流式解压 .gz…' : '正在流式压缩为 .gz…')
-  try {
-    gzipTransformReport.value = decompress
-      ? await decompressGzip(taskId, props.filePath, out, gzipGenChk.value, (p) =>
-          emit('taskProgress', p),
-        )
-      : await compressGzip(taskId, props.filePath, out, gzipGenChk.value, (p) =>
-          emit('taskProgress', p),
-        )
-    emit(
-      'notify',
-      'info',
-      `${decompress ? '解压' : '压缩'}完成：${formatBytes(gzipTransformReport.value.inputBytes)} → ${formatBytes(gzipTransformReport.value.outputBytes)}`,
-    )
-  } catch (e) {
-    emit('notify', 'error', String(e))
-  } finally {
-    emit('taskEnd')
-  }
+  await runStreamTask(
+    decompress ? 'gunzip' : 'gzip',
+    decompress ? '正在流式解压 .gz…' : '正在流式压缩为 .gz…',
+    async (taskId, onProgress) => {
+      const res = decompress
+        ? await decompressGzip(taskId, props.filePath, out, gzipGenChk.value, onProgress)
+        : await compressGzip(taskId, props.filePath, out, gzipGenChk.value, onProgress)
+      gzipTransformReport.value = res
+      return `${decompress ? '解压' : '压缩'}完成：${formatBytes(res.inputBytes)} → ${formatBytes(res.outputBytes)}`
+    },
+  )
 }
 
 async function runClean() {
   if (!props.filePath || props.busy) return
-  const taskId = createTaskId('clean')
   const cleanOut = deriveSiblingPath(props.filePath, 'clean')
   const badOut = deriveSiblingPath(props.filePath, 'bad')
-  emit('taskStart', taskId, '正在流式剥离坏行…')
-  try {
-    cleanReport.value = await cleanFile(
+  await runStreamTask('clean', '正在流式剥离坏行…', async (taskId, onProgress) => {
+    const res = await cleanFile(
       taskId,
       props.filePath,
       cleanOut,
@@ -159,53 +164,35 @@ async function runClean() {
         skipHeaderLines: 0,
         skipFooterLines: 0,
       },
-      (p) => emit('taskProgress', p),
+      onProgress,
     )
-    emit(
-      'notify',
-      'info',
-      `剥离完成：合法 ${cleanReport.value.cleanLines.toLocaleString()} 行，异常 ${cleanReport.value.badLines.toLocaleString()} 行`,
-    )
-  } catch (e) {
-    emit('notify', 'error', String(e))
-  } finally {
-    emit('taskEnd')
-  }
+    cleanReport.value = res
+    return `剥离完成：合法 ${res.cleanLines.toLocaleString()} 行，异常 ${res.badLines.toLocaleString()} 行`
+  })
 }
 
 async function runNormalize() {
   if (!props.filePath || props.busy) return
   const out = await pickSavePath(deriveSiblingPath(props.filePath, 'normalized'))
   if (!out) return
-  const taskId = createTaskId('norm')
-  emit('taskStart', taskId, '正在流式去 BOM 并规范化换行符…')
-  try {
-    normalizeReport.value = await normalizeFile(
+  await runStreamTask('norm', '正在流式去 BOM 并规范化换行符…', async (taskId, onProgress) => {
+    const res = await normalizeFile(
       taskId,
       props.filePath,
-      {
-        outputPath: out,
-        targetLineEnding: targetEol.value,
-        stripUtf8Bom: stripBom.value,
-      },
-      (p) => emit('taskProgress', p),
+      { outputPath: out, targetLineEnding: targetEol.value, stripUtf8Bom: stripBom.value },
+      onProgress,
     )
-    emit('notify', 'info', `规范化写出完成：${normalizeReport.value.outputPath}`)
-  } catch (e) {
-    emit('notify', 'error', String(e))
-  } finally {
-    emit('taskEnd')
-  }
+    normalizeReport.value = res
+    return `规范化写出完成：${res.outputPath}`
+  })
 }
 
 async function runSplit() {
   if (!props.filePath || props.busy) return
   const outDir = await pickLocalDirectory()
   if (!outDir) return
-  const taskId = createTaskId('split')
-  emit('taskStart', taskId, '正在流式分片大文件…')
-  try {
-    splitReport.value = await splitFile(
+  await runStreamTask('split', '正在流式分片大文件…', async (taskId, onProgress) => {
+    const res = await splitFile(
       taskId,
       props.filePath,
       {
@@ -215,14 +202,11 @@ async function runSplit() {
         preserveHeader: splitPreserveHeader.value,
         generateChk: splitGenChk.value,
       },
-      (p) => emit('taskProgress', p),
+      onProgress,
     )
-    emit('notify', 'info', `分片完成：共生成 ${splitReport.value.shardCount} 个分片`)
-  } catch (e) {
-    emit('notify', 'error', String(e))
-  } finally {
-    emit('taskEnd')
-  }
+    splitReport.value = res
+    return `分片完成：共生成 ${res.shardCount} 个分片`
+  })
 }
 
 async function runMerge() {
@@ -234,29 +218,24 @@ async function runMerge() {
   }
   const out = await pickSavePath('merged.csv')
   if (!out) return
-  const taskId = createTaskId('merge')
-  emit('taskStart', taskId, `正在流式合并 ${inputs.length} 个文件…`)
-  try {
-    mergeReport.value = await mergeFiles(
-      taskId,
-      {
-        inputPaths: inputs,
-        outputPath: out,
-        skipSubsequentHeaders: mergeSkipHeaders.value,
-        generateChk: mergeGenChk.value,
-      },
-      (p) => emit('taskProgress', p),
-    )
-    emit(
-      'notify',
-      'info',
-      `合并完成：共 ${mergeReport.value.totalLines.toLocaleString()} 行（${formatBytes(mergeReport.value.totalBytes)}）`,
-    )
-  } catch (e) {
-    emit('notify', 'error', String(e))
-  } finally {
-    emit('taskEnd')
-  }
+  await runStreamTask(
+    'merge',
+    `正在流式合并 ${inputs.length} 个文件…`,
+    async (taskId, onProgress) => {
+      const res = await mergeFiles(
+        taskId,
+        {
+          inputPaths: inputs,
+          outputPath: out,
+          skipSubsequentHeaders: mergeSkipHeaders.value,
+          generateChk: mergeGenChk.value,
+        },
+        onProgress,
+      )
+      mergeReport.value = res
+      return `合并完成：共 ${res.totalLines.toLocaleString()} 行（${formatBytes(res.totalBytes)}）`
+    },
+  )
 }
 </script>
 
@@ -316,8 +295,7 @@ async function runMerge() {
             </UiButton>
           </div>
           <p class="text-xs leading-relaxed text-[var(--muted-foreground)]">
-            处理完成后会在同目录生成正常文件（<code class="text-[var(--foreground)]">.clean</code
-            >）和异常文件（<code class="text-[var(--foreground)]">.bad</code>），不会改动原文件。
+            输出至同目录 <code>.clean</code> 与 <code>.bad</code>，不改动原文件。
           </p>
         </div>
         <div v-if="cleanReport" class="mt-3 flex flex-wrap gap-2 text-xs">
@@ -487,30 +465,34 @@ async function runMerge() {
                 将 GBK / GB18030 / UTF-16 等旧编码安全转为 UTF-8
               </p>
             </div>
-            <UiButton
-              size="sm"
-              class="w-28 shrink-0 whitespace-nowrap"
-              :disabled="busy || !filePath"
-              @click="runTranscode"
-            >
-              <Languages class="h-3.5 w-3.5" /> 执行转码
-            </UiButton>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <UiButton
+                size="sm"
+                variant="secondary"
+                :disabled="!filePath"
+                @click="handleDetectEncoding"
+              >
+                探测编码
+              </UiButton>
+              <UiButton
+                size="sm"
+                class="w-24 shrink-0"
+                :disabled="busy || !filePath"
+                @click="runTranscode"
+              >
+                <Languages class="h-3.5 w-3.5" /> 执行转码
+              </UiButton>
+            </div>
           </div>
           <div class="flex flex-wrap items-center gap-3 text-xs">
             <label class="inline-flex items-center gap-2">
               <span class="text-[var(--muted-foreground)]">源编码</span>
               <select v-model="sourceEncoding" class="ot-select">
-                <option value="AUTO">自动探测</option>
-                <option value="GB18030">GB18030</option>
-                <option value="GBK">GBK</option>
-                <option value="UTF16_LE">UTF-16LE</option>
-                <option value="UTF16_BE">UTF-16BE</option>
-                <option value="WINDOWS1252">Windows-1252</option>
+                <option v-for="[val, label] in ENCODING_OPTIONS" :key="val" :value="val">
+                  {{ label }}
+                </option>
               </select>
             </label>
-            <UiButton size="sm" variant="ghost" :disabled="!filePath" @click="handleDetectEncoding">
-              探测编码
-            </UiButton>
             <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
               <input v-model="transcodeGenChk" type="checkbox" class="accent-[var(--primary)]" />
               <span>生成 .chk</span>
@@ -572,7 +554,6 @@ async function runMerge() {
       </section>
     </div>
 
-    <!-- v0.3 新增：分隔符列数对齐、定长字段检测/对齐与互转、按列分组拆分 -->
     <TransformAlignTab
       v-show="activeSubTab === 'align'"
       :file-path="filePath"
@@ -583,8 +564,6 @@ async function runMerge() {
       @task-end="emit('taskEnd')"
       @notify="(k, m) => emit('notify', k, m)"
     />
-
-    <!-- v0.3 新增：JSON/JSONL ↔ CSV 流式互转、无换行纯定长 .bin/.dat 互转与 Hex 预览 -->
     <FormatConvertTab
       v-show="activeSubTab === 'format'"
       :file-path="filePath"

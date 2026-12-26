@@ -45,7 +45,7 @@ describe('SettingsModal', () => {
     await flushPromises()
 
     // 第一步点击仅展开确认条，不直接触发清理
-    const openBtn = wrapper.findAll('button').find((b) => b.text().includes('清理全部本地数据'))
+    const openBtn = wrapper.findAll('button').find((b) => b.text().includes('清理数据'))
     expect(openBtn).toBeDefined()
     await openBtn!.trigger('click')
     expect(cleanupLocalDataMock).not.toHaveBeenCalled()

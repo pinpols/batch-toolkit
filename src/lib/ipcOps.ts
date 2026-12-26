@@ -256,6 +256,10 @@ export async function cleanupLocalData(alsoUninstallCli: boolean): Promise<Local
   return invoke<LocalDataCleanupReport>('cmd_cleanup_local_data', { alsoUninstallCli })
 }
 
+export async function openLocalDataDir(): Promise<string> {
+  return invoke<string>('cmd_open_local_data_dir')
+}
+
 export async function listenMenuAction(handlers: Record<string, () => void>): Promise<() => void> {
   try {
     return await listen<string>('ottok://menu-action', (event) => handlers[event.payload]?.())
