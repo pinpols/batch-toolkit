@@ -13,6 +13,7 @@ import PlatformLinkModal from '@/components/PlatformLinkModal.vue'
 import QuickTipsModal from '@/components/QuickTipsModal.vue'
 import RecipePanel from '@/components/RecipePanel.vue'
 import ReconcilePanel from '@/components/ReconcilePanel.vue'
+import SettingsModal from '@/components/SettingsModal.vue'
 import SidecarPanel from '@/components/SidecarPanel.vue'
 import TaskHistoryModal from '@/components/TaskHistoryModal.vue'
 import TransformPanel from '@/components/TransformPanel.vue'
@@ -66,6 +67,7 @@ const platformOpen = ref(false)
 const pendingDeepLink = ref<DeepLinkPayload | null>(null)
 const historyOpen = ref(false)
 const tipsOpen = ref(false)
+const settingsOpen = ref(false)
 const platformStatus = ref<PlatformSessionStatus>({
   connected: false,
   baseUrl: null,
@@ -241,34 +243,23 @@ function handleGlobalKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     if (platformOpen.value) return void (platformOpen.value = false)
     if (historyOpen.value) return void (historyOpen.value = false)
+    if (settingsOpen.value) return void (settingsOpen.value = false)
     if (tipsOpen.value) return void (tipsOpen.value = false)
-    if (notice.value) {
-      clearNoticeTimer()
-      notice.value = null
-      return
-    }
+    if (notice.value) return void (clearNoticeTimer(), (notice.value = null))
   }
 
   if (!meta) return
   const key = event.key.toLowerCase()
-  if (key === 'k') {
-    event.preventDefault()
-    paletteOpen.value = !paletteOpen.value
-  } else if (key === 'o') {
-    event.preventDefault()
-    void handlePickFile()
-  } else if (key === '\\' || (key === 'b' && !inInput)) {
-    event.preventDefault()
-    sidebarOpen.value = !sidebarOpen.value
-  } else if (event.shiftKey && key === 'd') {
-    event.preventDefault()
-    setThemeMode(isDark.value ? 'light' : 'dark')
-  } else if (!event.shiftKey && key >= '1' && key <= '9') {
+  if (key === 'k') return void (event.preventDefault(), (paletteOpen.value = !paletteOpen.value))
+  if (key === 'o') return void (event.preventDefault(), void handlePickFile())
+  if (key === ',') return void (event.preventDefault(), (settingsOpen.value = !settingsOpen.value))
+  if (key === '\\' || (key === 'b' && !inInput))
+    return void (event.preventDefault(), (sidebarOpen.value = !sidebarOpen.value))
+  if (event.shiftKey && key === 'd')
+    return void (event.preventDefault(), setThemeMode(isDark.value ? 'light' : 'dark'))
+  if (!event.shiftKey && key >= '1' && key <= '9') {
     const mod = MODULE_ORDER[Number(key) - 1]
-    if (mod) {
-      event.preventDefault()
-      activeModule.value = mod
-    }
+    if (mod) return void (event.preventDefault(), (activeModule.value = mod))
   }
 }
 
@@ -301,7 +292,8 @@ onMounted(async () => {
   unlistenMenu = await listenMenuAction({
     'open-file': () => void handlePickFile(),
     'open-tips': () => (tipsOpen.value = true),
-    'check-update': () => (tipsOpen.value = true),
+    'open-settings': () => (settingsOpen.value = true),
+    'check-update': () => (settingsOpen.value = true),
     'open-logs': () => void getDiagnosticSummary().then((d) => revealInFolder(d.logDir)),
     'command-palette': () => (paletteOpen.value = !paletteOpen.value),
     'toggle-sidebar': () => (sidebarOpen.value = !sidebarOpen.value),
@@ -340,6 +332,7 @@ onUnmounted(() => {
       @open-palette="paletteOpen = true"
       @open-platform="platformOpen = true"
       @open-history="historyOpen = true"
+      @open-settings="settingsOpen = true"
       @open-tips="tipsOpen = true"
       @reveal-file="handleRevealPath"
       @notify="handleNotify"
@@ -377,6 +370,7 @@ onUnmounted(() => {
       @notify="handleNotify"
     />
 
+    <SettingsModal :open="settingsOpen" @close="settingsOpen = false" />
     <QuickTipsModal :open="tipsOpen" @close="tipsOpen = false" />
 
     <CommandPalette

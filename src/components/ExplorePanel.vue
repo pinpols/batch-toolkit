@@ -35,6 +35,7 @@ const emit = defineEmits<{
 const startLine = ref(1)
 const pageSize = ref(50)
 const viewMode = ref<'raw' | 'table' | 'ruler'>('raw')
+const tableFirstRowHeader = ref(true)
 const rulerWidthsRaw = ref('12,10,10,16')
 const preview = ref<FilePreview | null>(null)
 const activeHighlight = ref<number | null>(null)
@@ -241,6 +242,14 @@ watch(
         </div>
       </div>
 
+      <div v-if="viewMode === 'table'" class="mt-2.5 flex items-center gap-3 text-xs">
+        <label
+          class="inline-flex h-7 cursor-pointer items-center gap-1.5 text-[var(--muted-foreground)]"
+        >
+          <input v-model="tableFirstRowHeader" type="checkbox" class="accent-[var(--primary)]" />
+          <span>首行作为表头展示（当前页第 1 行）</span>
+        </label>
+      </div>
       <div v-if="viewMode === 'ruler'" class="mt-2.5 flex items-center gap-2 text-xs">
         <span class="text-[var(--muted-foreground)]">每列宽度（用逗号隔开）</span>
         <input v-model="rulerWidthsRaw" class="ot-input w-48" placeholder="例如 12,10,10,16" />
@@ -307,7 +316,17 @@ watch(
                 :key="colIdx"
                 class="whitespace-nowrap px-2 py-1.5 font-medium"
               >
-                列 {{ colIdx - 1 }}
+                <template
+                  v-if="
+                    tableFirstRowHeader &&
+                    preview.startLine === 1 &&
+                    tableRows[0]?.cells[colIdx - 1]
+                  "
+                >
+                  {{ tableRows[0].cells[colIdx - 1] }}
+                  <span class="ml-1 text-[10px] opacity-60">#{{ colIdx }}</span>
+                </template>
+                <template v-else>列 {{ colIdx }}</template>
               </th>
             </tr>
           </thead>

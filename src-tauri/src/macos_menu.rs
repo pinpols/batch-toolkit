@@ -7,10 +7,14 @@ use tauri::Emitter;
 
 #[cfg(target_os = "macos")]
 pub fn install_macos_menu(app: &tauri::App) -> tauri::Result<()> {
-    let about_item = MenuItemBuilder::with_id("open-tips", "关于 OttoK 与使用提示…").build(app)?;
+    let about_item = MenuItemBuilder::with_id("open-tips", "快捷键与常用命令速查").build(app)?;
+    let settings_item = MenuItemBuilder::with_id("open-settings", "偏好设置…")
+        .accelerator("CmdOrCtrl+,")
+        .build(app)?;
     let update_item = MenuItemBuilder::with_id("check-update", "检查更新…").build(app)?;
     let app_submenu = SubmenuBuilder::new(app, "OttoK")
         .item(&about_item)
+        .item(&settings_item)
         .item(&update_item)
         .separator()
         .item(&PredefinedMenuItem::hide(app, Some("隐藏 OttoK"))?)
@@ -72,6 +76,7 @@ pub fn install_macos_menu(app: &tauri::App) -> tauri::Result<()> {
         if matches!(
             id,
             "open-tips"
+                | "open-settings"
                 | "check-update"
                 | "open-file"
                 | "open-logs"
