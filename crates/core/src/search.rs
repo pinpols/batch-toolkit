@@ -277,4 +277,33 @@ mod tests {
         assert!(err.to_string().contains("同一文件"));
         assert_eq!(fs::read_to_string(&data).unwrap(), original);
     }
+
+    #[test]
+    fn cancelling_export_preserves_existing_target_file() {
+        let dir = tempdir().unwrap();
+        let data = dir.path().join("orders.csv");
+        let export = dir.path().join("existing_hits.csv");
+        fs::write(&data, "1,Alice\n2,Bob\n").unwrap();
+        fs::write(&export, "PRESERVED_CONTENT\n").unwrap();
+
+        let cancel = AtomicBool::new(true);
+        let err = search_file_with_progress(
+            &data,
+            &FileSearchOptions {
+                query: "Alice".to_string(),
+                case_sensitive: false,
+                column_index: None,
+                delimiter: None,
+                csv_quoted: true,
+                max_matches: Some(10),
+                export_path: Some(export.display().to_string()),
+            },
+            Some(&cancel),
+            |_| {},
+        )
+        .unwrap_err();
+
+        assert!(matches!(err, InspectError::Cancelled));
+        assert_eq!(fs::read_to_string(&export).unwrap(), "PRESERVED_CONTENT\n");
+    }
 }

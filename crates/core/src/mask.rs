@@ -387,4 +387,34 @@ mod tests {
         let masked = fs::read_to_string(&out).unwrap();
         assert_eq!(masked, "138****0000\n139****0000\n");
     }
+
+    #[test]
+    fn handles_missing_column_and_empty_rules_without_losing_rows() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("short.csv");
+        let out = dir.path().join("short_out.csv");
+        fs::write(&src, "a,b\n1,2\n").unwrap();
+
+        let report = mask_file_with_progress(
+            &src,
+            &MaskOptions {
+                output_path: out.display().to_string(),
+                delimiter: ',',
+                csv_quoted: true,
+                has_header: false,
+                rules: vec![ColumnMaskRule {
+                    column_index: 9,
+                    strategy: MaskStrategy::Phone,
+                }],
+                generate_chk: false,
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(report.total_lines, 2);
+        assert_eq!(report.masked_cells, 0);
+        assert_eq!(fs::read_to_string(&out).unwrap(), "a,b\n1,2\n");
+    }
 }
