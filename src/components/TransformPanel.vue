@@ -46,6 +46,7 @@ const emit = defineEmits<{
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
+const activeSubTab = ref<'clean' | 'split' | 'align' | 'format'>('clean')
 const cleanReport = ref<CleanFileReport | null>(null)
 const normalizeReport = ref<NormalizeReport | null>(null)
 const splitReport = ref<SplitReport | null>(null)
@@ -260,283 +261,320 @@ async function runMerge() {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-    <section
-      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
-    >
-      <div>
-        <div
-          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+  <div class="flex flex-col gap-4">
+    <!-- 4 段胶囊子页签：一屏直达，消除长页面滚动 -->
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div
+        class="inline-flex flex-wrap items-center gap-1 rounded-lg bg-[var(--muted)] p-0.5 text-xs"
+      >
+        <button
+          v-for="t in [
+            { id: 'clean', label: '基础清洗与转码' },
+            { id: 'split', label: '拆分与合并' },
+            { id: 'align', label: '列对齐与定长' },
+            { id: 'format', label: 'JSON 与 .bin 互转' },
+          ] as const"
+          :key="t.id"
+          type="button"
+          class="min-h-7 cursor-pointer rounded-md px-3 py-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          :class="
+            activeSubTab === t.id
+              ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-xs'
+              : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+          "
+          @click="activeSubTab = t.id"
         >
-          <div class="min-w-0">
-            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              分离正常行与异常行
-            </h2>
-            <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
-              挑出乱码或错列行，分别保存为 .clean 与 .bad
-            </p>
-          </div>
-          <UiButton
-            variant="primary"
-            size="sm"
-            class="w-28 shrink-0 whitespace-nowrap"
-            :disabled="busy || !filePath"
-            @click="runClean"
-          >
-            <Eraser class="h-3.5 w-3.5" /> 开始分离
-          </UiButton>
-        </div>
-        <p class="text-xs leading-relaxed text-[var(--muted-foreground)]">
-          处理完成后会在同目录生成正常文件（<code class="text-[var(--foreground)]">.clean</code
-          >）和异常文件（<code class="text-[var(--foreground)]">.bad</code>），不会改动原文件。
-        </p>
+          {{ t.label }}
+        </button>
       </div>
-      <div v-if="cleanReport" class="mt-3 flex flex-wrap gap-2 text-xs">
-        <UiBadge tone="success">合法 {{ cleanReport.cleanLines.toLocaleString() }} 行</UiBadge>
-        <UiBadge :tone="cleanReport.badLines > 0 ? 'destructive' : 'neutral'">
-          坏行 {{ cleanReport.badLines.toLocaleString() }} 行
-        </UiBadge>
-      </div>
-    </section>
+    </div>
 
-    <section
-      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
-    >
-      <div>
-        <div
-          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
-        >
-          <div class="min-w-0">
-            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              清理文件头并统一换行
-            </h2>
-            <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
-              去除隐藏的 UTF-8 BOM，统一输出 LF 或 CRLF
-            </p>
-          </div>
-          <UiButton
-            size="sm"
-            class="w-28 shrink-0 whitespace-nowrap"
-            :disabled="busy || !filePath"
-            @click="runNormalize"
+    <div v-show="activeSubTab === 'clean'" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <section
+        class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+      >
+        <div>
+          <div
+            class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
           >
-            <FileSliders class="h-3.5 w-3.5" /> 执行转换
-          </UiButton>
-        </div>
-        <div class="flex flex-wrap items-center gap-3 text-xs">
-          <label class="inline-flex items-center gap-2">
-            <span class="text-[var(--muted-foreground)]">目标换行</span>
-            <select v-model="targetEol" class="ot-select">
-              <option value="LF">LF (\n)</option>
-              <option value="CRLF">CRLF (\r\n)</option>
-            </select>
-          </label>
-          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
-            <input v-model="stripBom" type="checkbox" class="accent-[var(--primary)]" />
-            <span>去除 UTF-8 BOM</span>
-          </label>
-        </div>
-      </div>
-      <div v-if="normalizeReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
-        已写出 {{ normalizeReport.totalLines.toLocaleString() }} 行（{{
-          formatBytes(normalizeReport.bytesWritten)
-        }}）
-      </div>
-    </section>
-
-    <section
-      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
-    >
-      <div>
-        <div
-          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
-        >
-          <div class="min-w-0">
-            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              大文件拆分
-            </h2>
-            <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
-              按指定行数拆成多个小文件，可自动带表头和 .chk
-            </p>
-          </div>
-          <UiButton
-            size="sm"
-            class="w-28 shrink-0 whitespace-nowrap"
-            :disabled="busy || !filePath"
-            @click="runSplit"
-          >
-            <Scissors class="h-3.5 w-3.5" /> 开始拆分
-          </UiButton>
-        </div>
-        <div class="flex flex-wrap items-center gap-3 text-xs">
-          <label class="inline-flex items-center gap-2">
-            <span class="text-[var(--muted-foreground)]">每片行数</span>
-            <input
-              v-model.number="splitMaxLines"
-              type="number"
-              min="1"
-              class="ot-input w-28 tabular"
-            />
-          </label>
-          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
-            <input v-model="splitPreserveHeader" type="checkbox" class="accent-[var(--primary)]" />
-            <span>保留表头</span>
-          </label>
-          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
-            <input v-model="splitGenChk" type="checkbox" class="accent-[var(--primary)]" />
-            <span>自动生成 .chk</span>
-          </label>
-        </div>
-      </div>
-      <div v-if="splitReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
-        已切分为 {{ splitReport.shardCount }} 个分片（总计
-        {{ splitReport.totalLines.toLocaleString() }} 行）
-      </div>
-    </section>
-
-    <section
-      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
-    >
-      <div>
-        <div
-          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
-        >
-          <div class="min-w-0">
-            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              多文件合并
-            </h2>
-            <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
-              按顺序合并多个文件，自动跳过重复表头并生成 .chk
-            </p>
-          </div>
-          <UiButton
-            size="sm"
-            class="w-28 shrink-0 whitespace-nowrap"
-            :disabled="busy"
-            @click="runMerge"
-          >
-            <Combine class="h-3.5 w-3.5" /> 选择合并
-          </UiButton>
-        </div>
-        <div class="flex flex-wrap items-center gap-3 text-xs">
-          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
-            <input v-model="mergeSkipHeaders" type="checkbox" class="accent-[var(--primary)]" />
-            <span>跳过后续文件表头</span>
-          </label>
-          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
-            <input v-model="mergeGenChk" type="checkbox" class="accent-[var(--primary)]" />
-            <span>合并后生成 .chk</span>
-          </label>
-        </div>
-      </div>
-      <div v-if="mergeReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
-        已合并 {{ mergeReport.inputCount }} 个文件 →
-        {{ mergeReport.totalLines.toLocaleString() }} 行
-      </div>
-    </section>
-
-    <section
-      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
-    >
-      <div>
-        <div
-          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
-        >
-          <div class="min-w-0">
-            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              文件编码转换（转为 UTF-8）
-            </h2>
-            <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
-              将 GBK / GB18030 / UTF-16 等旧编码安全转为 UTF-8
-            </p>
-          </div>
-          <UiButton
-            size="sm"
-            class="w-28 shrink-0 whitespace-nowrap"
-            :disabled="busy || !filePath"
-            @click="runTranscode"
-          >
-            <Languages class="h-3.5 w-3.5" /> 执行转码
-          </UiButton>
-        </div>
-        <div class="flex flex-wrap items-center gap-3 text-xs">
-          <label class="inline-flex items-center gap-2">
-            <span class="text-[var(--muted-foreground)]">源编码</span>
-            <select v-model="sourceEncoding" class="ot-select">
-              <option value="AUTO">自动探测</option>
-              <option value="GB18030">GB18030</option>
-              <option value="GBK">GBK</option>
-              <option value="UTF16_LE">UTF-16LE</option>
-              <option value="UTF16_BE">UTF-16BE</option>
-              <option value="WINDOWS1252">Windows-1252</option>
-            </select>
-          </label>
-          <UiButton size="sm" variant="ghost" :disabled="!filePath" @click="handleDetectEncoding">
-            探测编码
-          </UiButton>
-          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
-            <input v-model="transcodeGenChk" type="checkbox" class="accent-[var(--primary)]" />
-            <span>生成 .chk</span>
-          </label>
-        </div>
-      </div>
-      <div v-if="transcodeReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
-        {{ transcodeReport.detectedEncoding }} → UTF-8（{{
-          formatBytes(transcodeReport.bytesWritten)
-        }}）
-      </div>
-    </section>
-
-    <section
-      class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
-    >
-      <div>
-        <div
-          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
-        >
-          <div class="min-w-0">
-            <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-              .gz 压缩与解压
-            </h2>
-            <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
-              流式压缩或解压大体积 .gz 文件，支持同步生成 .chk
-            </p>
-          </div>
-          <div class="flex shrink-0 gap-1.5">
+            <div class="min-w-0">
+              <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+                分离正常行与异常行
+              </h2>
+              <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+                挑出乱码或错列行，分别保存为 .clean 与 .bad
+              </p>
+            </div>
             <UiButton
+              variant="primary"
               size="sm"
-              class="w-16 shrink-0 whitespace-nowrap"
+              class="w-28 shrink-0 whitespace-nowrap"
               :disabled="busy || !filePath"
-              @click="runGzip(false)"
+              @click="runClean"
             >
-              <FileArchive class="h-3.5 w-3.5" /> 压缩
-            </UiButton>
-            <UiButton
-              size="sm"
-              class="w-16 shrink-0 whitespace-nowrap"
-              :disabled="busy || !filePath"
-              @click="runGzip(true)"
-            >
-              解压
+              <Eraser class="h-3.5 w-3.5" /> 开始分离
             </UiButton>
           </div>
+          <p class="text-xs leading-relaxed text-[var(--muted-foreground)]">
+            处理完成后会在同目录生成正常文件（<code class="text-[var(--foreground)]">.clean</code
+            >）和异常文件（<code class="text-[var(--foreground)]">.bad</code>），不会改动原文件。
+          </p>
         </div>
-        <div class="flex flex-wrap items-center gap-3 text-xs">
-          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
-            <input v-model="gzipGenChk" type="checkbox" class="accent-[var(--primary)]" />
-            <span>输出后自动生成 .chk</span>
-          </label>
+        <div v-if="cleanReport" class="mt-3 flex flex-wrap gap-2 text-xs">
+          <UiBadge tone="success">合法 {{ cleanReport.cleanLines.toLocaleString() }} 行</UiBadge>
+          <UiBadge :tone="cleanReport.badLines > 0 ? 'destructive' : 'neutral'">
+            坏行 {{ cleanReport.badLines.toLocaleString() }} 行
+          </UiBadge>
         </div>
-      </div>
-      <div v-if="gzipTransformReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
-        {{ formatBytes(gzipTransformReport.inputBytes) }} →
-        {{ formatBytes(gzipTransformReport.outputBytes) }}
-      </div>
-    </section>
+      </section>
+
+      <section
+        class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+      >
+        <div>
+          <div
+            class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          >
+            <div class="min-w-0">
+              <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+                清理文件头并统一换行
+              </h2>
+              <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+                去除隐藏的 UTF-8 BOM，统一输出 LF 或 CRLF
+              </p>
+            </div>
+            <UiButton
+              size="sm"
+              class="w-28 shrink-0 whitespace-nowrap"
+              :disabled="busy || !filePath"
+              @click="runNormalize"
+            >
+              <FileSliders class="h-3.5 w-3.5" /> 执行转换
+            </UiButton>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <label class="inline-flex items-center gap-2">
+              <span class="text-[var(--muted-foreground)]">目标换行</span>
+              <select v-model="targetEol" class="ot-select">
+                <option value="LF">LF (\n)</option>
+                <option value="CRLF">CRLF (\r\n)</option>
+              </select>
+            </label>
+            <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+              <input v-model="stripBom" type="checkbox" class="accent-[var(--primary)]" />
+              <span>去除 UTF-8 BOM</span>
+            </label>
+          </div>
+        </div>
+        <div v-if="normalizeReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
+          已写出 {{ normalizeReport.totalLines.toLocaleString() }} 行（{{
+            formatBytes(normalizeReport.bytesWritten)
+          }}）
+        </div>
+      </section>
+    </div>
+
+    <div v-show="activeSubTab === 'split'" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <section
+        class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+      >
+        <div>
+          <div
+            class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          >
+            <div class="min-w-0">
+              <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+                大文件拆分
+              </h2>
+              <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+                按指定行数拆成多个小文件，可自动带表头和 .chk
+              </p>
+            </div>
+            <UiButton
+              size="sm"
+              class="w-28 shrink-0 whitespace-nowrap"
+              :disabled="busy || !filePath"
+              @click="runSplit"
+            >
+              <Scissors class="h-3.5 w-3.5" /> 开始拆分
+            </UiButton>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <label class="inline-flex items-center gap-2">
+              <span class="text-[var(--muted-foreground)]">每片行数</span>
+              <input
+                v-model.number="splitMaxLines"
+                type="number"
+                min="1"
+                class="ot-input w-28 tabular"
+              />
+            </label>
+            <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+              <input
+                v-model="splitPreserveHeader"
+                type="checkbox"
+                class="accent-[var(--primary)]"
+              />
+              <span>保留表头</span>
+            </label>
+            <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+              <input v-model="splitGenChk" type="checkbox" class="accent-[var(--primary)]" />
+              <span>自动生成 .chk</span>
+            </label>
+          </div>
+        </div>
+        <div v-if="splitReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
+          已切分为 {{ splitReport.shardCount }} 个分片（总计
+          {{ splitReport.totalLines.toLocaleString() }} 行）
+        </div>
+      </section>
+
+      <section
+        class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+      >
+        <div>
+          <div
+            class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          >
+            <div class="min-w-0">
+              <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+                多文件合并
+              </h2>
+              <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+                按顺序合并多个文件，自动跳过重复表头并生成 .chk
+              </p>
+            </div>
+            <UiButton
+              size="sm"
+              class="w-28 shrink-0 whitespace-nowrap"
+              :disabled="busy"
+              @click="runMerge"
+            >
+              <Combine class="h-3.5 w-3.5" /> 选择合并
+            </UiButton>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+              <input v-model="mergeSkipHeaders" type="checkbox" class="accent-[var(--primary)]" />
+              <span>跳过后续文件表头</span>
+            </label>
+            <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+              <input v-model="mergeGenChk" type="checkbox" class="accent-[var(--primary)]" />
+              <span>合并后生成 .chk</span>
+            </label>
+          </div>
+        </div>
+        <div v-if="mergeReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
+          已合并 {{ mergeReport.inputCount }} 个文件 →
+          {{ mergeReport.totalLines.toLocaleString() }} 行
+        </div>
+      </section>
+    </div>
+
+    <div v-show="activeSubTab === 'clean'" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <section
+        class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+      >
+        <div>
+          <div
+            class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          >
+            <div class="min-w-0">
+              <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+                文件编码转换（转为 UTF-8）
+              </h2>
+              <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+                将 GBK / GB18030 / UTF-16 等旧编码安全转为 UTF-8
+              </p>
+            </div>
+            <UiButton
+              size="sm"
+              class="w-28 shrink-0 whitespace-nowrap"
+              :disabled="busy || !filePath"
+              @click="runTranscode"
+            >
+              <Languages class="h-3.5 w-3.5" /> 执行转码
+            </UiButton>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <label class="inline-flex items-center gap-2">
+              <span class="text-[var(--muted-foreground)]">源编码</span>
+              <select v-model="sourceEncoding" class="ot-select">
+                <option value="AUTO">自动探测</option>
+                <option value="GB18030">GB18030</option>
+                <option value="GBK">GBK</option>
+                <option value="UTF16_LE">UTF-16LE</option>
+                <option value="UTF16_BE">UTF-16BE</option>
+                <option value="WINDOWS1252">Windows-1252</option>
+              </select>
+            </label>
+            <UiButton size="sm" variant="ghost" :disabled="!filePath" @click="handleDetectEncoding">
+              探测编码
+            </UiButton>
+            <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+              <input v-model="transcodeGenChk" type="checkbox" class="accent-[var(--primary)]" />
+              <span>生成 .chk</span>
+            </label>
+          </div>
+        </div>
+        <div v-if="transcodeReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
+          {{ transcodeReport.detectedEncoding }} → UTF-8（{{
+            formatBytes(transcodeReport.bytesWritten)
+          }}）
+        </div>
+      </section>
+
+      <section
+        class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+      >
+        <div>
+          <div
+            class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          >
+            <div class="min-w-0">
+              <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
+                .gz 压缩与解压
+              </h2>
+              <p class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]">
+                流式压缩或解压大体积 .gz 文件，支持同步生成 .chk
+              </p>
+            </div>
+            <div class="flex shrink-0 gap-1.5">
+              <UiButton
+                size="sm"
+                class="w-16 shrink-0 whitespace-nowrap"
+                :disabled="busy || !filePath"
+                @click="runGzip(false)"
+              >
+                <FileArchive class="h-3.5 w-3.5" /> 压缩
+              </UiButton>
+              <UiButton
+                size="sm"
+                class="w-16 shrink-0 whitespace-nowrap"
+                :disabled="busy || !filePath"
+                @click="runGzip(true)"
+              >
+                解压
+              </UiButton>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+              <input v-model="gzipGenChk" type="checkbox" class="accent-[var(--primary)]" />
+              <span>输出后自动生成 .chk</span>
+            </label>
+          </div>
+        </div>
+        <div v-if="gzipTransformReport" class="mt-3 font-mono text-[11px] text-[var(--success)]">
+          {{ formatBytes(gzipTransformReport.inputBytes) }} →
+          {{ formatBytes(gzipTransformReport.outputBytes) }}
+        </div>
+      </section>
+    </div>
 
     <!-- v0.3 新增：分隔符列数对齐、定长字段检测/对齐与互转、按列分组拆分 -->
     <TransformAlignTab
-      class="lg:col-span-2"
+      v-show="activeSubTab === 'align'"
       :file-path="filePath"
       :delimiter="delimiter"
       :busy="busy"
@@ -548,7 +586,7 @@ async function runMerge() {
 
     <!-- v0.3 新增：JSON/JSONL ↔ CSV 流式互转、无换行纯定长 .bin/.dat 互转与 Hex 预览 -->
     <FormatConvertTab
-      class="lg:col-span-2"
+      v-show="activeSubTab === 'format'"
       :file-path="filePath"
       :delimiter="delimiter"
       :busy="busy"
