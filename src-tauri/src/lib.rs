@@ -183,10 +183,14 @@ async fn cmd_reveal_in_folder(path: String) -> Result<(), String> {
             return Err(format!("目标路径不存在: {path}"));
         }
         #[cfg(target_os = "macos")]
-        let status = std::process::Command::new("open")
-            .arg("-R")
-            .arg(&target)
-            .status();
+        let status = if target.is_dir() {
+            std::process::Command::new("open").arg(&target).status()
+        } else {
+            std::process::Command::new("open")
+                .arg("-R")
+                .arg(&target)
+                .status()
+        };
 
         #[cfg(target_os = "windows")]
         let status = if target.is_dir() {
@@ -334,6 +338,7 @@ pub fn run() {
             app_log::cmd_get_diagnostic_summary,
             app_log::cmd_check_app_update,
             app_log::cmd_cleanup_local_data,
+            app_log::cmd_open_local_data_dir,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run OttoK");
