@@ -39,6 +39,7 @@ import type {
   PlatformChannelSummary,
   PlatformErrorDownloadReport,
   PlatformFileTemplateSummary,
+  PlatformLoginResult,
   PlatformSessionStatus,
   PlatformUploadReport,
   PlatformUploadRequest,
@@ -540,8 +541,8 @@ export async function platformLogin(
   baseUrl: string,
   username: string,
   password: string,
-): Promise<PlatformSessionStatus> {
-  return invoke<PlatformSessionStatus>('cmd_platform_login', { baseUrl, username, password })
+): Promise<PlatformLoginResult> {
+  return invoke<PlatformLoginResult>('cmd_platform_login', { baseUrl, username, password })
 }
 
 export async function platformLogout(): Promise<PlatformSessionStatus> {

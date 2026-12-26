@@ -1,4 +1,5 @@
 pub mod credentials;
+mod login_crypto;
 mod transfer;
 
 pub use transfer::convert_template_to_schema;
@@ -98,6 +99,19 @@ pub struct PlatformUploadReport {
     pub elapsed_ms: u64,
 }
 
+const TRUSTED_DEVICE_COOKIE_NAME: &str = "batch_console_trusted_device";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformLoginResult {
+    pub auth_status: String,
+    pub session: Option<PlatformSessionStatus>,
+    pub challenge_id: Option<String>,
+    pub username: Option<String>,
+    pub tenant_id: Option<String>,
+    pub must_change_password: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformErrorDownloadReport {
@@ -114,11 +128,19 @@ struct ActiveSession {
     client: Client,
 }
 
+struct PendingMfaChallenge {
+    base_url: String,
+    username: String,
+    challenge_id: String,
+    client: Client,
+}
+
 /// 可选的 OtterFlow 平台联动客户端（仅桌面端可用，默认未连接时不发起任何网络请求）。
 /// `batch_console_token` HttpOnly Cookie 仅驻留内存 CookieJar，退出或断开即毁。
 #[derive(Default, Clone)]
 pub struct PlatformClientState {
     session: Arc<Mutex<Option<ActiveSession>>>,
+    pending_mfa: Arc<Mutex<Option<PendingMfaChallenge>>>,
 }
 
 impl PlatformClientState {
@@ -143,21 +165,150 @@ impl PlatformClientState {
         raw_base_url: &str,
         username: &str,
         password: &str,
-    ) -> Result<PlatformSessionStatus, String> {
+    ) -> Result<PlatformLoginResult, String> {
         let base_url = normalize_base_url(raw_base_url)?;
+        let trimmed_user = username.trim();
         let client = Client::builder()
             .cookie_store(true)
+            .user_agent(desktop_user_agent())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(120))
             .build()
             .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))?;
 
+        // 1. 探测服务端是否启用登录载荷加密（GET /public-key 返回 404 则走明文）
+        let login_body = build_login_payload(&client, &base_url, trimmed_user, password)?;
+
+        // 2. 若系统钥匙串中存有该账号的可信设备令牌，则在登录请求上附带对应 Cookie
         let login_url = format!("{base_url}/api/console/auth/login");
+        let mut req = client.post(&login_url).json(&login_body);
+        let sent_trusted_device = if let Ok(Some(device_token)) =
+            credentials::load_trusted_device(&base_url, trimmed_user)
+        {
+            req = req.header(
+                reqwest::header::COOKIE,
+                format!("{TRUSTED_DEVICE_COOKIE_NAME}={device_token}"),
+            );
+            true
+        } else {
+            false
+        };
+        let resp = req
+            .send()
+            .map_err(|e| format_connect_error(&base_url, &e))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().unwrap_or_default();
+            return Err(format_login_error(status.as_u16(), &text, &base_url));
+        }
+
+        let login_json: Value = resp.json().map_err(|e| format!("解析登录响应失败: {e}"))?;
+        let login_data = unwrap_data(&login_json)?.clone();
+        let auth_status = login_data
+            .get("authStatus")
+            .and_then(Value::as_str)
+            .unwrap_or("AUTHENTICATED");
+        let must_change_password = login_data
+            .get("mustChangePassword")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        if auth_status.eq_ignore_ascii_case("MFA_REQUIRED") {
+            // 若携带了旧可信设备令牌仍被要求 MFA，说明设备令牌已过期或被吊销，清理旧条目
+            if sent_trusted_device {
+                let _ = credentials::delete_trusted_device(&base_url, trimmed_user);
+            }
+            let challenge_id = login_data
+                .get("challengeId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "平台要求 MFA 二步验证，但未返回有效的 challengeId".to_string())?
+                .to_string();
+            let resp_user = login_data
+                .get("username")
+                .and_then(Value::as_str)
+                .unwrap_or(trimmed_user)
+                .to_string();
+            let resp_tenant = login_data
+                .get("tenantId")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            let mut mfa_guard = self
+                .pending_mfa
+                .lock()
+                .map_err(|_| "MFA 状态锁异常".to_string())?;
+            *mfa_guard = Some(PendingMfaChallenge {
+                base_url,
+                username: resp_user.clone(),
+                challenge_id: challenge_id.clone(),
+                client,
+            });
+            return Ok(PlatformLoginResult {
+                auth_status: "MFA_REQUIRED".to_string(),
+                session: None,
+                challenge_id: Some(challenge_id),
+                username: Some(resp_user),
+                tenant_id: resp_tenant,
+                must_change_password,
+            });
+        }
+
+        if !auth_status.eq_ignore_ascii_case("AUTHENTICATED") {
+            return Err(format_non_authenticated_status(auth_status));
+        }
+
+        self.clear_pending_mfa();
+        let status = self.finalize_authenticated_session(base_url, trimmed_user, client)?;
+        Ok(PlatformLoginResult {
+            auth_status: "AUTHENTICATED".to_string(),
+            session: Some(status),
+            challenge_id: None,
+            username: None,
+            tenant_id: None,
+            must_change_password,
+        })
+    }
+
+    /// 完成 TOTP 动态码 / 恢复码二步验证，按需将服务端签发的可信设备 Cookie 存入系统钥匙串。
+    pub fn verify_mfa(
+        &self,
+        challenge_id: &str,
+        code: &str,
+        trust_device: bool,
+    ) -> Result<PlatformLoginResult, String> {
+        let trimmed_code = code.trim();
+        if trimmed_code.len() < 6 || trimmed_code.len() > 32 {
+            return Err("请输入 6 位动态验证码或一次性恢复码".to_string());
+        }
+        let pending = {
+            let guard = self
+                .pending_mfa
+                .lock()
+                .map_err(|_| "MFA 状态锁异常".to_string())?;
+            let item = guard
+                .as_ref()
+                .ok_or_else(|| "二步验证会话已失效，请重新输入账号密码登录".to_string())?;
+            if item.challenge_id != challenge_id.trim() {
+                return Err("二步验证 challengeId 不匹配，请重新登录".to_string());
+            }
+            (
+                item.base_url.clone(),
+                item.username.clone(),
+                item.challenge_id.clone(),
+                item.client.clone(),
+            )
+        };
+        let (base_url, username, cid, client) = pending;
+        let verify_url = format!("{base_url}/api/console/auth/mfa/verify");
         let resp = client
-            .post(&login_url)
+            .post(&verify_url)
             .json(&serde_json::json!({
-                "username": username.trim(),
-                "password": password,
+                "challengeId": cid,
+                "code": trimmed_code,
+                "trustDevice": trust_device,
+                "deviceName": desktop_device_name(),
             }))
             .send()
             .map_err(|e| format_connect_error(&base_url, &e))?;
@@ -168,7 +319,54 @@ impl PlatformClientState {
             return Err(format_login_error(status.as_u16(), &text, &base_url));
         }
 
-        // 拉取当前用户画像（租户与角色）
+        // 若用户勾选了「信任此设备」且后端下发了可信设备 Cookie，将其安全存入系统钥匙串；否则清理旧令牌
+        if trust_device {
+            if let Some(token) =
+                extract_set_cookie_value(resp.headers(), TRUSTED_DEVICE_COOKIE_NAME)
+            {
+                let _ = credentials::save_trusted_device(&base_url, &username, &token);
+            }
+        } else {
+            let _ = credentials::delete_trusted_device(&base_url, &username);
+        }
+
+        let verify_json: Value = resp
+            .json()
+            .map_err(|e| format!("解析二步验证响应失败: {e}"))?;
+        let verify_data = unwrap_data(&verify_json)?.clone();
+        let must_change_password = verify_data
+            .get("mustChangePassword")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        self.clear_pending_mfa();
+        let status = self.finalize_authenticated_session(base_url, &username, client)?;
+        Ok(PlatformLoginResult {
+            auth_status: "AUTHENTICATED".to_string(),
+            session: Some(status),
+            challenge_id: None,
+            username: None,
+            tenant_id: None,
+            must_change_password,
+        })
+    }
+
+    pub fn cancel_mfa(&self) {
+        self.clear_pending_mfa();
+    }
+
+    fn clear_pending_mfa(&self) {
+        if let Ok(mut guard) = self.pending_mfa.lock() {
+            *guard = None;
+        }
+    }
+
+    fn finalize_authenticated_session(
+        &self,
+        base_url: String,
+        fallback_user: &str,
+        client: Client,
+    ) -> Result<PlatformSessionStatus, String> {
         let me_url = format!("{base_url}/api/console/auth/me");
         let me_resp = client
             .get(&me_url)
@@ -184,7 +382,7 @@ impl PlatformClientState {
         let profile_user = data
             .get("username")
             .and_then(Value::as_str)
-            .unwrap_or(username)
+            .unwrap_or(fallback_user)
             .to_string();
         let tenant_id = data
             .get("tenantId")
@@ -225,6 +423,7 @@ impl PlatformClientState {
     }
 
     pub fn logout(&self) -> Result<PlatformSessionStatus, String> {
+        self.clear_pending_mfa();
         let taken = {
             let mut guard = self
                 .session
@@ -583,6 +782,99 @@ fn unwrap_data(json: &Value) -> Result<&Value, String> {
     Ok(json.get("data").unwrap_or(json))
 }
 
+fn desktop_user_agent() -> String {
+    format!("OttoK-Desktop/{}", std::env::consts::OS)
+}
+
+fn desktop_device_name() -> String {
+    let os_label = match std::env::consts::OS {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        other => other,
+    };
+    format!("OttoK Desktop ({os_label})")
+}
+
+/// 探测 `/api/console/auth/public-key`：
+/// - 服务端关闭加密（返回 404 或无公钥）→ 走明文 JSON；
+/// - 服务端开启加密（返回 PEM 公钥）→ 使用 RSA-OAEP-SHA256 + AES-256-GCM 混合加密。
+fn build_login_payload(
+    client: &Client,
+    base_url: &str,
+    username: &str,
+    password: &str,
+) -> Result<Value, String> {
+    let pub_key_url = format!("{base_url}/api/console/auth/public-key");
+    if let Ok(resp) = client
+        .get(&pub_key_url)
+        .timeout(Duration::from_secs(5))
+        .send()
+    {
+        if resp.status().is_success() {
+            if let Ok(body) = resp.json::<Value>() {
+                if let Ok(data) = unwrap_data(&body) {
+                    if let Some(pem) = data
+                        .get("publicKeyPem")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        return login_crypto::encrypt_login_payload(pem, username, password);
+                    }
+                }
+            }
+        }
+    }
+    Ok(serde_json::json!({
+        "username": username,
+        "password": password,
+    }))
+}
+
+fn extract_set_cookie_value(
+    headers: &reqwest::header::HeaderMap,
+    cookie_name: &str,
+) -> Option<String> {
+    let prefix = format!("{cookie_name}=");
+    for val in headers.get_all(reqwest::header::SET_COOKIE) {
+        let Ok(raw) = val.to_str() else {
+            continue;
+        };
+        let mut parts = raw.split(';');
+        let first = parts.next()?.trim();
+        let Some(token) = first.strip_prefix(&prefix) else {
+            continue;
+        };
+        let is_cleared = parts.any(|p| p.trim().eq_ignore_ascii_case("max-age=0"));
+        let trimmed = token.trim();
+        if !is_cleared && !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
+fn format_non_authenticated_status(auth_status: &str) -> String {
+    match auth_status.to_ascii_uppercase().as_str() {
+        "MFA_ENROLLMENT_REQUIRED" => {
+            "平台安全策略要求该账号先绑定身份验证器（TOTP），请先在浏览器打开 OtterFlow 控制台完成初次绑定后再连接"
+                .to_string()
+        }
+        "PASSWORD_CHANGE_REQUIRED" => {
+            "该账号需先修改密码后方可登录，请先在浏览器打开 OtterFlow 控制台完成改密后再连接"
+                .to_string()
+        }
+        "STEP_UP_REQUIRED" => {
+            "当前会话需要完成高强度二次认证，请先在浏览器打开 OtterFlow 控制台完成验证后再连接"
+                .to_string()
+        }
+        other => format!(
+            "当前账号尚未完成平台认证（状态: {other}），请先在浏览器打开 OtterFlow 控制台完成验证后再连接"
+        ),
+    }
+}
+
 fn format_login_error(status_code: u16, body: &str, base_url: &str) -> String {
     if let Ok(json) = serde_json::from_str::<Value>(body) {
         let code = json.get("code").and_then(Value::as_str).unwrap_or_default();
@@ -600,12 +892,33 @@ fn format_login_error(status_code: u16, body: &str, base_url: &str) -> String {
         if msg == "error.auth.invalid_credentials" {
             return "账号或密码错误，请核对后重试".to_string();
         }
+        if msg == "error.auth.totp_code_replayed" {
+            return "该动态验证码刚刚已被使用，请等待验证器刷新下一个 6 位码后重试".to_string();
+        }
+        if msg == "error.auth.totp_code_invalid"
+            || msg.contains("mfa_code_invalid")
+            || msg.contains("totp_invalid")
+        {
+            return "验证码或恢复码无效，请核对后重试".to_string();
+        }
+        if msg == "error.auth.mfa_challenge_expired"
+            || msg.contains("challenge_expired")
+            || msg.contains("challenge_invalid")
+        {
+            return "二步验证已过期，请返回重新输入账号密码".to_string();
+        }
+        if msg == "error.auth.totp_disabled" {
+            return "当前平台已关闭 TOTP 验证功能，请返回重新登录".to_string();
+        }
+        if msg.contains("encryption_required") || msg.contains("encryption_failed") {
+            return "平台要求加密登录载荷，但公钥校验失败，请刷新重试".to_string();
+        }
     }
     if status_code == 429 {
         return "登录尝试过于频繁，已触发平台限流，请 1 分钟后再试".to_string();
     }
     let fallback = match status_code {
-        401 | 403 => "账号或密码错误，请核对后重试".to_string(),
+        401 | 403 => "账号、密码或验证码错误，请核对后重试".to_string(),
         404 => format!("未找到登录接口（{base_url}），请确认填写的是平台后端地址"),
         code => format!("登录失败（HTTP {code}）"),
     };
@@ -709,5 +1022,56 @@ mod tests {
             "http://localhost:18080",
         );
         assert_eq!(cred_err, "账号或密码错误，请核对后重试");
+
+        let replayed = format_login_error(
+            401,
+            r#"{"code":"UNAUTHORIZED","message":"error.auth.totp_code_replayed"}"#,
+            "http://localhost:18080",
+        );
+        assert!(replayed.contains("刚刚已被使用"));
+
+        let bad_totp = format_login_error(
+            401,
+            r#"{"code":"UNAUTHORIZED","message":"error.auth.totp_code_invalid"}"#,
+            "http://localhost:18080",
+        );
+        assert!(bad_totp.contains("验证码或恢复码无效"));
+
+        let expired = format_login_error(
+            401,
+            r#"{"code":"UNAUTHORIZED","message":"error.auth.mfa_challenge_expired"}"#,
+            "http://localhost:18080",
+        );
+        assert!(expired.contains("二步验证已过期"));
+    }
+
+    #[test]
+    fn extracts_trusted_device_cookie_and_formats_auth_statuses() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.append(
+            reqwest::header::SET_COOKIE,
+            reqwest::header::HeaderValue::from_static(
+                "batch_console_trusted_device=tok_abc123; Path=/api/console/auth; HttpOnly; SameSite=Lax; Max-Age=2592000",
+            ),
+        );
+        assert_eq!(
+            extract_set_cookie_value(&headers, TRUSTED_DEVICE_COOKIE_NAME).as_deref(),
+            Some("tok_abc123")
+        );
+
+        let mut cleared = reqwest::header::HeaderMap::new();
+        cleared.append(
+            reqwest::header::SET_COOKIE,
+            reqwest::header::HeaderValue::from_static(
+                "batch_console_trusted_device=; Path=/api/console/auth; Max-Age=0",
+            ),
+        );
+        assert!(extract_set_cookie_value(&cleared, TRUSTED_DEVICE_COOKIE_NAME).is_none());
+
+        assert!(
+            format_non_authenticated_status("MFA_ENROLLMENT_REQUIRED").contains("绑定身份验证器")
+        );
+        assert!(format_non_authenticated_status("PASSWORD_CHANGE_REQUIRED").contains("修改密码"));
+        assert!(format_non_authenticated_status("STEP_UP_REQUIRED").contains("高强度二次认证"));
     }
 }
