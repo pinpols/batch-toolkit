@@ -2,6 +2,7 @@ mod app_log;
 mod cli_installer;
 mod deep_link;
 mod history;
+mod macos_menu;
 mod ops_commands;
 mod platform_client;
 mod task_guard;
@@ -852,6 +853,10 @@ pub fn run() {
         .manage(app_logger)
         .manage(PlatformClientState::default())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            macos_menu::install_macos_menu(app)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             cmd_sniff_file,
             cmd_inspect_file,

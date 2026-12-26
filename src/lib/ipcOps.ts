@@ -1,3 +1,5 @@
+import { listen } from '@tauri-apps/api/event'
+
 import { Channel, invoke } from '@/lib/ipc'
 
 import type {
@@ -247,4 +249,12 @@ export async function getDiagnosticSummary(): Promise<DiagnosticSummary> {
 
 export async function checkAppUpdate(endpoint?: string): Promise<AppUpdateCheckResult> {
   return invoke<AppUpdateCheckResult>('cmd_check_app_update', { endpoint: endpoint ?? null })
+}
+
+export async function listenMenuAction(handlers: Record<string, () => void>): Promise<() => void> {
+  try {
+    return await listen<string>('ottok://menu-action', (event) => handlers[event.payload]?.())
+  } catch {
+    return () => {}
+  }
 }
