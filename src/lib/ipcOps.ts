@@ -23,6 +23,7 @@ import type {
   HexDumpReport,
   JsonToCsvOptions,
   JsonToCsvReport,
+  LocalDataCleanupReport,
   LogAnalyzeOptions,
   LogAnalyzeReport,
   LogTimeSliceOptions,
@@ -249,6 +250,10 @@ export async function getDiagnosticSummary(): Promise<DiagnosticSummary> {
 
 export async function checkAppUpdate(endpoint?: string): Promise<AppUpdateCheckResult> {
   return invoke<AppUpdateCheckResult>('cmd_check_app_update', { endpoint: endpoint ?? null })
+}
+
+export async function cleanupLocalData(alsoUninstallCli: boolean): Promise<LocalDataCleanupReport> {
+  return invoke<LocalDataCleanupReport>('cmd_cleanup_local_data', { alsoUninstallCli })
 }
 
 export async function listenMenuAction(handlers: Record<string, () => void>): Promise<() => void> {
