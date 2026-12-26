@@ -1,6 +1,8 @@
+mod app_log;
 mod cli_installer;
 mod deep_link;
 mod history;
+mod macos_menu;
 mod ops_commands;
 mod platform_client;
 mod task_guard;
@@ -226,6 +228,8 @@ async fn cmd_clean_file(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<CleanFileReport, String> {
+    ops_commands::reject_same_source_and_output(&path, &clean_path)?;
+    ops_commands::reject_same_source_and_output(&path, &bad_path)?;
     let clean_out = clean_path.clone();
     let bad_out = bad_path.clone();
     registry
@@ -256,6 +260,7 @@ async fn cmd_normalize_file(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<NormalizeReport, String> {
+    ops_commands::reject_same_source_and_output(&path, &options.output_path)?;
     let out = options.output_path.clone();
     registry
         .run_guarded(&task_id, &[out.as_str()], move |cancel| {
@@ -334,6 +339,7 @@ async fn cmd_mask_file(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<MaskReport, String> {
+    ops_commands::reject_same_source_and_output(&path, &options.output_path)?;
     let out = options.output_path.clone();
     registry
         .run_guarded(&task_id, &[out.as_str()], move |cancel| {
@@ -382,6 +388,7 @@ async fn cmd_transcode_file(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<TranscodeReport, String> {
+    ops_commands::reject_same_source_and_output(&path, &options.output_path)?;
     let out = options.output_path.clone();
     registry
         .run_guarded(&task_id, &[out.as_str()], move |cancel| {
@@ -418,6 +425,7 @@ async fn cmd_compress_gzip(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<GzipTransformReport, String> {
+    ops_commands::reject_same_source_and_output(&path, &output_path)?;
     let out = output_path.clone();
     registry
         .run_guarded(&task_id, &[out.as_str()], move |cancel| {
@@ -443,6 +451,7 @@ async fn cmd_decompress_gzip(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<GzipTransformReport, String> {
+    ops_commands::reject_same_source_and_output(&path, &output_path)?;
     let out = output_path.clone();
     registry
         .run_guarded(&task_id, &[out.as_str()], move |cancel| {
@@ -829,14 +838,25 @@ fn cmd_set_window_theme(window: tauri::WebviewWindow, mode: String) -> Result<()
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let app_logger = app_log::AppLogger::default();
+    app_logger.log(
+        "info",
+        "startup",
+        &format!("OttoK v{} started", env!("CARGO_PKG_VERSION")),
+    );
     tauri::Builder::default()
         .manage(TaskRegistry::default())
         .manage(SparseIndexCache::default())
         .manage(InitialLaunchFile::from_env_args())
         .manage(InitialDeepLink::from_env_args())
         .manage(LocalHistoryStore::default())
+        .manage(app_logger)
         .manage(PlatformClientState::default())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            macos_menu::install_macos_menu(app)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             cmd_sniff_file,
             cmd_inspect_file,
@@ -898,10 +918,14 @@ pub fn run() {
             ops_commands::cmd_rename_preview,
             ops_commands::cmd_rename_execute,
             ops_commands::cmd_rename_undo,
+            ops_commands::cmd_rename_last_journal,
             ops_commands::cmd_json_to_csv,
             ops_commands::cmd_csv_to_json,
             ops_commands::cmd_bin_fixed_convert,
             ops_commands::cmd_preview_hex,
+            app_log::cmd_log_frontend_event,
+            app_log::cmd_get_diagnostic_summary,
+            app_log::cmd_check_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run OttoK");

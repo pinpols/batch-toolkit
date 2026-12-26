@@ -1,6 +1,9 @@
+import { listen } from '@tauri-apps/api/event'
+
 import { Channel, invoke } from '@/lib/ipc'
 
 import type {
+  AppUpdateCheckResult,
   BatchRenameExecuteReport,
   BatchRenameOptions,
   BatchRenamePreviewReport,
@@ -12,6 +15,7 @@ import type {
   CsvToJsonReport,
   DelimitedAlignOptions,
   DelimitedAlignReport,
+  DiagnosticSummary,
   FixedConvertOptions,
   FixedConvertReport,
   FixedWidthOptions,
@@ -167,6 +171,10 @@ export async function undoBatchRename(
   return invoke<BatchRenameExecuteReport>('cmd_rename_undo', { journal })
 }
 
+export async function getLastRenameJournal(): Promise<RenameJournalEntry[]> {
+  return invoke<RenameJournalEntry[]>('cmd_rename_last_journal')
+}
+
 export async function jsonToCsv(
   taskId: string,
   sourcePath: string,
@@ -221,4 +229,32 @@ export async function previewHexDump(
   maxBytes = 256,
 ): Promise<HexDumpReport> {
   return invoke<HexDumpReport>('cmd_preview_hex', { path, startOffset, maxBytes })
+}
+
+export async function logFrontendEvent(
+  level: 'info' | 'warn' | 'error',
+  scope: string,
+  message: string,
+): Promise<void> {
+  try {
+    await invoke<void>('cmd_log_frontend_event', { level, scope, message })
+  } catch {
+    // 非 Tauri 预览环境静默跳过
+  }
+}
+
+export async function getDiagnosticSummary(): Promise<DiagnosticSummary> {
+  return invoke<DiagnosticSummary>('cmd_get_diagnostic_summary')
+}
+
+export async function checkAppUpdate(endpoint?: string): Promise<AppUpdateCheckResult> {
+  return invoke<AppUpdateCheckResult>('cmd_check_app_update', { endpoint: endpoint ?? null })
+}
+
+export async function listenMenuAction(handlers: Record<string, () => void>): Promise<() => void> {
+  try {
+    return await listen<string>('ottok://menu-action', (event) => handlers[event.payload]?.())
+  } catch {
+    return () => {}
+  }
 }
