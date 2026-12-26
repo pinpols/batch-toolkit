@@ -1,11 +1,12 @@
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
 use crate::atomic::AtomicOutputFile;
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{count_delimited_fields, FileInspectOptions, InspectError};
 use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
@@ -170,13 +171,7 @@ where
         if total_lines.is_multiple_of(256) && is_cancelled(cancel) {
             return Err(InspectError::Cancelled);
         }
-        buf.clear();
-        let n = reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|source| InspectError::Io {
-                path: path.display().to_string(),
-                source,
-            })?;
+        let n = read_line_bounded(&mut reader, &mut buf, DEFAULT_MAX_LINE_BYTES, path, cancel)?;
         if n == 0 {
             break;
         }
@@ -303,13 +298,7 @@ where
         if total_lines.is_multiple_of(256) && is_cancelled(cancel) {
             return Err(InspectError::Cancelled);
         }
-        buf.clear();
-        let n = reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|source| InspectError::Io {
-                path: path.display().to_string(),
-                source,
-            })?;
+        let n = read_line_bounded(&mut reader, &mut buf, DEFAULT_MAX_LINE_BYTES, path, cancel)?;
         if n == 0 {
             break;
         }
@@ -405,20 +394,15 @@ where
     let mut header_bytes: Option<Vec<u8>> = None;
 
     let mut shards: Vec<SplitShardInfo> = Vec::new();
-    let mut current_shard: Option<(PathBuf, BufWriter<File>, u64, u64)> = None;
+    let mut current_shard: Option<(PathBuf, AtomicOutputFile, u64, u64)> = None;
     let mut shard_index: usize = 0;
 
     loop {
         if total_lines.is_multiple_of(256) && is_cancelled(cancel) {
             return Err(SidecarError::Inspect(InspectError::Cancelled));
         }
-        buf.clear();
-        let n = reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|source| InspectError::Io {
-                path: path.display().to_string(),
-                source,
-            })?;
+        let n = read_line_bounded(&mut reader, &mut buf, DEFAULT_MAX_LINE_BYTES, path, cancel)
+            .map_err(SidecarError::Inspect)?;
         if n == 0 {
             break;
         }
@@ -442,12 +426,11 @@ where
         };
 
         if need_rotate {
-            if let Some((shard_path, mut writer, lines, bytes)) = current_shard.take() {
-                writer.flush().map_err(|source| SidecarError::Io {
+            if let Some((shard_path, atomic, lines, bytes)) = current_shard.take() {
+                atomic.commit().map_err(|source| SidecarError::Io {
                     path: shard_path.display().to_string(),
                     source,
                 })?;
-                drop(writer);
                 let chk_path = if options.generate_chk {
                     let (p, _) = generate_chk_file(&shard_path, None)?;
                     Some(p.display().to_string())
@@ -463,16 +446,19 @@ where
             }
             shard_index += 1;
             let shard_path = out_dir.join(format!("{stem}.part{shard_index:04}{ext}"));
-            let mut writer = BufWriter::with_capacity(
-                256 * 1024,
-                File::create(&shard_path).map_err(|source| SidecarError::Io {
+            ensure_distinct_io_paths(&[path], &[&shard_path]).map_err(SidecarError::Inspect)?;
+            let mut atomic =
+                AtomicOutputFile::create(&shard_path).map_err(|source| SidecarError::Io {
                     path: shard_path.display().to_string(),
                     source,
-                })?,
-            );
+                })?;
             let mut init_lines = 0u64;
             let mut init_bytes = 0u64;
             if let Some(ref hdr) = header_bytes {
+                let writer = atomic.writer_mut().map_err(|source| SidecarError::Io {
+                    path: shard_path.display().to_string(),
+                    source,
+                })?;
                 writer.write_all(hdr).map_err(|source| SidecarError::Io {
                     path: shard_path.display().to_string(),
                     source,
@@ -480,11 +466,15 @@ where
                 init_lines += 1;
                 init_bytes += hdr.len() as u64;
             }
-            current_shard = Some((shard_path, writer, init_lines, init_bytes));
+            current_shard = Some((shard_path, atomic, init_lines, init_bytes));
         }
 
-        if let Some((ref shard_path, ref mut writer, ref mut lines, ref mut bytes)) = current_shard
+        if let Some((ref shard_path, ref mut atomic, ref mut lines, ref mut bytes)) = current_shard
         {
+            let writer = atomic.writer_mut().map_err(|source| SidecarError::Io {
+                path: shard_path.display().to_string(),
+                source,
+            })?;
             writer.write_all(&buf).map_err(|source| SidecarError::Io {
                 path: shard_path.display().to_string(),
                 source,
@@ -496,12 +486,11 @@ where
         emitter.maybe_emit(bytes_read, total_lines);
     }
 
-    if let Some((shard_path, mut writer, lines, bytes)) = current_shard.take() {
-        writer.flush().map_err(|source| SidecarError::Io {
+    if let Some((shard_path, atomic, lines, bytes)) = current_shard.take() {
+        atomic.commit().map_err(|source| SidecarError::Io {
             path: shard_path.display().to_string(),
             source,
         })?;
-        drop(writer);
         let chk_path = if options.generate_chk {
             let (p, _) = generate_chk_file(&shard_path, None)?;
             Some(p.display().to_string())
@@ -584,13 +573,14 @@ where
             if total_lines.is_multiple_of(256) && is_cancelled(cancel) {
                 return Err(SidecarError::Inspect(InspectError::Cancelled));
             }
-            buf.clear();
-            let n = reader
-                .read_until(b'\n', &mut buf)
-                .map_err(|source| SidecarError::Io {
-                    path: input.clone(),
-                    source,
-                })?;
+            let n = read_line_bounded(
+                &mut reader,
+                &mut buf,
+                DEFAULT_MAX_LINE_BYTES,
+                Path::new(input),
+                cancel,
+            )
+            .map_err(SidecarError::Inspect)?;
             if n == 0 {
                 break;
             }
@@ -727,5 +717,34 @@ mod tests {
             fs::read_to_string(&merged).unwrap(),
             fs::read_to_string(&src).unwrap()
         );
+    }
+
+    #[test]
+    fn split_rejects_shard_path_colliding_with_source_via_hardlink() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("raw.csv");
+        let original = "id,amt\n1,10\n2,20\n3,30\n";
+        fs::write(&src, original).unwrap();
+
+        let shard_dir = dir.path().join("out");
+        fs::create_dir_all(&shard_dir).unwrap();
+        let colliding_shard = shard_dir.join("raw.part0001.csv");
+        if fs::hard_link(&src, &colliding_shard).is_ok() {
+            let err = split_file_with_progress(
+                &src,
+                &SplitOptions {
+                    output_dir: shard_dir.display().to_string(),
+                    max_lines: Some(2),
+                    max_bytes: None,
+                    preserve_header: false,
+                    generate_chk: false,
+                },
+                None,
+                |_| {},
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("同一文件"));
+            assert_eq!(fs::read_to_string(&src).unwrap(), original);
+        }
     }
 }

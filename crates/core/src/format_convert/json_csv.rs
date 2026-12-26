@@ -8,6 +8,7 @@ use std::time::Instant;
 use serde_json::{Map, Value};
 
 use crate::atomic::AtomicOutputFile;
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{split_delimited_fields, write_delimited_field, InspectError};
 use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
@@ -412,13 +413,13 @@ where
             if is_cancelled(cancel) {
                 return Err(InspectError::Cancelled);
             }
-            raw.clear();
-            let n = reader
-                .read_until(b'\n', &mut raw)
-                .map_err(|source| InspectError::Io {
-                    path: source_path.display().to_string(),
-                    source,
-                })?;
+            let n = read_line_bounded(
+                &mut reader,
+                &mut raw,
+                DEFAULT_MAX_LINE_BYTES,
+                source_path,
+                cancel,
+            )?;
             if n == 0 {
                 break;
             }

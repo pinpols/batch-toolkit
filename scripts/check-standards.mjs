@@ -95,7 +95,18 @@ function checkRustCoreStandards() {
     { re: /\bunimplemented!\s*\(/, label: 'unimplemented!()' },
   ]
 
+  // 禁止业务模块绕过 AtomicOutputFile / path_guard 直接裸写文件，或绕过 bounded_read 无界 read_until
+  const rawWriteAllowedFiles = new Set([
+    'crates/core/src/atomic.rs',
+    'crates/core/src/reconcile/partition.rs', // 仅内部临时分桶文件
+  ])
+  const rawReadUntilAllowedFiles = new Set([
+    'crates/core/src/bounded_read.rs',
+    'crates/core/src/sample.rs', // 小窗口预览
+  ])
+
   for (const file of files) {
+    const relPath = rel(file).replaceAll('\\', '/')
     const content = readFileSync(file, 'utf8')
     const lines = content.split('\n')
     for (let idx = 0; idx < lines.length; idx += 1) {
@@ -110,9 +121,19 @@ function checkRustCoreStandards() {
       for (const { re, label } of forbiddenProdPatterns) {
         if (re.test(line)) {
           violations.push(
-            `[rust:safety] ${rel(file)}:${idx + 1} 生产代码禁止使用 ${label}，请改用结构化 Result 错误返回`,
+            `[rust:safety] ${relPath}:${idx + 1} 生产代码禁止使用 ${label}，请改用结构化 Result 错误返回`,
           )
         }
+      }
+      if (!rawWriteAllowedFiles.has(relPath) && /\b(File::create|fs::write)\s*\(/.test(line)) {
+        violations.push(
+          `[rust:io-safety] ${relPath}:${idx + 1} 业务模块禁止直接调用 File::create / fs::write，请改用 ensure_distinct_io_paths + AtomicOutputFile`,
+        )
+      }
+      if (!rawReadUntilAllowedFiles.has(relPath) && /\.read_until\s*\(/.test(line)) {
+        violations.push(
+          `[rust:bounded-read] ${relPath}:${idx + 1} 业务流式扫描禁止直接调用无界 .read_until()，请改用 crate::bounded_read::read_line_bounded`,
+        )
       }
     }
   }

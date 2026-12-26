@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use crate::atomic::AtomicOutputFile;
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::InspectError;
 use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
@@ -31,7 +32,7 @@ fn seek_next_timestamped_line(
 
     // 若不是从文件头开始，先丢弃当前残缺行
     if offset > 0 {
-        let skipped = reader.read_until(b'\n', &mut buf)?;
+        let skipped = reader.read_until(b'\n', &mut buf)?; // standards-allow: binary-search seek probe
         if skipped == 0 {
             return Ok(None);
         }
@@ -41,7 +42,7 @@ fn seek_next_timestamped_line(
     // 最多向前探查 512 行以跳过多行异常堆栈
     for _ in 0..512 {
         buf.clear();
-        let n = reader.read_until(b'\n', &mut buf)?;
+        let n = reader.read_until(b'\n', &mut buf)?; // standards-allow: binary-search seek probe
         if n == 0 {
             return Ok(None);
         }
@@ -94,12 +95,12 @@ fn binary_search_time_offset(
     let mut pos = lo;
     let mut buf = Vec::with_capacity(4096);
     if lo > 0 {
-        let skipped = reader.read_until(b'\n', &mut buf)?;
+        let skipped = reader.read_until(b'\n', &mut buf)?; // standards-allow: binary-search seek probe
         pos += skipped as u64;
     }
     while pos < best {
         buf.clear();
-        let n = reader.read_until(b'\n', &mut buf)?;
+        let n = reader.read_until(b'\n', &mut buf)?; // standards-allow: binary-search seek probe
         if n == 0 {
             break;
         }
@@ -200,13 +201,13 @@ where
             if is_cancelled(cancel) {
                 return Err(InspectError::Cancelled);
             }
-            raw.clear();
-            let n = reader
-                .read_until(b'\n', &mut raw)
-                .map_err(|source| InspectError::Io {
-                    path: source_path.display().to_string(),
-                    source,
-                })?;
+            let n = read_line_bounded(
+                &mut reader,
+                &mut raw,
+                DEFAULT_MAX_LINE_BYTES,
+                source_path,
+                cancel,
+            )?;
             if n == 0 {
                 break;
             }
@@ -362,13 +363,13 @@ where
             if is_cancelled(cancel) {
                 return Err(InspectError::Cancelled);
             }
-            raw.clear();
-            let n = reader
-                .read_until(b'\n', &mut raw)
-                .map_err(|source| InspectError::Io {
-                    path: source_path.display().to_string(),
-                    source,
-                })?;
+            let n = read_line_bounded(
+                &mut reader,
+                &mut raw,
+                DEFAULT_MAX_LINE_BYTES,
+                source_path,
+                cancel,
+            )?;
             if n == 0 {
                 break;
             }

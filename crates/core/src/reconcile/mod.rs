@@ -277,6 +277,23 @@ where
             max_diffs,
             &mut diffs,
         );
+        // 双侧统一内存预算：若右侧去重集合或挂起记录导致超限（如左 2 行右 50 万行），立即释放并切换外排分桶
+        if matcher.estimated_bytes > DEFAULT_IN_MEMORY_BYTE_BUDGET
+            || (right_records as usize) > max_keys
+        {
+            drop(matcher);
+            drop(right_reader);
+            drop(left_reader);
+            return reconcile_partitioned_external(
+                left_path,
+                right_path,
+                options,
+                tolerance_scaled,
+                max_diffs,
+                cancel,
+                &mut emitter,
+            );
+        }
         emitter.maybe_emit(bytes_processed, left_line + right_line);
     }
 
@@ -287,7 +304,7 @@ where
         mismatch_count,
         duplicate_left_keys,
         duplicate_right_keys,
-    ) = matcher.finalize(max_diffs, &mut diffs);
+    ) = matcher.finalize(tolerance_scaled, max_diffs, &mut diffs);
 
     let exported_path = export_diffs_csv(options.export_diff_path.as_deref(), &diffs)?;
 
@@ -603,5 +620,37 @@ mod tests {
             rep.matched_count + rep.mismatch_count + rep.right_only_count,
             rep.right_records
         );
+    }
+
+    #[test]
+    fn tolerance_matching_is_permutation_invariant_for_duplicate_keys() {
+        let dir = tempdir().unwrap();
+        let left = dir.path().join("tol_l.csv");
+        let right_a = dir.path().join("tol_ra.csv");
+        let right_b = dir.path().join("tol_rb.csv");
+
+        fs::write(&left, "1,10\n1,12\n").unwrap();
+        fs::write(&right_a, "1,11\n1,10\n").unwrap();
+        fs::write(&right_b, "1,10\n1,11\n").unwrap();
+
+        let opts = ReconcileOptions {
+            delimiter: Some(','),
+            csv_quoted: true,
+            key_column: Some(0),
+            amount_column: Some(1),
+            amount_tolerance: Some("1".to_string()),
+            skip_header: false,
+            ..ReconcileOptions::default()
+        };
+
+        let rep_a = reconcile_files_with_progress(&left, &right_a, &opts, None, |_| {}).unwrap();
+        let rep_b = reconcile_files_with_progress(&left, &right_b, &opts, None, |_| {}).unwrap();
+
+        assert!(rep_a.identical);
+        assert!(rep_b.identical);
+        assert_eq!(rep_a.matched_count, 2);
+        assert_eq!(rep_b.matched_count, 2);
+        assert_eq!(rep_a.mismatch_count, 0);
+        assert_eq!(rep_b.mismatch_count, 0);
     }
 }

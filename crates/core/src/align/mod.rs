@@ -486,4 +486,47 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(&sh.path).unwrap(), "id,city\n2,上海\n");
     }
+
+    #[test]
+    fn splits_adversarial_keys_empty_and_case_collisions_into_unique_files() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("adv.csv");
+        // 北京 的 8 位摘要恰为 g_68c77e15；同时混合真实空值、字面量 _EMPTY_、大小写冲突 Abc/abc
+        fs::write(
+            &src,
+            "id,tag\n1,北京\n2,g_68c77e15\n3,\n4,_EMPTY_\n5,Abc\n6,abc\n",
+        )
+        .unwrap();
+        let out_dir = dir.path().join("groups");
+
+        let report = split_by_column_with_progress(
+            &src,
+            &out_dir,
+            &ColumnSplitOptions {
+                column_index: 2,
+                delimiter: ',',
+                csv_quoted: true,
+                has_header: true,
+                file_prefix: "part_".to_string(),
+                max_open_files: 16,
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(report.group_count, 6);
+        assert_eq!(report.total_data_lines, 6);
+        let lower_paths: std::collections::HashSet<String> = report
+            .groups
+            .iter()
+            .map(|g| g.path.to_lowercase())
+            .collect();
+        assert_eq!(lower_paths.len(), 6);
+        for g in &report.groups {
+            assert_eq!(g.lines, 1);
+            let text = fs::read_to_string(&g.path).unwrap();
+            assert_eq!(text.lines().count(), 2); // 1 header + 1 data row
+        }
+    }
 }

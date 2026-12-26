@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::InspectError;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 
@@ -95,10 +96,13 @@ where
         if is_cancelled(cancel) {
             return Err(InspectError::Cancelled);
         }
-        raw_buf.clear();
-        let n = reader
-            .read_until(b'\n', &mut raw_buf)
-            .map_err(|e| map_io(path, e))?;
+        let n = read_line_bounded(
+            &mut reader,
+            &mut raw_buf,
+            DEFAULT_MAX_LINE_BYTES,
+            path,
+            cancel,
+        )?;
         if n == 0 {
             break;
         }

@@ -1,12 +1,13 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use sha2::{Digest, Sha256};
 
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{split_delimited_fields, InspectError};
 use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
@@ -15,14 +16,28 @@ use super::{
     trim_line_ending, ColumnSplitGroup, ColumnSplitOptions, ColumnSplitReport, IO_BUF_CAPACITY,
 };
 
-/// 将原始业务分组值转换为安全且永不碰撞的文件名片段：
-/// - 纯 ASCII 字母数字且长度 <= 40 直接使用；
-/// - 含中文、特殊字符或超长值时附加原始值的 8 位 SHA-256 摘要，彻底杜绝「北京」「上海」碰撞。
-fn build_collision_free_stem(raw_key: &str) -> String {
-    let trimmed = raw_key.trim();
-    if trimmed.is_empty() {
-        return "_EMPTY_".to_string();
+/// 业务分组键：将真实空值与字面量 `"_EMPTY_"` 彻底隔离，杜绝语义混用。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum GroupKey {
+    Empty,
+    Value(String),
+}
+
+impl GroupKey {
+    fn display_key(&self) -> String {
+        match self {
+            GroupKey::Empty => String::new(),
+            GroupKey::Value(v) => v.clone(),
+        }
     }
+}
+
+/// 将原始业务分组值转换为安全文件名候选片段（实际物理文件名仍会经由反向映射表强制去重）。
+fn build_candidate_stem(key: &GroupKey) -> String {
+    let trimmed = match key {
+        GroupKey::Empty => return "empty".to_string(),
+        GroupKey::Value(v) => v.trim(),
+    };
     let is_pure_ascii = trimmed.len() <= 40
         && trimmed
             .bytes()
@@ -45,6 +60,29 @@ fn build_collision_free_stem(raw_key: &str) -> String {
         format!("g_{short_hash}")
     } else {
         format!("{prefix}_{short_hash}")
+    }
+}
+
+/// 在大小写不敏感文件系统（macOS/Windows）与 ASCII/哈希碰撞场景下强制分配全局唯一物理文件名。
+fn allocate_unique_group_path(
+    output_dir: &Path,
+    file_prefix: &str,
+    ext: &str,
+    key: &GroupKey,
+    claimed_lower_names: &mut HashSet<String>,
+) -> PathBuf {
+    let base_stem = build_candidate_stem(key);
+    let mut suffix = 1usize;
+    loop {
+        let candidate_name = if suffix == 1 {
+            format!("{file_prefix}{base_stem}.{ext}")
+        } else {
+            format!("{file_prefix}{base_stem}_{suffix}.{ext}")
+        };
+        if claimed_lower_names.insert(candidate_name.to_lowercase()) {
+            return output_dir.join(candidate_name);
+        }
+        suffix += 1;
     }
 }
 
@@ -90,9 +128,10 @@ where
     let mut emitter = ProgressEmitter::new(total_bytes, on_progress);
 
     let mut header_bytes: Option<Vec<u8>> = None;
-    let mut writers: HashMap<String, BufWriter<File>> = HashMap::new();
-    let mut lru: VecDeque<String> = VecDeque::new();
-    let mut group_meta: HashMap<String, (PathBuf, u64)> = HashMap::new();
+    let mut writers: HashMap<GroupKey, BufWriter<File>> = HashMap::new();
+    let mut lru: VecDeque<GroupKey> = VecDeque::new();
+    let mut group_meta: HashMap<GroupKey, (PathBuf, u64)> = HashMap::new();
+    let mut claimed_lower_names: HashSet<String> = HashSet::new();
 
     let mut raw = Vec::with_capacity(16 * 1024);
     let mut line_no: u64 = 0;
@@ -103,13 +142,13 @@ where
         if is_cancelled(cancel) {
             return Err(InspectError::Cancelled);
         }
-        raw.clear();
-        let n = reader
-            .read_until(b'\n', &mut raw)
-            .map_err(|source| InspectError::Io {
-                path: source_path.display().to_string(),
-                source,
-            })?;
+        let n = read_line_bounded(
+            &mut reader,
+            &mut raw,
+            DEFAULT_MAX_LINE_BYTES,
+            source_path,
+            cancel,
+        )?;
         if n == 0 {
             break;
         }
@@ -131,17 +170,22 @@ where
             .unwrap_or("")
             .trim();
         let group_key = if raw_key.is_empty() {
-            "_EMPTY_".to_string()
+            GroupKey::Empty
         } else {
-            raw_key.to_string()
+            GroupKey::Value(raw_key.to_string())
         };
 
         let is_new_group = !group_meta.contains_key(&group_key);
         let target_path = if let Some((existing_path, _)) = group_meta.get(&group_key) {
             existing_path.clone()
         } else {
-            let safe_stem = build_collision_free_stem(&group_key);
-            let p = output_dir.join(format!("{}{}.{}", options.file_prefix, safe_stem, ext));
+            let p = allocate_unique_group_path(
+                output_dir,
+                &options.file_prefix,
+                ext,
+                &group_key,
+                &mut claimed_lower_names,
+            );
             ensure_distinct_io_paths(&[source_path], &[&p])?;
             group_meta.insert(group_key.clone(), (p.clone(), 0));
             p
@@ -211,7 +255,7 @@ where
     let mut groups: Vec<ColumnSplitGroup> = group_meta
         .into_iter()
         .map(|(key, (path, lines))| ColumnSplitGroup {
-            key,
+            key: key.display_key(),
             path: path.display().to_string(),
             lines,
         })

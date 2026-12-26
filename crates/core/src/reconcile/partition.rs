@@ -163,7 +163,8 @@ fn reconcile_bucket_pair(
         return Err(InspectError::Cancelled);
     }
     let l_size = fs::metadata(l_path).map(|m| m.len()).unwrap_or(0);
-    if depth < MAX_SUB_PARTITION_DEPTH && l_size > SUB_PARTITION_THRESHOLD_BYTES {
+    let r_size = fs::metadata(r_path).map(|m| m.len()).unwrap_or(0);
+    if depth < MAX_SUB_PARTITION_DEPTH && l_size.max(r_size) > SUB_PARTITION_THRESHOLD_BYTES {
         let sub_dir = TempBucketDir::create()?;
         repartition_bucket_file(l_path, &sub_dir.path, "left", depth + 1, cancel)?;
         if r_path.exists() {
@@ -227,7 +228,7 @@ fn reconcile_bucket_pair(
         }
     }
 
-    let (m, lo, ro, mm, dl, dr) = matcher.finalize(max_diffs, diffs);
+    let (m, lo, ro, mm, dl, dr) = matcher.finalize(tolerance_scaled, max_diffs, diffs);
     *matched_count += m;
     *left_only_count += lo;
     *right_only_count += ro;
