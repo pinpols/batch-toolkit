@@ -43,6 +43,7 @@ import {
   takeInitialLaunchFile,
   takeInterruptedTasks,
 } from '@/lib/ipc'
+import { logFrontendEvent } from '@/lib/ipcOps'
 import type {
   DeepLinkPayload,
   FileSniffResult,
@@ -279,7 +280,9 @@ function handleGlobalKeydown(event: KeyboardEvent) {
 }
 
 onErrorCaptured((err) => {
-  fatalError.value = err instanceof Error ? err.message : String(err)
+  const msg = err instanceof Error ? err.message : String(err)
+  fatalError.value = msg
+  void logFrontendEvent('error', 'vue', msg)
   return false
 })
 

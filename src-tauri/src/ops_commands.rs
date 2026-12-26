@@ -1,6 +1,7 @@
 //! v0.3 薄适配层命令：分隔符/定长对齐与互转、按列分组拆分、运维大日志分析/切片/抽丝、批量重命名。
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use batch_toolkit_core::{
     align_delimited_file_with_progress, analyze_log_with_progress,
@@ -19,7 +20,32 @@ use batch_toolkit_core::{
 use tauri::ipc::Channel;
 use tauri::State;
 
+use crate::history::LocalHistoryStore;
 use crate::task_guard::TaskRegistry;
+
+fn normalized_path_key(raw: &str) -> String {
+    let p = Path::new(raw);
+    let resolved = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        resolved.to_string_lossy().to_lowercase()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        resolved.to_string_lossy().into_owned()
+    }
+}
+
+/// 防止误将输出路径指向原文件导致原地覆盖丢失原始数据。
+pub fn reject_same_source_and_output(source: &str, output: &str) -> Result<(), String> {
+    if !source.trim().is_empty()
+        && !output.trim().is_empty()
+        && normalized_path_key(source) == normalized_path_key(output)
+    {
+        return Err("为防止误覆盖原文件，输出路径不能与源文件路径相同，请另存为新文件".to_string());
+    }
+    Ok(())
+}
 
 #[tauri::command]
 pub async fn cmd_align_delimited(
@@ -30,6 +56,7 @@ pub async fn cmd_align_delimited(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<DelimitedAlignReport, String> {
+    reject_same_source_and_output(&source_path, &output_path)?;
     let target = output_path.clone();
     registry
         .run_guarded(&task_id, &[&target], move |cancel| {
@@ -55,6 +82,9 @@ pub async fn cmd_fixed_width_check_align(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<FixedWidthReport, String> {
+    if let Some(ref out) = output_path {
+        reject_same_source_and_output(&source_path, out)?;
+    }
     let lock_paths: Vec<String> = output_path.iter().cloned().collect();
     let lock_refs: Vec<&str> = lock_paths.iter().map(String::as_str).collect();
     registry
@@ -82,6 +112,7 @@ pub async fn cmd_fixed_convert(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<FixedConvertReport, String> {
+    reject_same_source_and_output(&source_path, &output_path)?;
     let target = output_path.clone();
     registry
         .run_guarded(&task_id, &[&target], move |cancel| {
@@ -149,6 +180,7 @@ pub async fn cmd_log_slice_time(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<LogTimeSliceReport, String> {
+    reject_same_source_and_output(&source_path, &output_path)?;
     let target = output_path.clone();
     registry
         .run_guarded(&task_id, &[&target], move |cancel| {
@@ -174,6 +206,7 @@ pub async fn cmd_log_extract_trace(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<LogTraceExtractReport, String> {
+    reject_same_source_and_output(&source_path, &output_path)?;
     let target = output_path.clone();
     registry
         .run_guarded(&task_id, &[&target], move |cancel| {
@@ -207,23 +240,38 @@ pub async fn cmd_rename_preview(
 pub async fn cmd_rename_execute(
     dir: String,
     options: BatchRenameOptions,
+    history: State<'_, LocalHistoryStore>,
 ) -> Result<BatchRenameExecuteReport, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let report = tauri::async_runtime::spawn_blocking(move || {
         execute_batch_rename(&PathBuf::from(dir), &options)
     })
     .await
     .map_err(|e| format!("任务执行异常: {e}"))?
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if !report.journal.is_empty() {
+        let _ = history.save_rename_journal(&report.journal);
+    }
+    Ok(report)
 }
 
 #[tauri::command]
 pub async fn cmd_rename_undo(
     journal: Vec<RenameJournalEntry>,
+    history: State<'_, LocalHistoryStore>,
 ) -> Result<BatchRenameExecuteReport, String> {
-    tauri::async_runtime::spawn_blocking(move || undo_batch_rename(&journal))
+    let report = tauri::async_runtime::spawn_blocking(move || undo_batch_rename(&journal))
         .await
         .map_err(|e| format!("任务执行异常: {e}"))?
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = history.clear_rename_journal();
+    Ok(report)
+}
+
+#[tauri::command]
+pub fn cmd_rename_last_journal(
+    history: State<'_, LocalHistoryStore>,
+) -> Result<Vec<RenameJournalEntry>, String> {
+    history.load_rename_journal()
 }
 
 #[tauri::command]
@@ -235,6 +283,7 @@ pub async fn cmd_json_to_csv(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<JsonToCsvReport, String> {
+    reject_same_source_and_output(&source_path, &output_path)?;
     let target = output_path.clone();
     registry
         .run_guarded(&task_id, &[&target], move |cancel| {
@@ -260,6 +309,7 @@ pub async fn cmd_csv_to_json(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<CsvToJsonReport, String> {
+    reject_same_source_and_output(&source_path, &output_path)?;
     let target = output_path.clone();
     registry
         .run_guarded(&task_id, &[&target], move |cancel| {
@@ -285,6 +335,7 @@ pub async fn cmd_bin_fixed_convert(
     on_progress: Channel<TaskProgress>,
     registry: State<'_, TaskRegistry>,
 ) -> Result<BinFixedConvertReport, String> {
+    reject_same_source_and_output(&source_path, &output_path)?;
     let target = output_path.clone();
     registry
         .run_guarded(&task_id, &[&target], move |cancel| {
@@ -313,4 +364,25 @@ pub async fn cmd_preview_hex(
     .await
     .map_err(|e| format!("任务执行异常: {e}"))?
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_identical_source_and_output_paths() {
+        let dir = std::env::temp_dir().join("ottok_same_path_test");
+        let _ = fs::create_dir_all(&dir);
+        let file = dir.join("sample.csv");
+        let _ = fs::write(&file, "a,b\n1,2\n");
+        let same = file.to_string_lossy().into_owned();
+        let other = dir.join("sample.out.csv").to_string_lossy().into_owned();
+
+        assert!(reject_same_source_and_output(&same, &same).is_err());
+        assert!(reject_same_source_and_output(&same, &other).is_ok());
+
+        let _ = fs::remove_file(&file);
+        let _ = fs::remove_dir(&dir);
+    }
 }

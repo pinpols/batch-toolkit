@@ -4,8 +4,9 @@ import { Download, FolderOpen, GitCompareArrows } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { formatDuration } from '@/lib/format'
-import { createTaskId, pickLocalFile, pickSavePath, reconcileFiles } from '@/lib/ipc'
+import { deriveSiblingPath, formatDuration } from '@/lib/format'
+import { createTaskId, pickLocalFile, pickSavePath, reconcileFiles, writeTextFile } from '@/lib/ipc'
+import { formatReconcileReportMarkdown } from '@/lib/reportExport'
 import type { ReconcileReport, TaskProgress } from '@/types/toolkit'
 
 const props = defineProps<{
@@ -42,6 +43,20 @@ function diffKindLabel(kind: string): string {
   if (kind === 'VALUE_MISMATCH') return '内容不一致'
   if (kind === 'LEFT_ONLY') return '仅左侧存在'
   return '仅右侧存在'
+}
+
+async function exportReconcileMd() {
+  if (!report.value) return
+  const out = await pickSavePath(
+    `${deriveSiblingPath(report.value.leftFile, 'reconcile_report')}.md`,
+  )
+  if (!out) return
+  try {
+    await writeTextFile(out, formatReconcileReportMarkdown(report.value))
+    emit('notify', 'info', `已导出对账诊断报告：${out}`)
+  } catch (e) {
+    emit('notify', 'error', String(e))
+  }
 }
 
 async function pickRightFile() {
@@ -174,6 +189,12 @@ async function runReconcile(withExport = false) {
     </section>
 
     <section v-if="report" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-medium text-[var(--foreground)]">对账结果汇总</span>
+        <UiButton variant="secondary" size="sm" @click="exportReconcileMd">
+          <Download class="h-3.5 w-3.5" /> 导出报告 (.md)
+        </UiButton>
+      </div>
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div class="ot-tile">
           <div class="text-[11px] text-[var(--muted-foreground)]">完全一致</div>
