@@ -156,7 +156,7 @@ async function runReconcile(withExport = false) {
 
       <div class="flex flex-col gap-3">
         <!-- 对称双列文件槽：与下方 4 列参数栅格严格 2+2 对齐 -->
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div class="grid grid-cols-1 gap-3 @xl:grid-cols-2">
           <div class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
             <span>左侧基准文件（当前打开）</span>
             <div
@@ -183,7 +183,7 @@ async function runReconcile(withExport = false) {
           </label>
         </div>
 
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div class="grid grid-cols-2 gap-3 @2xl:grid-cols-4">
           <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
             <span>匹配主键列（多列用逗号）</span>
             <input v-model="keyColumn" class="ot-input w-full" placeholder="留空按整行对比" />
@@ -220,7 +220,7 @@ async function runReconcile(withExport = false) {
           <Download class="h-3.5 w-3.5" /> 导出报告 (.md)
         </UiButton>
       </div>
-      <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div class="grid grid-cols-2 gap-3 @2xl:grid-cols-4">
         <div class="ot-tile">
           <div class="text-[11px] text-[var(--muted-foreground)]">完全一致</div>
           <div class="mt-1 font-mono text-base font-semibold tabular text-[var(--success)]">

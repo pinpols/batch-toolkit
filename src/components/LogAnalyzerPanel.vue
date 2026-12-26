@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Activity, Clock, Copy, Download, Filter, Play, ScrollText } from 'lucide-vue-next'
+import { Copy, Download, Play } from 'lucide-vue-next'
 
 import LogSliceTraceTabs from '@/components/LogSliceTraceTabs.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiTabs from '@/components/ui/UiTabs.vue'
 import { deriveSiblingPath, formatBytes } from '@/lib/format'
 import { createTaskId, pickSavePath, writeTextFile } from '@/lib/ipc'
 import { analyzeLogFile } from '@/lib/ipcOps'
@@ -115,64 +116,15 @@ async function runAnalyze() {
 
 <template>
   <div class="flex flex-col gap-4">
-    <!-- 模块顶栏切换 -->
-    <div class="ot-card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-      <div class="flex items-center gap-2.5">
-        <span
-          class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--primary)]/14 text-[var(--primary)]"
-        >
-          <ScrollText class="h-4 w-4" />
-        </span>
-        <div>
-          <h2 class="text-[14px] font-semibold">大日志分析</h2>
-          <p class="text-[11px] text-[var(--muted-foreground)]">
-            异常尖峰聚合 · 时间窗切片 · TraceId 链路提取
-          </p>
-        </div>
-      </div>
-
-      <div class="flex items-center gap-1 rounded-lg bg-[var(--muted)]/60 p-1 text-[12px]">
-        <button
-          type="button"
-          class="min-h-7 cursor-pointer rounded-md px-3 py-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          :class="
-            activeTab === 'analyze'
-              ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-xs'
-              : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-          "
-          @click="activeTab = 'analyze'"
-        >
-          <Activity class="mr-1 inline h-3.5 w-3.5" />
-          尖峰与异常聚合
-        </button>
-        <button
-          type="button"
-          class="min-h-7 cursor-pointer rounded-md px-3 py-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          :class="
-            activeTab === 'slice'
-              ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-xs'
-              : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-          "
-          @click="activeTab = 'slice'"
-        >
-          <Clock class="mr-1 inline h-3.5 w-3.5" />
-          时间窗二分切片
-        </button>
-        <button
-          type="button"
-          class="min-h-7 cursor-pointer rounded-md px-3 py-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          :class="
-            activeTab === 'trace'
-              ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-xs'
-              : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-          "
-          @click="activeTab = 'trace'"
-        >
-          <Filter class="mr-1 inline h-3.5 w-3.5" />
-          TraceId 链路抽丝
-        </button>
-      </div>
-    </div>
+    <!-- 统一胶囊子页签 -->
+    <UiTabs
+      v-model="activeTab"
+      :items="[
+        { id: 'analyze', label: '尖峰与异常聚合' },
+        { id: 'slice', label: '时间窗二分切片' },
+        { id: 'trace', label: 'TraceId 链路抽丝' },
+      ]"
+    />
 
     <!-- Tab 1: 诊断 -->
     <template v-if="activeTab === 'analyze'">
@@ -205,7 +157,10 @@ async function runAnalyze() {
         </div>
       </section>
 
-      <section v-if="!report" class="ot-card grid grid-cols-1 gap-3 p-4 text-[12px] sm:grid-cols-3">
+      <section
+        v-if="!report"
+        class="ot-card grid grid-cols-1 gap-3 p-4 text-[12px] @2xl:grid-cols-3"
+      >
         <div class="ot-tile flex flex-col gap-1">
           <div class="font-medium text-[var(--foreground)]">1. 分钟级 ERROR 尖峰</div>
           <p class="text-[11px] text-[var(--muted-foreground)]">
@@ -227,7 +182,7 @@ async function runAnalyze() {
       </section>
 
       <template v-if="report">
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <div class="grid grid-cols-2 gap-3 @2xl:grid-cols-5">
           <div class="ot-card p-3">
             <div class="text-[11px] text-[var(--muted-foreground)]">日志事件总数</div>
             <div class="mt-1 font-mono text-[18px] font-semibold tabular">

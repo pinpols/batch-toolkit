@@ -15,9 +15,8 @@ export interface RightDrawerDetail {
 
 export const DEFAULT_DRAWER_WIDTH = 300
 export const MIN_DRAWER_WIDTH = 240
-/** 主工作区并排分栏时至少保留的宽度；可用宽度不足时侧栏自动切换为浮层模式，绝不挤压中间表单 */
-export const MIN_MAIN_PANE_WIDTH = 720
-const LEFT_SIDEBAR_WIDTH = 208
+/** 主工作区拖拽时至少保留的宽度（始终并排分栏，绝不使用浮层遮挡主内容） */
+export const MIN_MAIN_PANE_WIDTH = 580
 const DRAWER_WIDTH_KEY = 'ottok.rightDrawer.width'
 
 function loadDrawerWidth(): number {
@@ -34,30 +33,17 @@ function loadDrawerWidth(): number {
 }
 
 const rightDrawerOpen = ref(false)
-const rightDrawerTab = ref<'inspect' | 'activity'>('inspect')
 const rightDrawerWidth = ref<number>(loadDrawerWidth())
 const rightDrawerExpanded = ref(false)
 const isResizingRightDrawer = ref(false)
-const mainPaneWidth = ref<number>(0)
-const viewportWidth = ref<number>(typeof window !== 'undefined' ? window.innerWidth : 1280)
 const customDetail = ref<RightDrawerDetail | null>(null)
 
-/** 宽窗并排、窄窗浮层（对齐 ChatGPT / Claude / AGY 双态自适应范式） */
-const rightDrawerOverlay = computed(
-  () => mainPaneWidth.value > 0 && mainPaneWidth.value < MIN_MAIN_PANE_WIDTH + MIN_DRAWER_WIDTH,
-)
-
-const leftSidebarOverlay = computed(
-  () => viewportWidth.value > 0 && viewportWidth.value < LEFT_SIDEBAR_WIDTH + MIN_MAIN_PANE_WIDTH,
-)
-
 /**
- * 公共右侧检视/活动抽屉 API：任意业务面板可直接调用 `inspectDetail(...)`
+ * 公共右侧活动/详情抽屉 API：任意业务面板可直接调用 `inspectDetail(...)`
  * 将选中行、对账差异、异常堆栈或 Hex 摘要推送至右侧栏展示，无需层层透传 props。
  */
 export function useRightDrawer() {
-  function openDrawer(tab?: 'inspect' | 'activity') {
-    if (tab) rightDrawerTab.value = tab
+  function openDrawer() {
     rightDrawerOpen.value = true
   }
 
@@ -101,7 +87,6 @@ export function useRightDrawer() {
 
   function inspectDetail(detail: RightDrawerDetail) {
     customDetail.value = detail
-    rightDrawerTab.value = 'inspect'
     rightDrawerOpen.value = true
   }
 
@@ -115,12 +100,7 @@ export function useRightDrawer() {
     }
     const motion = isResizingRightDrawer.value
       ? 'transition-none'
-      : 'transition-[width,opacity,transform] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]'
-    if (rightDrawerOverlay.value) {
-      return `absolute inset-y-0 right-0 z-20 shadow-xl ${motion} ${
-        rightDrawerOpen.value ? 'opacity-100' : 'pointer-events-none opacity-0'
-      }`
-    }
+      : 'transition-[width,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]'
     return `shrink-0 ${motion} ${rightDrawerOpen.value ? 'opacity-100' : 'pointer-events-none opacity-0'}`
   })
 
@@ -132,13 +112,8 @@ export function useRightDrawer() {
 
   return {
     rightDrawerOpen,
-    rightDrawerTab,
     rightDrawerWidth,
     rightDrawerExpanded,
-    rightDrawerOverlay,
-    leftSidebarOverlay,
-    mainPaneWidth,
-    viewportWidth,
     isResizingRightDrawer,
     rightDrawerShellClass,
     rightDrawerShellStyle,
