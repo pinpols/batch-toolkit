@@ -27,6 +27,7 @@ import {
   writeTextFile,
 } from '@/lib/ipc'
 import type {
+  DeepLinkPayload,
   PlatformChannelSummary,
   PlatformFileTemplateSummary,
   PlatformSessionStatus,
@@ -40,6 +41,7 @@ const props = defineProps<{
   open: boolean
   status: PlatformSessionStatus
   currentFilePath: string
+  deepLink?: DeepLinkPayload | null
 }>()
 
 const emit = defineEmits<{
@@ -220,6 +222,20 @@ async function handleDownloadErrors() {
     submitting.value = false
   }
 }
+
+watch(
+  () => props.deepLink,
+  (link) => {
+    if (!link) return
+    if (link.server) baseUrl.value = link.server
+    if (link.channelCode) channelCode.value = link.channelCode
+    if (link.fileId) errorFileId.value = String(link.fileId)
+    if (link.action === 'upload') activeTab.value = 'upload'
+    else if (link.action === 'errors') activeTab.value = 'errors'
+    else if (link.action === 'template') activeTab.value = 'templates'
+  },
+  { immediate: true },
+)
 
 watch(
   () => props.open,

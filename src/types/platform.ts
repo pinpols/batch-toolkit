@@ -92,3 +92,11 @@ export interface PlatformErrorDownloadReport {
   savedPath: string
   bytesWritten: number
 }
+
+export interface DeepLinkPayload {
+  action: 'open' | 'upload' | 'errors' | 'template'
+  server: string | null
+  channelCode: string | null
+  fileId: number | null
+  templateCode: string | null
+}

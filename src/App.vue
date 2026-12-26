@@ -32,10 +32,12 @@ import {
   revealInFolder,
   sniffFile,
   syncActiveTasks,
+  takeInitialDeepLink,
   takeInitialLaunchFile,
   takeInterruptedTasks,
 } from '@/lib/ipc'
 import type {
+  DeepLinkPayload,
   FileSniffResult,
   InterruptedTask,
   PlatformSessionStatus,
@@ -63,6 +65,7 @@ const { activeModule, sidebarOpen, recentFiles, recordRecentFile, clearRecentFil
 const visitedModules = ref<Set<WorkbenchModule>>(new Set([activeModule.value]))
 const paletteOpen = ref(false)
 const platformOpen = ref(false)
+const pendingDeepLink = ref<DeepLinkPayload | null>(null)
 const historyOpen = ref(false)
 const tipsOpen = ref(false)
 const platformStatus = ref<PlatformSessionStatus>({
@@ -292,12 +295,17 @@ onErrorCaptured((err) => {
 
 onMounted(async () => {
   window.addEventListener('keydown', handleGlobalKeydown)
-  const [initialFile, recovered, pStatus] = await Promise.all([
+  const [initialFile, recovered, pStatus, deepLink] = await Promise.all([
     takeInitialLaunchFile(),
     takeInterruptedTasks(),
     getPlatformStatus(),
+    takeInitialDeepLink(),
   ])
   platformStatus.value = pStatus
+  if (deepLink) {
+    pendingDeepLink.value = deepLink
+    platformOpen.value = true
+  }
   if (initialFile) {
     void applyFilePath(initialFile)
   }
@@ -355,6 +363,7 @@ onUnmounted(() => {
       :open="platformOpen"
       :status="platformStatus"
       :current-file-path="filePath"
+      :deep-link="pendingDeepLink"
       @close="platformOpen = false"
       @status-change="platformStatus = $event"
       @open-local-file="

@@ -9,6 +9,7 @@ import type {
   CleanFileReport,
   CliInstallResult,
   CliInstallStatus,
+  DeepLinkPayload,
   DirectoryChkVerifyReport,
   DirectoryInspectReport,
   EncodingDetectResult,
@@ -468,6 +469,14 @@ export async function installCli(): Promise<CliInstallResult> {
 
 export async function uninstallCli(): Promise<CliInstallResult> {
   return invoke<CliInstallResult>('cmd_uninstall_cli')
+}
+
+export async function takeInitialDeepLink(): Promise<DeepLinkPayload | null> {
+  try {
+    return await invoke<DeepLinkPayload | null>('cmd_take_initial_deep_link')
+  } catch {
+    return null
+  }
 }
 
 export async function takeInitialLaunchFile(): Promise<string | null> {

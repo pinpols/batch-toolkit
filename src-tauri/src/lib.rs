@@ -1,4 +1,5 @@
 mod cli_installer;
+mod deep_link;
 mod history;
 mod platform_client;
 mod task_guard;
@@ -32,6 +33,7 @@ use cli_installer::{
     get_cli_install_status, install_cli_to_path, uninstall_cli_from_path, CliInstallResult,
     CliInstallStatus,
 };
+use deep_link::{DeepLinkPayload, InitialDeepLink};
 use history::{InterruptedTask, LocalHistoryStore, TaskHistoryRecord};
 use platform_client::{
     convert_template_to_schema, PlatformChannelSummary, PlatformClientState,
@@ -746,6 +748,11 @@ fn cmd_take_interrupted_tasks(
 }
 
 #[tauri::command]
+fn cmd_take_initial_deep_link(state: State<'_, InitialDeepLink>) -> Option<DeepLinkPayload> {
+    state.take()
+}
+
+#[tauri::command]
 fn cmd_take_initial_file(state: State<'_, InitialLaunchFile>) -> Option<String> {
     state.take()
 }
@@ -825,6 +832,7 @@ pub fn run() {
         .manage(TaskRegistry::default())
         .manage(SparseIndexCache::default())
         .manage(InitialLaunchFile::from_env_args())
+        .manage(InitialDeepLink::from_env_args())
         .manage(LocalHistoryStore::default())
         .manage(PlatformClientState::default())
         .plugin(tauri_plugin_dialog::init())
@@ -875,6 +883,7 @@ pub fn run() {
             cmd_clear_task_history,
             cmd_sync_active_tasks,
             cmd_take_interrupted_tasks,
+            cmd_take_initial_deep_link,
             cmd_take_initial_file,
             cmd_reveal_in_folder,
             cmd_set_window_theme,
