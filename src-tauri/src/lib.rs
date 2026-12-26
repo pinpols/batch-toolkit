@@ -13,16 +13,18 @@ use std::sync::Mutex;
 
 use batch_toolkit_core::{OttokSchemaContract, TaskProgress};
 use core_commands::*;
-use deep_link::{DeepLinkPayload, InitialDeepLink};
+use deep_link::{parse_ottok_deep_link, DeepLinkPayload, InitialDeepLink};
 use history::{InterruptedTask, LocalHistoryStore, TaskHistoryRecord};
 use platform_client::{
     convert_template_to_schema, PlatformChannelSummary, PlatformClientState,
-    PlatformErrorDownloadReport, PlatformFileTemplateSummary, PlatformSessionStatus,
-    PlatformUploadReport, PlatformUploadRequest, PlatformUploadTarget,
+    PlatformErrorDownloadReport, PlatformFileTemplatePage, PlatformFileTemplateSummary,
+    PlatformSessionStatus, PlatformTenantSummary, PlatformUploadReport, PlatformUploadRequest,
+    PlatformUploadTarget,
 };
 use task_guard::TaskRegistry;
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{Emitter, Manager, State};
+use tauri_plugin_deep_link::DeepLinkExt;
 
 /// 记录通过系统“打开方式”或命令行启动参数传入的首个文件路径（消费一次即清空）。
 #[derive(Default)]
@@ -74,13 +76,75 @@ async fn cmd_platform_logout(
 }
 
 #[tauri::command]
-async fn cmd_platform_list_templates(
+async fn cmd_platform_load_saved_password(
+    base_url: String,
+    username: String,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        platform_client::credentials::load_password(&base_url, &username)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_platform_save_password(
+    base_url: String,
+    username: String,
+    password: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        platform_client::credentials::save_password(&base_url, &username, &password)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_platform_delete_saved_password(
+    base_url: String,
+    username: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        platform_client::credentials::delete_password(&base_url, &username)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_platform_list_tenants(
     state: State<'_, PlatformClientState>,
-) -> Result<Vec<PlatformFileTemplateSummary>, String> {
+) -> Result<Vec<PlatformTenantSummary>, String> {
     let client = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || client.list_file_templates())
+    tauri::async_runtime::spawn_blocking(move || client.list_tenants())
         .await
         .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+fn cmd_platform_switch_tenant(
+    tenant_id: String,
+    state: State<'_, PlatformClientState>,
+) -> Result<PlatformSessionStatus, String> {
+    state.switch_tenant(&tenant_id)
+}
+
+#[tauri::command]
+async fn cmd_platform_list_templates(
+    keyword: Option<String>,
+    page_no: Option<u32>,
+    page_size: Option<u32>,
+    state: State<'_, PlatformClientState>,
+) -> Result<PlatformFileTemplatePage, String> {
+    let client = state.inner().clone();
+    let page = page_no.unwrap_or(1);
+    let size = page_size.unwrap_or(15);
+    tauri::async_runtime::spawn_blocking(move || {
+        client.list_file_templates(keyword.as_deref(), page, size)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
@@ -263,9 +327,34 @@ pub fn run() {
         .manage(LocalHistoryStore::default())
         .manage(app_logger)
         .manage(PlatformClientState::default())
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             macos_menu::install_macos_menu(app)?;
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                if let Some(payload) = urls
+                    .into_iter()
+                    .find_map(|url| parse_ottok_deep_link(url.as_str()))
+                {
+                    app.state::<InitialDeepLink>().set(payload);
+                }
+            }
+            let app_handle = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                if let Some(payload) = event
+                    .urls()
+                    .into_iter()
+                    .find_map(|url| parse_ottok_deep_link(url.as_str()))
+                {
+                    app_handle.state::<InitialDeepLink>().set(payload.clone());
+                    if let Some(window) = app_handle.get_webview_window("main") {
+                        let _ = window.unminimize();
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                    let _ = app_handle.emit("ottok://deep-link", payload);
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -305,6 +394,11 @@ pub fn run() {
             cmd_platform_status,
             cmd_platform_login,
             cmd_platform_logout,
+            cmd_platform_load_saved_password,
+            cmd_platform_save_password,
+            cmd_platform_delete_saved_password,
+            cmd_platform_list_tenants,
+            cmd_platform_switch_tenant,
             cmd_platform_list_templates,
             cmd_platform_template_to_schema,
             cmd_platform_list_upload_targets,

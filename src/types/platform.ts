@@ -42,6 +42,12 @@ export interface PlatformSessionStatus {
   authorities: string[]
 }
 
+export interface PlatformTenantSummary {
+  tenantId: string
+  tenantName: string
+  status: string
+}
+
 export interface PlatformFileTemplateSummary {
   id: number
   tenantId: string
@@ -53,6 +59,14 @@ export interface PlatformFileTemplateSummary {
   headerRows: number
   fieldMappings: string | null
   description: string | null
+}
+
+export interface PlatformFileTemplatePage {
+  items: PlatformFileTemplateSummary[]
+  total: number
+  pageNo: number
+  pageSize: number
+  hasMore: boolean
 }
 
 export interface PlatformUploadTarget {

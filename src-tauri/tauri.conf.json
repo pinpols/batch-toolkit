@@ -31,6 +31,13 @@
       "csp": "default-src 'self'; img-src 'self' data: asset: https://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'"
     }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["ottok"]
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

@@ -254,6 +254,17 @@ main section:hover {
   .ot-tip[data-tip-pos='top'][data-tip-align='end']:focus-visible::after {
     transform: translateY(0);
   }
+
+  .ot-tip[data-tip-pos='top'][data-tip-align='start']::after {
+    left: 0;
+    right: auto;
+    transform: translateY(2px);
+  }
+
+  .ot-tip[data-tip-pos='top'][data-tip-align='start']:hover::after,
+  .ot-tip[data-tip-pos='top'][data-tip-align='start']:focus-visible::after {
+    transform: translateY(0);
+  }
 }
 
 /* 模块切换与通知轻盈过渡（Apple HIG 克制动效，减弱动态效果模式下自动禁用） */

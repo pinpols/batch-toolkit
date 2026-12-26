@@ -548,10 +548,6 @@ export async function platformLogout(): Promise<PlatformSessionStatus> {
   return invoke<PlatformSessionStatus>('cmd_platform_logout')
 }
 
-export async function platformListTemplates(): Promise<PlatformFileTemplateSummary[]> {
-  return invoke<PlatformFileTemplateSummary[]>('cmd_platform_list_templates')
-}
-
 export async function platformTemplateToSchema(
   template: PlatformFileTemplateSummary,
 ): Promise<OttokSchemaContract> {

@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { Cloud, Download, FileCode2, LogOut, RefreshCw, UploadCloud, X } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { Cloud, LogOut, RefreshCw, Search, X } from 'lucide-vue-next'
 
+import PlatformLoginForm from '@/components/PlatformLoginForm.vue'
+import PlatformTemplatesTab from '@/components/PlatformTemplatesTab.vue'
+import PlatformTransferTabs from '@/components/PlatformTransferTabs.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiTabs from '@/components/ui/UiTabs.vue'
+import { usePlatformCredentials } from '@/composables/usePlatformCredentials'
 import { formatBytes } from '@/lib/format'
 import {
   createTaskId,
   pickSavePath,
   platformDownloadErrors,
-  platformListTemplates,
   platformListUploadTargets,
   platformLogin,
   platformLogout,
@@ -18,16 +21,16 @@ import {
   platformUploadChunked,
   writeTextFile,
 } from '@/lib/ipc'
+import { platformListTemplates, platformListTenants, platformSwitchTenant } from '@/lib/ipcOps'
 import type {
   DeepLinkPayload,
   PlatformChannelSummary,
   PlatformFileTemplateSummary,
   PlatformSessionStatus,
+  PlatformTenantSummary,
   PlatformUploadTarget,
   TaskProgress,
 } from '@/types/toolkit'
-
-const URL_STORAGE_KEY = 'ottok.platformBaseUrl'
 
 const props = defineProps<{
   open: boolean
@@ -47,9 +50,17 @@ const emit = defineEmits<{
 }>()
 
 const activeTab = ref<'templates' | 'upload' | 'errors'>('templates')
-const baseUrl = ref(loadSavedUrl())
-const username = ref('')
-const password = ref('')
+const {
+  baseUrl,
+  username,
+  password,
+  rememberPassword,
+  hasSavedPassword,
+  persistRememberChoice,
+  hydrateSavedPassword,
+  persistAfterLogin,
+  clearSavedPassword,
+} = usePlatformCredentials()
 const submitting = ref(false)
 const inlineFeedback = ref<{ kind: 'info' | 'error'; text: string } | null>(null)
 
@@ -60,8 +71,12 @@ const isAuditor = computed(() => authorities.value.has('ROLE_AUDITOR'))
 const isTenantAdmin = computed(() => authorities.value.has('ROLE_TENANT_ADMIN'))
 const isTenantUser = computed(() => authorities.value.has('ROLE_TENANT_USER'))
 
+const canSwitchTenant = computed(() => isAdmin.value || isAuditor.value)
 const canViewTemplates = computed(() => isAdmin.value || isTenantAdmin.value || isAuditor.value)
-const canUpload = computed(() => isTenantAdmin.value && !isSystemTenant.value)
+const canUpload = computed(() => (isTenantAdmin.value || isAdmin.value) && !isSystemTenant.value)
+
+const tenants = ref<PlatformTenantSummary[]>([])
+const switchingTenant = ref(false)
 
 const visibleTabs = computed(() => {
   const list: Array<{ id: 'templates' | 'upload' | 'errors'; label: string }> = []
@@ -74,10 +89,12 @@ const visibleTabs = computed(() => {
 const roleHint = computed(() => {
   if (!props.status.connected) return ''
   if (isAdmin.value && isSystemTenant.value) {
-    return '当前为平台超管（system），不含业务租户上传通道；如需分片直投，请使用「租户管理员」账号登录。'
+    return tenants.value.length > 0
+      ? '当前位于 system 作用域，请从上方切换目标业务租户以查看模板或执行分片直投。'
+      : '当前为平台超管（system）且尚未检测到可用业务租户，请先在 OtterFlow 控制台创建租户。'
   }
   if (isAuditor.value) {
-    return '当前为平台只读审计账号，仅支持查看模板契约与错误排障，不支持分片上传。'
+    return '当前为平台只读审计账号，可切换租户查看模板契约与拉取错误行，不支持分片上传。'
   }
   if (isTenantUser.value && !isTenantAdmin.value) {
     return '当前为租户只读账号，仅支持按 fileId 拉取错误行排障；如需直投上传或导出模板，请使用租户管理员账号。'
@@ -95,7 +112,15 @@ watch(
   { immediate: true },
 )
 
+const TEMPLATE_PAGE_SIZE = 15
+
 const templates = ref<PlatformFileTemplateSummary[]>([])
+const templateTotal = ref(0)
+const templatePageNo = ref(1)
+const templateHasMore = ref(false)
+const templateKeyword = ref('')
+let searchTimer: ReturnType<typeof setTimeout> | null = null
+
 const targets = ref<PlatformUploadTarget[]>([])
 const channels = ref<PlatformChannelSummary[]>([])
 const loadingRemote = ref(false)
@@ -105,37 +130,28 @@ const resumeFileId = ref('')
 const confirmArrival = ref(true)
 const errorFileId = ref('')
 
-function loadSavedUrl(): string {
-  try {
-    return window.localStorage.getItem(URL_STORAGE_KEY) || 'http://localhost:18080'
-  } catch {
-    return 'http://localhost:18080'
-  }
-}
-
-function saveUrl(url: string) {
-  try {
-    window.localStorage.setItem(URL_STORAGE_KEY, url)
-  } catch {
-    // 忽略受限环境存储异常
-  }
+async function handleClearSavedPassword() {
+  await clearSavedPassword()
+  inlineFeedback.value = { kind: 'info', text: '已从系统钥匙串清除该账号的保存密码' }
 }
 
 async function handleLogin() {
   inlineFeedback.value = null
-  if (!baseUrl.value.trim() || !username.value.trim() || !password.value) {
+  const url = baseUrl.value.trim()
+  const user = username.value.trim()
+  const pwd = password.value
+  if (!url || !user || !pwd) {
     inlineFeedback.value = { kind: 'error', text: '请完整填写平台地址、账号与密码' }
     return
   }
   submitting.value = true
   try {
-    const next = await platformLogin(baseUrl.value.trim(), username.value.trim(), password.value)
-    saveUrl(baseUrl.value.trim())
+    const next = await platformLogin(url, user, pwd)
+    await persistAfterLogin(url, user, pwd)
     password.value = ''
     inlineFeedback.value = null
     emit('statusChange', next)
-    emit('notify', 'info', `已连接 OtterFlow 平台：${next.username} @ ${next.tenantId}`)
-    void refreshRemoteData()
+    void refreshRemoteData(next)
   } catch (e) {
     inlineFeedback.value = { kind: 'error', text: String(e) }
   } finally {
@@ -148,11 +164,17 @@ async function handleLogout() {
   submitting.value = true
   try {
     const next = await platformLogout()
+    tenants.value = []
     templates.value = []
+    templateTotal.value = 0
+    templatePageNo.value = 1
+    templateHasMore.value = false
+    templateKeyword.value = ''
     targets.value = []
     channels.value = []
     emit('statusChange', next)
     emit('notify', 'info', '已断开平台连接，恢复纯离线模式')
+    void hydrateSavedPassword()
   } catch (e) {
     inlineFeedback.value = { kind: 'error', text: String(e) }
   } finally {
@@ -160,53 +182,140 @@ async function handleLogout() {
   }
 }
 
-async function refreshRemoteData() {
-  if (!props.status.connected) return
-  loadingRemote.value = true
+async function handleSwitchTenant(targetTenantId: string) {
+  if (!targetTenantId || targetTenantId === props.status.tenantId) return
+  switchingTenant.value = true
+  inlineFeedback.value = null
   try {
-    const [tplList, uploadMeta] = await Promise.all([
-      canViewTemplates.value ? platformListTemplates() : Promise.resolve([]),
-      canUpload.value
+    const next = await platformSwitchTenant(targetTenantId)
+    channelCode.value = ''
+    templatePageNo.value = 1
+    templateKeyword.value = ''
+    emit('statusChange', next)
+    await refreshRemoteData(next, false)
+  } catch (e) {
+    inlineFeedback.value = { kind: 'error', text: String(e) }
+  } finally {
+    switchingTenant.value = false
+  }
+}
+
+async function fetchTemplatePage(pageNo = 1) {
+  if (!props.status.connected || !canViewTemplates.value) return
+  loadingRemote.value = true
+  inlineFeedback.value = null
+  try {
+    const page = await platformListTemplates(templateKeyword.value, pageNo, TEMPLATE_PAGE_SIZE)
+    templates.value = page.items
+    templateTotal.value = page.total
+    templatePageNo.value = page.pageNo
+    templateHasMore.value = page.hasMore
+  } catch (e) {
+    inlineFeedback.value = { kind: 'error', text: String(e) }
+  } finally {
+    loadingRemote.value = false
+  }
+}
+
+function scheduleTemplateSearch() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    void fetchTemplatePage(1)
+  }, 260)
+}
+
+function clearTemplateSearch() {
+  if (searchTimer) clearTimeout(searchTimer)
+  templateKeyword.value = ''
+  void fetchTemplatePage(1)
+}
+
+onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
+
+async function refreshRemoteData(overrideStatus?: PlatformSessionStatus, loadTenants = true) {
+  let current = overrideStatus ?? props.status
+  if (!current.connected) return
+  const auths = new Set(current.authorities ?? [])
+  const allowSwitch = auths.has('ROLE_ADMIN') || auths.has('ROLE_AUDITOR')
+  loadingRemote.value = true
+  inlineFeedback.value = null
+  try {
+    if (allowSwitch && loadTenants) {
+      const tenantList = await platformListTenants()
+      tenants.value = tenantList
+      // 平台超管/审计首次登录后自动切到第一个启用中的业务租户，避免停留在空 system 作用域
+      if (!current.tenantId || current.tenantId === 'system') {
+        const firstBiz =
+          tenantList.find((t) => t.tenantId !== 'system' && t.status === 'ACTIVE') ??
+          tenantList.find((t) => t.tenantId !== 'system')
+        if (firstBiz) {
+          current = await platformSwitchTenant(firstBiz.tenantId)
+          emit('statusChange', current)
+        }
+      }
+    }
+    const sysTenant = !current.tenantId || current.tenantId === 'system'
+    const allowTemplates =
+      auths.has('ROLE_ADMIN') || auths.has('ROLE_TENANT_ADMIN') || auths.has('ROLE_AUDITOR')
+    const allowUpload = (auths.has('ROLE_TENANT_ADMIN') || auths.has('ROLE_ADMIN')) && !sysTenant
+    const [tplPage, uploadMeta] = await Promise.all([
+      allowTemplates
+        ? platformListTemplates(templateKeyword.value, templatePageNo.value, TEMPLATE_PAGE_SIZE)
+        : Promise.resolve({
+            items: [] as PlatformFileTemplateSummary[],
+            total: 0,
+            pageNo: 1,
+            pageSize: TEMPLATE_PAGE_SIZE,
+            hasMore: false,
+          }),
+      allowUpload
         ? platformListUploadTargets()
         : Promise.resolve([[], []] as [PlatformUploadTarget[], PlatformChannelSummary[]]),
     ])
-    templates.value = tplList
+    templates.value = tplPage.items
+    templateTotal.value = tplPage.total
+    templatePageNo.value = tplPage.pageNo
+    templateHasMore.value = tplPage.hasMore
     targets.value = uploadMeta[0]
     channels.value = uploadMeta[1]
     if (!channelCode.value && uploadMeta[1][0]) {
       channelCode.value = uploadMeta[1][0].channelCode
     }
   } catch (e) {
-    emit('notify', 'error', String(e))
+    inlineFeedback.value = { kind: 'error', text: String(e) }
   } finally {
     loadingRemote.value = false
   }
 }
 
 async function handleExportTemplateSchema(tpl: PlatformFileTemplateSummary) {
+  inlineFeedback.value = null
   try {
     const schema = await platformTemplateToSchema(tpl)
     const savePath = await pickSavePath(`${tpl.templateCode.toLowerCase()}.ottok-schema.json`)
     if (!savePath) return
     await writeTextFile(savePath, JSON.stringify(schema, null, 2))
-    emit('notify', 'info', `已保存平台契约模板：${savePath}`)
+    inlineFeedback.value = { kind: 'info', text: `已保存平台契约模板：${savePath}` }
   } catch (e) {
-    emit('notify', 'error', String(e))
+    inlineFeedback.value = { kind: 'error', text: String(e) }
   }
 }
 
 async function handleStartChunkUpload() {
+  inlineFeedback.value = null
   if (!props.currentFilePath) {
-    emit('notify', 'error', '请先在工作台打开要上传的本地文件')
+    inlineFeedback.value = { kind: 'error', text: '请先在工作台打开要上传的本地文件' }
     return
   }
   if (!channelCode.value.trim()) {
-    emit('notify', 'error', '请选择或填写平台通道编码（channelCode）')
+    inlineFeedback.value = { kind: 'error', text: '请选择或填写平台通道编码（channelCode）' }
     return
   }
   const resumeId = resumeFileId.value.trim() ? Number(resumeFileId.value.trim()) : null
   if (resumeId !== null && (!Number.isInteger(resumeId) || resumeId <= 0)) {
-    emit('notify', 'error', '续传 fileId 必须为正整数')
+    inlineFeedback.value = { kind: 'error', text: '续传 fileId 必须为正整数' }
     return
   }
   const taskId = createTaskId('platform-upload')
@@ -236,9 +345,10 @@ async function handleStartChunkUpload() {
 }
 
 async function handleDownloadErrors() {
+  inlineFeedback.value = null
   const id = Number(errorFileId.value.trim())
   if (!Number.isInteger(id) || id <= 0) {
-    emit('notify', 'error', '请输入有效的平台文件 ID（正整数）')
+    inlineFeedback.value = { kind: 'error', text: '请输入有效的平台文件 ID（正整数）' }
     return
   }
   const savePath = await pickSavePath(`file-${id}-errors.csv`)
@@ -250,7 +360,7 @@ async function handleDownloadErrors() {
     emit('openLocalFile', res.savedPath)
     emit('close')
   } catch (e) {
-    emit('notify', 'error', String(e))
+    inlineFeedback.value = { kind: 'error', text: String(e) }
   } finally {
     submitting.value = false
   }
@@ -277,6 +387,8 @@ watch(
       inlineFeedback.value = null
       if (props.status.connected && templates.value.length === 0) {
         void refreshRemoteData()
+      } else if (!props.status.connected) {
+        void hydrateSavedPassword()
       }
     }
   },
@@ -291,7 +403,8 @@ watch(
       @mousedown.self="emit('close')"
     >
       <div
-        class="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl"
+        class="flex max-h-[82vh] w-full flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl transition-[max-width,height] duration-200"
+        :class="status.connected ? 'h-[560px] max-w-2xl' : 'max-w-lg'"
       >
         <div
           class="flex items-center justify-between border-b border-[var(--border)] px-4 py-3 text-xs"
@@ -302,9 +415,32 @@ watch(
               :class="status.connected ? 'text-[var(--success)]' : 'text-[var(--muted-foreground)]'"
             />
             <span>OtterFlow 平台</span>
-            <UiBadge :tone="status.connected ? 'success' : 'neutral'">
+            <UiBadge
+              v-if="!status.connected || !canSwitchTenant"
+              :tone="status.connected ? 'success' : 'neutral'"
+            >
               {{ status.connected ? `${status.username} @ ${status.tenantId}` : '未连接' }}
             </UiBadge>
+            <div v-else class="flex items-center gap-1.5">
+              <UiBadge tone="success">{{ status.username }}</UiBadge>
+              <select
+                :value="status.tenantId ?? 'system'"
+                :disabled="switchingTenant || loadingRemote"
+                :title="
+                  tenants.find((t) => t.tenantId === status.tenantId)?.tenantName ||
+                  status.tenantId ||
+                  'system'
+                "
+                aria-label="切换目标租户"
+                class="ot-select !h-6 !w-auto max-w-[140px] !py-0 pl-2 pr-7 font-mono text-[11px] font-normal"
+                @change="handleSwitchTenant(($event.target as HTMLSelectElement).value)"
+              >
+                <option v-if="isSystemTenant" value="system">system</option>
+                <option v-for="t in tenants" :key="t.tenantId" :value="t.tenantId">
+                  {{ t.tenantId }}
+                </option>
+              </select>
+            </div>
           </div>
           <div class="flex items-center gap-1.5">
             <UiButton
@@ -340,43 +476,18 @@ watch(
         </div>
 
         <!-- 未连接：可选登录表单 -->
-        <div v-if="!status.connected" class="flex flex-col gap-3.5 p-4 text-xs">
-          <p class="text-[11px] text-[var(--muted-foreground)]">
-            连接后可同步平台模板、直传文件与拉取错误行；断开后恢复纯离线。
-          </p>
-          <div class="grid gap-3">
-            <label class="flex flex-col gap-1">
-              <span class="text-[11px] font-medium text-[var(--muted-foreground)]">平台地址</span>
-              <input
-                v-model="baseUrl"
-                type="text"
-                placeholder="http://localhost:18080"
-                class="ot-input font-mono"
-              />
-            </label>
-            <div class="grid grid-cols-2 gap-3">
-              <label class="flex flex-col gap-1">
-                <span class="text-[11px] font-medium text-[var(--muted-foreground)]">账号</span>
-                <input v-model="username" type="text" placeholder="admin" class="ot-input" />
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-[11px] font-medium text-[var(--muted-foreground)]">密码</span>
-                <input
-                  v-model="password"
-                  type="password"
-                  placeholder="••••••••"
-                  class="ot-input"
-                  @keydown.enter="handleLogin"
-                />
-              </label>
-            </div>
-          </div>
-          <div class="flex justify-end pt-1">
-            <UiButton variant="primary" :disabled="submitting" @click="handleLogin">
-              <Cloud class="h-3.5 w-3.5" /> {{ submitting ? '连接中…' : '登录连接' }}
-            </UiButton>
-          </div>
-        </div>
+        <PlatformLoginForm
+          v-if="!status.connected"
+          v-model:base-url="baseUrl"
+          v-model:username="username"
+          v-model:password="password"
+          v-model:remember-password="rememberPassword"
+          :submitting="submitting"
+          :has-saved-password="hasSavedPassword"
+          @submit="handleLogin"
+          @clear-saved="handleClearSavedPassword"
+          @remember-change="persistRememberChoice"
+        />
 
         <!-- 已连接：按角色权限展示联动能力面板 -->
         <div v-else class="flex min-h-0 flex-1 flex-col">
@@ -387,137 +498,73 @@ watch(
             {{ roleHint }}
           </div>
           <div
-            class="flex items-center justify-between border-b border-[var(--border)]/60 px-4 py-2.5"
+            class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/60 px-4 py-2.5"
           >
             <UiTabs v-model="activeTab" :items="visibleTabs" />
-            <UiButton
-              v-if="canViewTemplates || canUpload"
-              size="sm"
-              variant="secondary"
-              :disabled="loadingRemote"
-              @click="refreshRemoteData"
-            >
-              <RefreshCw class="h-3.5 w-3.5" :class="loadingRemote ? 'animate-spin' : ''" /> 刷新
-            </UiButton>
+            <div class="flex items-center gap-2">
+              <div v-if="activeTab === 'templates'" class="relative w-48">
+                <Search
+                  class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted-foreground)]"
+                />
+                <input
+                  v-model="templateKeyword"
+                  type="text"
+                  placeholder="搜索模板名称或编码…"
+                  class="ot-input !h-7 w-full pr-7 pl-7 text-xs"
+                  @input="scheduleTemplateSearch"
+                  @keydown.enter="fetchTemplatePage(1)"
+                />
+                <button
+                  v-if="templateKeyword"
+                  type="button"
+                  aria-label="清空搜索"
+                  class="absolute top-1/2 right-1.5 inline-flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+                  @click="clearTemplateSearch"
+                >
+                  <X class="h-3 w-3" />
+                </button>
+              </div>
+              <UiButton
+                v-if="canViewTemplates || canUpload"
+                size="sm"
+                variant="secondary"
+                :disabled="loadingRemote"
+                @click="refreshRemoteData()"
+              >
+                <RefreshCw class="h-3.5 w-3.5" :class="loadingRemote ? 'animate-spin' : ''" /> 刷新
+              </UiButton>
+            </div>
           </div>
 
-          <div class="flex-1 overflow-y-auto p-4 text-xs">
-            <!-- 1. 模板契约 -->
-            <div v-if="activeTab === 'templates'" class="flex flex-col gap-2.5">
-              <div
-                v-if="templates.length === 0"
-                class="py-8 text-center text-[var(--muted-foreground)]"
-              >
-                {{ loadingRemote ? '正在拉取平台文件模板…' : '当前租户暂无可用文件模板' }}
-              </div>
-              <div
-                v-for="tpl in templates"
-                :key="tpl.id"
-                class="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)]/80 bg-[var(--canvas)]/60 px-3.5 py-2.5"
-              >
-                <div class="min-w-0">
-                  <div class="flex items-center gap-2 font-medium text-[var(--foreground)]">
-                    <span class="truncate">{{ tpl.templateName || tpl.templateCode }}</span>
-                    <UiBadge tone="neutral">{{ tpl.templateCode }}</UiBadge>
-                    <UiBadge tone="primary">{{ tpl.charset }} · "{{ tpl.delimiter }}"</UiBadge>
-                  </div>
-                  <div
-                    v-if="tpl.description"
-                    class="mt-0.5 truncate text-[11px] text-[var(--muted-foreground)]"
-                  >
-                    {{ tpl.description }}
-                  </div>
-                </div>
-                <UiButton size="sm" variant="secondary" @click="handleExportTemplateSchema(tpl)">
-                  <FileCode2 class="h-3.5 w-3.5" /> 导出本地契约
-                </UiButton>
-              </div>
-            </div>
+          <!-- 1. 模板契约（内部表格滚动 + 固定底部分页栏） -->
+          <PlatformTemplatesTab
+            v-if="activeTab === 'templates'"
+            :items="templates"
+            :total="templateTotal"
+            :page-no="templatePageNo"
+            :page-size="TEMPLATE_PAGE_SIZE"
+            :has-more="templateHasMore"
+            :loading="loadingRemote"
+            :keyword="templateKeyword"
+            @export-schema="handleExportTemplateSchema"
+            @page-change="fetchTemplatePage"
+          />
 
-            <!-- 2. 流式分片直投 -->
-            <div v-else-if="activeTab === 'upload'" class="flex flex-col gap-3.5">
-              <div class="rounded-xl border border-[var(--border)]/80 bg-[var(--canvas)]/60 p-3">
-                <div class="text-[11px] text-[var(--muted-foreground)]">当前待投递文件</div>
-                <div class="mt-1 truncate font-mono text-[var(--foreground)]">
-                  {{ currentFilePath || '尚未打开文件（请先拖入或 ⌘O 选择本地文件）' }}
-                </div>
-              </div>
-
-              <div class="grid grid-cols-2 gap-3">
-                <label class="flex flex-col gap-1">
-                  <span class="text-[11px] font-medium text-[var(--muted-foreground)]">
-                    接收通道（channelCode）
-                  </span>
-                  <select v-if="channels.length > 0" v-model="channelCode" class="ot-select">
-                    <option v-for="c in channels" :key="c.id" :value="c.channelCode">
-                      {{ c.channelName }} ({{ c.channelCode }})
-                    </option>
-                  </select>
-                  <input
-                    v-else
-                    v-model="channelCode"
-                    type="text"
-                    placeholder="如 SFTP_INBOUND_01"
-                    class="ot-input font-mono"
-                  />
-                </label>
-                <label class="flex flex-col gap-1">
-                  <span class="text-[11px] font-medium text-[var(--muted-foreground)]">
-                    断点续传 fileId（可选）
-                  </span>
-                  <input
-                    v-model="resumeFileId"
-                    type="text"
-                    placeholder="首次上传留空"
-                    class="ot-input font-mono"
-                  />
-                </label>
-              </div>
-
-              <label class="inline-flex items-center gap-2 text-[var(--foreground)]">
-                <input v-model="confirmArrival" type="checkbox" class="rounded" />
-                <span>全部分片合并完成后自动调用「确认文件到达」触发跑批</span>
-              </label>
-
-              <div v-if="targets.length > 0" class="text-[11px] text-[var(--muted-foreground)]">
-                已配置到达组目标：{{ targets.map((t) => t.fileGroupCode).join('、') }}
-              </div>
-
-              <div class="flex justify-end">
-                <UiButton
-                  variant="primary"
-                  :disabled="!currentFilePath"
-                  @click="handleStartChunkUpload"
-                >
-                  <UploadCloud class="h-3.5 w-3.5" /> 开始 4 MiB 流式分片直投
-                </UiButton>
-              </div>
-            </div>
-
-            <!-- 3. 平台失败错误行拉取 -->
-            <div v-else class="flex flex-col gap-3.5">
-              <div class="text-[var(--muted-foreground)]">
-                输入平台批处理中报错的 <code class="font-mono">fileId</code>，一键流式下载错误记录
-                CSV 到本地，并自动在 OttoK 中打开用于检索与坏行修复。
-              </div>
-              <div class="flex items-end gap-3">
-                <label class="flex flex-1 flex-col gap-1">
-                  <span class="text-[11px] font-medium text-[var(--muted-foreground)]">
-                    平台文件 ID（fileId）
-                  </span>
-                  <input
-                    v-model="errorFileId"
-                    type="text"
-                    placeholder="例如 1024"
-                    class="ot-input font-mono"
-                    @keydown.enter="handleDownloadErrors"
-                  />
-                </label>
-                <UiButton variant="primary" :disabled="submitting" @click="handleDownloadErrors">
-                  <Download class="h-3.5 w-3.5" /> 拉取并打开排障
-                </UiButton>
-              </div>
-            </div>
+          <!-- 2 & 3. 分片直投 / 错误排障 -->
+          <div v-else class="flex-1 overflow-y-auto p-4 text-xs">
+            <PlatformTransferTabs
+              v-model:channel-code="channelCode"
+              v-model:resume-file-id="resumeFileId"
+              v-model:confirm-arrival="confirmArrival"
+              v-model:error-file-id="errorFileId"
+              :mode="activeTab === 'upload' ? 'upload' : 'errors'"
+              :current-file-path="currentFilePath"
+              :channels="channels"
+              :targets="targets"
+              :submitting="submitting"
+              @start-upload="handleStartChunkUpload"
+              @download-errors="handleDownloadErrors"
+            />
           </div>
         </div>
       </div>
