@@ -4,6 +4,7 @@ pub mod align;
 pub mod atomic;
 pub mod batch_inspect;
 pub mod encoding;
+pub mod format_convert;
 pub mod gzip;
 pub mod inspect;
 pub mod jsonl;
@@ -37,6 +38,12 @@ pub use batch_inspect::{
 pub use encoding::{
     detect_encoding, transcode_file_with_progress, EncodingDetectResult, SourceEncoding,
     TranscodeOptions, TranscodeReport,
+};
+pub use format_convert::{
+    convert_bin_fixed_with_progress, csv_to_json_with_progress, json_to_csv_with_progress,
+    preview_hex_dump, BinFixedConvertOptions, BinFixedConvertReport, BinFixedDirection,
+    CsvToJsonOptions, CsvToJsonReport, HexDumpReport, HexDumpRow, JsonToCsvOptions,
+    JsonToCsvReport,
 };
 pub use gzip::{
     compress_gzip_with_progress, decompress_gzip_with_progress, inspect_gzip_with_progress,

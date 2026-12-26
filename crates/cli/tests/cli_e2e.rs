@@ -236,4 +236,57 @@ fn end_to_end_v03_align_log_and_rename_cli() {
         .unwrap();
     assert!(out.status.success());
     assert!(rename_dir.join("PAY_a.txt").exists());
+
+    // 4. JSONL <-> CSV + no-newline .bin <-> CSV + hex-preview
+    let jsonl = dir.path().join("items.jsonl");
+    let csv_from_json = dir.path().join("items.csv");
+    let jsonl_back = dir.path().join("items_back.jsonl");
+    let bin_file = dir.path().join("items.bin");
+    std::fs::write(&jsonl, "{\"id\":1,\"meta\":{\"k\":\"v\"}}\n").unwrap();
+
+    let out = Command::new(ottok_bin())
+        .args([
+            "json-to-csv",
+            jsonl.to_str().unwrap(),
+            "-o",
+            csv_from_json.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+
+    let out = Command::new(ottok_bin())
+        .args([
+            "csv-to-json",
+            csv_from_json.to_str().unwrap(),
+            "-o",
+            jsonl_back.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+
+    let fields_json = r#"[{"name":"id","width":4,"align":"RIGHT","padChar":"0"},{"name":"k","width":4,"align":"LEFT","padChar":" "}]"#;
+    let out = Command::new(ottok_bin())
+        .args([
+            "bin-convert",
+            csv_from_json.to_str().unwrap(),
+            "-o",
+            bin_file.to_str().unwrap(),
+            "--direction",
+            "DELIMITED_TO_BIN",
+            "--fields-json",
+            fields_json,
+            "--has-header",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(std::fs::metadata(&bin_file).unwrap().len(), 8);
+
+    let out = Command::new(ottok_bin())
+        .args(["hex-preview", bin_file.to_str().unwrap(), "--bytes", "16"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
 }

@@ -4,24 +4,27 @@ use std::process::ExitCode;
 use batch_toolkit_core::{
     align_delimited_file_with_progress, analyze_log_with_progress,
     check_or_align_fixed_width_with_progress, clean_file_with_progress,
-    compress_gzip_with_progress, convert_fixed_delimited_with_progress,
+    compress_gzip_with_progress, convert_bin_fixed_with_progress,
+    convert_fixed_delimited_with_progress, csv_to_json_with_progress,
     decompress_gzip_with_progress, detect_encoding, execute_batch_rename,
     extract_log_trace_with_progress, generate_chk_file_with_progress,
     generate_mock_file_with_progress, inspect_directory_with_progress, inspect_file,
-    inspect_gzip_with_progress, inspect_jsonl_with_progress, mask_file_with_progress,
-    merge_files_with_progress, normalize_file_with_progress, preview_batch_rename, preview_lines,
-    preview_tail, profile_file_with_progress, reconcile_files_with_progress,
-    run_recipe_with_progress, search_file_with_progress, slice_log_by_time_with_progress,
-    sniff_file, split_by_column_with_progress, split_file_with_progress,
-    transcode_file_with_progress, validate_rules_with_progress, validate_with_schema_with_progress,
-    verify_chk_file, verify_directory_chk, BatchRenameOptions, ByteWidthEncoding,
-    ChkGenerateOptions, ColumnMaskRule, ColumnSchemaRule, ColumnSplitOptions,
-    DelimitedAlignOptions, FileInspectOptions, FileSearchOptions, FixedConvertDirection,
-    FixedConvertOptions, FixedFieldSpec, FixedWidthOptions, GzipInspectOptions, LogAnalyzeOptions,
-    LogTimeSliceOptions, LogTraceExtractOptions, MaskOptions, MaskStrategy, MergeOptions,
-    MockFormat, MockGenerateOptions, NormalizeOptions, OttokRecipe, OttokSchemaContract,
-    OverflowPolicy, ProfileOptions, ReconcileOptions, RenameCaseMode, RulesValidateOptions,
-    SourceEncoding, SplitOptions, TargetLineEnding, TranscodeOptions,
+    inspect_gzip_with_progress, inspect_jsonl_with_progress, json_to_csv_with_progress,
+    mask_file_with_progress, merge_files_with_progress, normalize_file_with_progress,
+    preview_batch_rename, preview_hex_dump, preview_lines, preview_tail,
+    profile_file_with_progress, reconcile_files_with_progress, run_recipe_with_progress,
+    search_file_with_progress, slice_log_by_time_with_progress, sniff_file,
+    split_by_column_with_progress, split_file_with_progress, transcode_file_with_progress,
+    validate_rules_with_progress, validate_with_schema_with_progress, verify_chk_file,
+    verify_directory_chk, BatchRenameOptions, BinFixedConvertOptions, BinFixedDirection,
+    ByteWidthEncoding, ChkGenerateOptions, ColumnMaskRule, ColumnSchemaRule, ColumnSplitOptions,
+    CsvToJsonOptions, DelimitedAlignOptions, FileInspectOptions, FileSearchOptions,
+    FixedConvertDirection, FixedConvertOptions, FixedFieldSpec, FixedWidthOptions,
+    GzipInspectOptions, JsonToCsvOptions, LogAnalyzeOptions, LogTimeSliceOptions,
+    LogTraceExtractOptions, MaskOptions, MaskStrategy, MergeOptions, MockFormat,
+    MockGenerateOptions, NormalizeOptions, OttokRecipe, OttokSchemaContract, OverflowPolicy,
+    ProfileOptions, ReconcileOptions, RenameCaseMode, RulesValidateOptions, SourceEncoding,
+    SplitOptions, TargetLineEnding, TranscodeOptions,
 };
 use clap::{Parser, Subcommand};
 use serde::Serialize;
@@ -376,6 +379,57 @@ enum Commands {
         suffix: String,
         #[arg(long, default_value_t = false)]
         apply: bool,
+    },
+    /// JSONL / JSON 数组 → CSV 流式转换（支持嵌套字段点号扁平化）
+    JsonToCsv {
+        file: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = ',')]
+        delimiter: char,
+        #[arg(long, default_value_t = false)]
+        no_flatten: bool,
+        #[arg(long, default_value_t = false)]
+        no_header: bool,
+    },
+    /// CSV / 分隔符 → JSONL 或 JSON 数组流式转换
+    CsvToJson {
+        file: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = ',')]
+        delimiter: char,
+        #[arg(long, default_value_t = false)]
+        array: bool,
+        #[arg(long, default_value_t = false)]
+        no_header: bool,
+        #[arg(long, default_value_t = false)]
+        strings_only: bool,
+    },
+    /// 无换行纯定长 .bin/.dat ↔ 分隔符流式互转（支持 GBK / UTF-8 字节宽）
+    BinConvert {
+        file: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        /// BIN_TO_DELIMITED 或 DELIMITED_TO_BIN
+        #[arg(long)]
+        direction: String,
+        #[arg(long)]
+        fields_json: String,
+        #[arg(long, default_value_t = ',')]
+        delimiter: char,
+        #[arg(long, default_value = "GBK")]
+        encoding: String,
+        #[arg(long, default_value_t = false)]
+        has_header: bool,
+    },
+    /// 十六进制 Hex 预览与文件魔数识别
+    HexPreview {
+        file: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        offset: u64,
+        #[arg(long, default_value_t = 256)]
+        bytes: usize,
     },
 }
 
@@ -1085,5 +1139,89 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Commands::JsonToCsv {
+            file,
+            output,
+            delimiter,
+            no_flatten,
+            no_header,
+        } => {
+            let opts = JsonToCsvOptions {
+                delimiter,
+                columns: Vec::new(),
+                infer_rows: 2000,
+                flatten_nested: !no_flatten,
+                write_header: !no_header,
+            };
+            match json_to_csv_with_progress(&file, &output, &opts, None, |_| {}) {
+                Ok(report) => print_json(&report),
+                Err(err) => fail_err(err),
+            }
+        }
+        Commands::CsvToJson {
+            file,
+            output,
+            delimiter,
+            array,
+            no_header,
+            strings_only,
+        } => {
+            let opts = CsvToJsonOptions {
+                delimiter,
+                csv_quoted: true,
+                has_header: !no_header,
+                output_array: array,
+                infer_types: !strings_only,
+            };
+            match csv_to_json_with_progress(&file, &output, &opts, None, |_| {}) {
+                Ok(report) => print_json(&report),
+                Err(err) => fail_err(err),
+            }
+        }
+        Commands::BinConvert {
+            file,
+            output,
+            direction,
+            fields_json,
+            delimiter,
+            encoding,
+            has_header,
+        } => {
+            let fields: Vec<FixedFieldSpec> = match serde_json::from_str(&fields_json) {
+                Ok(v) => v,
+                Err(err) => return fail_err(format!("fields-json 解析失败: {err}")),
+            };
+            let dir = if direction.eq_ignore_ascii_case("DELIMITED_TO_BIN") {
+                BinFixedDirection::DelimitedToBin
+            } else {
+                BinFixedDirection::BinToDelimited
+            };
+            let enc = if encoding.eq_ignore_ascii_case("UTF8") {
+                ByteWidthEncoding::Utf8
+            } else {
+                ByteWidthEncoding::Gbk
+            };
+            let opts = BinFixedConvertOptions {
+                direction: dir,
+                fields,
+                delimiter,
+                encoding: enc,
+                csv_quoted: true,
+                has_header,
+                trim_padding: true,
+            };
+            match convert_bin_fixed_with_progress(&file, &output, &opts, None, |_| {}) {
+                Ok(report) => print_json(&report),
+                Err(err) => fail_err(err),
+            }
+        }
+        Commands::HexPreview {
+            file,
+            offset,
+            bytes,
+        } => match preview_hex_dump(&file, offset, bytes) {
+            Ok(report) => print_json(&report),
+            Err(err) => fail_err(err),
+        },
     }
 }

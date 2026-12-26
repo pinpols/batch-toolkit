@@ -898,6 +898,10 @@ pub fn run() {
             ops_commands::cmd_rename_preview,
             ops_commands::cmd_rename_execute,
             ops_commands::cmd_rename_undo,
+            ops_commands::cmd_json_to_csv,
+            ops_commands::cmd_csv_to_json,
+            ops_commands::cmd_bin_fixed_convert,
+            ops_commands::cmd_preview_hex,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run OttoK");

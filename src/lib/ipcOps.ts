@@ -4,14 +4,21 @@ import type {
   BatchRenameExecuteReport,
   BatchRenameOptions,
   BatchRenamePreviewReport,
+  BinFixedConvertOptions,
+  BinFixedConvertReport,
   ColumnSplitOptions,
   ColumnSplitReport,
+  CsvToJsonOptions,
+  CsvToJsonReport,
   DelimitedAlignOptions,
   DelimitedAlignReport,
   FixedConvertOptions,
   FixedConvertReport,
   FixedWidthOptions,
   FixedWidthReport,
+  HexDumpReport,
+  JsonToCsvOptions,
+  JsonToCsvReport,
   LogAnalyzeOptions,
   LogAnalyzeReport,
   LogTimeSliceOptions,
@@ -158,4 +165,60 @@ export async function undoBatchRename(
   journal: RenameJournalEntry[],
 ): Promise<BatchRenameExecuteReport> {
   return invoke<BatchRenameExecuteReport>('cmd_rename_undo', { journal })
+}
+
+export async function jsonToCsv(
+  taskId: string,
+  sourcePath: string,
+  outputPath: string,
+  options: JsonToCsvOptions,
+  onProgress?: (p: TaskProgress) => void,
+): Promise<JsonToCsvReport> {
+  return invoke<JsonToCsvReport>('cmd_json_to_csv', {
+    taskId,
+    sourcePath,
+    outputPath,
+    options,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function csvToJson(
+  taskId: string,
+  sourcePath: string,
+  outputPath: string,
+  options: CsvToJsonOptions,
+  onProgress?: (p: TaskProgress) => void,
+): Promise<CsvToJsonReport> {
+  return invoke<CsvToJsonReport>('cmd_csv_to_json', {
+    taskId,
+    sourcePath,
+    outputPath,
+    options,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function convertBinFixed(
+  taskId: string,
+  sourcePath: string,
+  outputPath: string,
+  options: BinFixedConvertOptions,
+  onProgress?: (p: TaskProgress) => void,
+): Promise<BinFixedConvertReport> {
+  return invoke<BinFixedConvertReport>('cmd_bin_fixed_convert', {
+    taskId,
+    sourcePath,
+    outputPath,
+    options,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function previewHexDump(
+  path: string,
+  startOffset = 0,
+  maxBytes = 256,
+): Promise<HexDumpReport> {
+  return invoke<HexDumpReport>('cmd_preview_hex', { path, startOffset, maxBytes })
 }

@@ -16,7 +16,10 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
   - 多行事件级 `traceId` / `jobInstanceId` / 线程名链路抽丝（命中即保留完整堆栈）。
 - **批量文件重命名引擎 (`crates/core/src/rename.rs`)**：
   - 支持模板（`{name}`/`{date}`/`{seq:03}`/`{ext}`）、查找替换（含正则）、前缀/后缀、大小写规范与扩展名过滤，Dry-Run 预览冲突拦截、两阶段安全落盘与一键撤销回滚。
-- **CLI 与桌面端全面接入**：新增 `ottok align`、`fixed-check`、`fixed-convert`、`split-column`、`log-analyze`、`log-slice`、`log-trace`、`rename` 8 个子命令，桌面端新增「大日志分析（⌘8）」、「批量重命名（⌘9）」及「清洗转码」内嵌对齐与分组拆分面板。
+- **JSON / JSONL ↔ CSV 与无换行纯定长 `.bin`/`.dat` 互转及 Hex 预览 (`crates/core/src/format_convert.rs`)**：
+  - JSONL / JSON 数组 → CSV（支持嵌套对象点号 `a.b` 扁平化与自动列头推断）及 CSV → JSONL / JSON 数组（支持数值/布尔类型推断，保留前导零编号为字符串）。
+  - 无换行符纯定长 `.bin` / `.dat` ↔ 分隔符流式互转（UTF-8 / GBK 精确字节宽）与 O(1) 偏移十六进制 Hex 预览器（含魔数识别）。
+- **CLI 与桌面端全面接入**：新增 `ottok align`、`fixed-check`、`fixed-convert`、`split-column`、`json-to-csv`、`csv-to-json`、`bin-convert`、`hex-preview`、`log-analyze`、`log-slice`、`log-trace`、`rename` 12 个子命令，桌面端新增「大日志分析（⌘8）」、「批量重命名（⌘9）」及「清洗转码」内嵌对齐、分组拆分、格式互转与 Hex 预览面板。
 
 ## [0.2.0] - 2026-12-26
 

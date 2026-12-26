@@ -216,3 +216,75 @@ export interface BatchRenameExecuteReport {
   skippedCount: number
   journal: RenameJournalEntry[]
 }
+
+export interface JsonToCsvOptions {
+  delimiter?: string
+  columns?: string[]
+  inferRows?: number
+  flattenNested?: boolean
+  writeHeader?: boolean
+}
+
+export interface JsonToCsvReport {
+  sourcePath: string
+  outputPath: string
+  detectedFormat: string
+  columns: string[]
+  writtenRows: number
+  skippedLines: number
+  elapsedMs: number
+}
+
+export interface CsvToJsonOptions {
+  delimiter?: string
+  csvQuoted?: boolean
+  hasHeader?: boolean
+  outputArray?: boolean
+  inferTypes?: boolean
+}
+
+export interface CsvToJsonReport {
+  sourcePath: string
+  outputPath: string
+  outputFormat: string
+  writtenRecords: number
+  elapsedMs: number
+}
+
+export type BinFixedDirection = 'BIN_TO_DELIMITED' | 'DELIMITED_TO_BIN'
+
+export interface BinFixedConvertOptions {
+  direction: BinFixedDirection
+  fields: FixedFieldSpec[]
+  delimiter?: string
+  encoding?: ByteWidthEncoding
+  csvQuoted?: boolean
+  hasHeader?: boolean
+  trimPadding?: boolean
+}
+
+export interface BinFixedConvertReport {
+  sourcePath: string
+  outputPath: string
+  recordByteWidth: number
+  processedRecords: number
+  trailingPartialBytes: number
+  truncatedFields: number
+  elapsedMs: number
+}
+
+export interface HexDumpRow {
+  offset: number
+  offsetHex: string
+  hexBytes: string
+  asciiPreview: string
+}
+
+export interface HexDumpReport {
+  path: string
+  fileSizeBytes: number
+  startOffset: number
+  bytesRead: number
+  magicHint: string
+  rows: HexDumpRow[]
+}
