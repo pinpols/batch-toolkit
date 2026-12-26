@@ -42,6 +42,15 @@ export interface PlatformSessionStatus {
   authorities: string[]
 }
 
+export interface PlatformLoginResult {
+  authStatus: string
+  session: PlatformSessionStatus | null
+  challengeId: string | null
+  username: string | null
+  tenantId: string | null
+  mustChangePassword: boolean
+}
+
 export interface PlatformTenantSummary {
   tenantId: string
   tenantName: string

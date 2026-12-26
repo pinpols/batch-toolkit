@@ -18,8 +18,8 @@ use history::{InterruptedTask, LocalHistoryStore, TaskHistoryRecord};
 use platform_client::{
     convert_template_to_schema, PlatformChannelSummary, PlatformClientState,
     PlatformErrorDownloadReport, PlatformFileTemplatePage, PlatformFileTemplateSummary,
-    PlatformSessionStatus, PlatformTenantSummary, PlatformUploadReport, PlatformUploadRequest,
-    PlatformUploadTarget,
+    PlatformLoginResult, PlatformSessionStatus, PlatformTenantSummary, PlatformUploadReport,
+    PlatformUploadRequest, PlatformUploadTarget,
 };
 use task_guard::TaskRegistry;
 use tauri::ipc::Channel;
@@ -58,11 +58,31 @@ async fn cmd_platform_login(
     username: String,
     password: String,
     state: State<'_, PlatformClientState>,
-) -> Result<PlatformSessionStatus, String> {
+) -> Result<PlatformLoginResult, String> {
     let client = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || client.login(&base_url, &username, &password))
         .await
         .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_platform_verify_mfa(
+    challenge_id: String,
+    code: String,
+    trust_device: bool,
+    state: State<'_, PlatformClientState>,
+) -> Result<PlatformLoginResult, String> {
+    let client = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        client.verify_mfa(&challenge_id, &code, trust_device)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+fn cmd_platform_cancel_mfa(state: State<'_, PlatformClientState>) {
+    state.cancel_mfa();
 }
 
 #[tauri::command]
@@ -106,6 +126,7 @@ async fn cmd_platform_delete_saved_password(
     username: String,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _ = platform_client::credentials::delete_trusted_device(&base_url, &username);
         platform_client::credentials::delete_password(&base_url, &username)
     })
     .await
@@ -393,6 +414,8 @@ pub fn run() {
             cmd_uninstall_cli,
             cmd_platform_status,
             cmd_platform_login,
+            cmd_platform_verify_mfa,
+            cmd_platform_cancel_mfa,
             cmd_platform_logout,
             cmd_platform_load_saved_password,
             cmd_platform_save_password,

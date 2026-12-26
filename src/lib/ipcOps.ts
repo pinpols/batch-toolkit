@@ -5,6 +5,7 @@ import { Channel, invoke } from '@/lib/ipc'
 import type {
   DeepLinkPayload,
   PlatformFileTemplatePage,
+  PlatformLoginResult,
   PlatformSessionStatus,
   PlatformTenantSummary,
 } from '@/types/platform'
@@ -264,6 +265,26 @@ export async function cleanupLocalData(alsoUninstallCli: boolean): Promise<Local
 
 export async function openLocalDataDir(): Promise<string> {
   return invoke<string>('cmd_open_local_data_dir')
+}
+
+export async function platformVerifyMfa(
+  challengeId: string,
+  code: string,
+  trustDevice: boolean,
+): Promise<PlatformLoginResult> {
+  return invoke<PlatformLoginResult>('cmd_platform_verify_mfa', {
+    challengeId,
+    code,
+    trustDevice,
+  })
+}
+
+export async function platformCancelMfa(): Promise<void> {
+  try {
+    await invoke<void>('cmd_platform_cancel_mfa')
+  } catch {
+    // 非桌面环境静默跳过
+  }
 }
 
 export async function platformLoadSavedPassword(

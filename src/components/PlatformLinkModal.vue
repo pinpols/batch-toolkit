@@ -8,14 +8,16 @@ import PlatformTransferTabs from '@/components/PlatformTransferTabs.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiTabs from '@/components/ui/UiTabs.vue'
-import { usePlatformCredentials } from '@/composables/usePlatformCredentials'
+import {
+  resolvePlatformRoleAccess,
+  usePlatformCredentials,
+} from '@/composables/usePlatformCredentials'
 import { formatBytes } from '@/lib/format'
 import {
   createTaskId,
   pickSavePath,
   platformDownloadErrors,
   platformListUploadTargets,
-  platformLogin,
   platformLogout,
   platformTemplateToSchema,
   platformUploadChunked,
@@ -56,51 +58,31 @@ const {
   password,
   rememberPassword,
   hasSavedPassword,
+  mfaChallengeId,
+  mfaUsername,
+  mfaCode,
+  trustDevice,
   persistRememberChoice,
+  resetMfaState,
+  cancelMfa,
   hydrateSavedPassword,
-  persistAfterLogin,
   clearSavedPassword,
+  submitCredentials,
+  submitMfa,
 } = usePlatformCredentials()
 const submitting = ref(false)
 const inlineFeedback = ref<{ kind: 'info' | 'error'; text: string } | null>(null)
 
-const authorities = computed(() => new Set(props.status.authorities ?? []))
-const isSystemTenant = computed(() => !props.status.tenantId || props.status.tenantId === 'system')
-const isAdmin = computed(() => authorities.value.has('ROLE_ADMIN'))
-const isAuditor = computed(() => authorities.value.has('ROLE_AUDITOR'))
-const isTenantAdmin = computed(() => authorities.value.has('ROLE_TENANT_ADMIN'))
-const isTenantUser = computed(() => authorities.value.has('ROLE_TENANT_USER'))
-
-const canSwitchTenant = computed(() => isAdmin.value || isAuditor.value)
-const canViewTemplates = computed(() => isAdmin.value || isTenantAdmin.value || isAuditor.value)
-const canUpload = computed(() => (isTenantAdmin.value || isAdmin.value) && !isSystemTenant.value)
-
 const tenants = ref<PlatformTenantSummary[]>([])
 const switchingTenant = ref(false)
 
-const visibleTabs = computed(() => {
-  const list: Array<{ id: 'templates' | 'upload' | 'errors'; label: string }> = []
-  if (canViewTemplates.value) list.push({ id: 'templates', label: '模板契约' })
-  if (canUpload.value) list.push({ id: 'upload', label: '分片直投' })
-  list.push({ id: 'errors', label: '错误排障' })
-  return list
-})
-
-const roleHint = computed(() => {
-  if (!props.status.connected) return ''
-  if (isAdmin.value && isSystemTenant.value) {
-    return tenants.value.length > 0
-      ? '当前位于 system 作用域，请从上方切换目标业务租户以查看模板或执行分片直投。'
-      : '当前为平台超管（system）且尚未检测到可用业务租户，请先在 OtterFlow 控制台创建租户。'
-  }
-  if (isAuditor.value) {
-    return '当前为平台只读审计账号，可切换租户查看模板契约与拉取错误行，不支持分片上传。'
-  }
-  if (isTenantUser.value && !isTenantAdmin.value) {
-    return '当前为租户只读账号，仅支持按 fileId 拉取错误行排障；如需直投上传或导出模板，请使用租户管理员账号。'
-  }
-  return ''
-})
+const access = computed(() => resolvePlatformRoleAccess(props.status, tenants.value.length))
+const isSystemTenant = computed(() => access.value.isSystemTenant)
+const canSwitchTenant = computed(() => access.value.canSwitchTenant)
+const canViewTemplates = computed(() => access.value.canViewTemplates)
+const canUpload = computed(() => access.value.canUpload)
+const visibleTabs = computed(() => access.value.visibleTabs)
+const roleHint = computed(() => access.value.roleHint)
 
 watch(
   visibleTabs,
@@ -132,28 +114,45 @@ const errorFileId = ref('')
 
 async function handleClearSavedPassword() {
   await clearSavedPassword()
-  inlineFeedback.value = { kind: 'info', text: '已从系统钥匙串清除该账号的保存密码' }
+  inlineFeedback.value = { kind: 'info', text: '已从系统钥匙串清除该账号的保存密码与可信设备令牌' }
+}
+
+async function handleCancelMfa() {
+  inlineFeedback.value = null
+  await cancelMfa()
+}
+
+function applyAuthenticatedOutcome(session: PlatformSessionStatus, mustChangePassword: boolean) {
+  inlineFeedback.value = mustChangePassword
+    ? { kind: 'info', text: '平台提示当前密码需要更新，建议尽快在 Web 控制台修改密码。' }
+    : null
+  emit('statusChange', session)
+  void refreshRemoteData(session)
 }
 
 async function handleLogin() {
   inlineFeedback.value = null
-  const url = baseUrl.value.trim()
-  const user = username.value.trim()
-  const pwd = password.value
-  if (!url || !user || !pwd) {
-    inlineFeedback.value = { kind: 'error', text: '请完整填写平台地址、账号与密码' }
-    return
-  }
   submitting.value = true
   try {
-    const next = await platformLogin(url, user, pwd)
-    await persistAfterLogin(url, user, pwd)
-    password.value = ''
-    inlineFeedback.value = null
-    emit('statusChange', next)
-    void refreshRemoteData(next)
+    const outcome = await submitCredentials()
+    if (outcome) {
+      applyAuthenticatedOutcome(outcome.session, outcome.mustChangePassword)
+    }
   } catch (e) {
-    inlineFeedback.value = { kind: 'error', text: String(e) }
+    inlineFeedback.value = { kind: 'error', text: e instanceof Error ? e.message : String(e) }
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function handleVerifyMfa() {
+  inlineFeedback.value = null
+  submitting.value = true
+  try {
+    const outcome = await submitMfa()
+    applyAuthenticatedOutcome(outcome.session, outcome.mustChangePassword)
+  } catch (e) {
+    inlineFeedback.value = { kind: 'error', text: e instanceof Error ? e.message : String(e) }
   } finally {
     submitting.value = false
   }
@@ -203,7 +202,9 @@ async function handleSwitchTenant(targetTenantId: string) {
 async function fetchTemplatePage(pageNo = 1) {
   if (!props.status.connected || !canViewTemplates.value) return
   loadingRemote.value = true
-  inlineFeedback.value = null
+  if (inlineFeedback.value?.kind === 'error') {
+    inlineFeedback.value = null
+  }
   try {
     const page = await platformListTemplates(templateKeyword.value, pageNo, TEMPLATE_PAGE_SIZE)
     templates.value = page.items
@@ -240,7 +241,9 @@ async function refreshRemoteData(overrideStatus?: PlatformSessionStatus, loadTen
   const auths = new Set(current.authorities ?? [])
   const allowSwitch = auths.has('ROLE_ADMIN') || auths.has('ROLE_AUDITOR')
   loadingRemote.value = true
-  inlineFeedback.value = null
+  if (inlineFeedback.value?.kind === 'error') {
+    inlineFeedback.value = null
+  }
   try {
     if (allowSwitch && loadTenants) {
       const tenantList = await platformListTenants()
@@ -388,6 +391,7 @@ watch(
       if (props.status.connected && templates.value.length === 0) {
         void refreshRemoteData()
       } else if (!props.status.connected) {
+        resetMfaState()
         void hydrateSavedPassword()
       }
     }
@@ -475,16 +479,22 @@ watch(
           {{ inlineFeedback.text }}
         </div>
 
-        <!-- 未连接：可选登录表单 -->
+        <!-- 未连接：可选登录表单（支持 TOTP MFA 二步验证 + 可信设备） -->
         <PlatformLoginForm
           v-if="!status.connected"
           v-model:base-url="baseUrl"
           v-model:username="username"
           v-model:password="password"
           v-model:remember-password="rememberPassword"
+          v-model:mfa-code="mfaCode"
+          v-model:trust-device="trustDevice"
           :submitting="submitting"
           :has-saved-password="hasSavedPassword"
+          :mfa-challenge-id="mfaChallengeId"
+          :mfa-username="mfaUsername"
           @submit="handleLogin"
+          @submit-mfa="handleVerifyMfa"
+          @cancel-mfa="handleCancelMfa"
           @clear-saved="handleClearSavedPassword"
           @remember-change="persistRememberChoice"
         />
