@@ -23,6 +23,8 @@ pub enum InspectError {
         #[source]
         source: std::io::Error,
     },
+    #[error("参数无效: {0}")]
+    InvalidOption(String),
     #[error("任务已被用户取消")]
     Cancelled,
 }
