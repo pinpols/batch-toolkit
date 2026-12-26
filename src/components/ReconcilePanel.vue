@@ -119,51 +119,67 @@ async function runReconcile(withExport = false) {
       >
         <div>
           <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
-            两个文件对比
+            双文件离线对账
           </h2>
           <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-            将当前文件与右侧文件逐条核对，找出多出、缺少或内容不同的记录
+            按主键或整行逐条核对左右文件，识别多出、缺失与内容差异
           </p>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <UiButton
-            variant="primary"
-            size="sm"
-            class="w-24 shrink-0 whitespace-nowrap"
-            :disabled="busy || !filePath || !rightPath.trim()"
-            @click="runReconcile(false)"
+        <div class="flex flex-wrap items-center gap-2.5">
+          <label
+            class="inline-flex h-7 cursor-pointer items-center gap-1.5 text-xs text-[var(--muted-foreground)]"
           >
-            <GitCompareArrows class="h-3.5 w-3.5" /> 开始对比
-          </UiButton>
+            <input v-model="skipHeader" type="checkbox" class="accent-[var(--primary)]" />
+            <span>跳过首行表头</span>
+          </label>
           <UiButton
             size="sm"
-            class="w-24 shrink-0 whitespace-nowrap"
+            class="shrink-0 whitespace-nowrap"
             :disabled="busy || !filePath || !rightPath.trim()"
+            :title="!filePath ? '请先拖入文件或点击顶栏「打开文件」(⌘O)' : undefined"
             @click="runReconcile(true)"
           >
             <Download class="h-3.5 w-3.5" /> 导出差异
+          </UiButton>
+          <UiButton
+            variant="primary"
+            size="sm"
+            class="shrink-0 whitespace-nowrap"
+            :disabled="busy || !filePath || !rightPath.trim()"
+            :title="!filePath ? '请先拖入文件或点击顶栏「打开文件」(⌘O)' : undefined"
+            @click="runReconcile(false)"
+          >
+            <GitCompareArrows class="h-3.5 w-3.5" /> 开始对比
           </UiButton>
         </div>
       </div>
 
       <div class="flex flex-col gap-3">
-        <div class="flex flex-wrap items-end gap-3">
-          <label class="flex min-w-60 flex-1 flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+        <!-- 对称双列文件槽：与下方 4 列参数栅格严格 2+2 对齐 -->
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
+            <span>左侧基准文件（当前打开）</span>
+            <div
+              class="flex h-8 items-center truncate rounded-lg border border-[var(--border)] bg-[var(--muted)]/40 px-2.5 font-mono text-xs"
+              :class="filePath ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)]/80'"
+              :title="filePath || '请先在顶栏打开或拖入左侧基准文件'"
+            >
+              <span class="truncate">{{ filePath || '尚未打开文件（拖入或 ⌘O 选择）' }}</span>
+            </div>
+          </div>
+
+          <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
             <span>右侧对比文件</span>
-            <div class="flex gap-2">
+            <div class="flex items-center gap-2">
               <input
                 v-model="rightPath"
-                class="ot-input flex-1"
-                placeholder="选择或粘贴右侧文件绝对路径"
+                class="ot-input h-8 min-w-0 flex-1"
+                placeholder="选择或粘贴右侧文件路径"
               />
-              <UiButton size="sm" class="w-20 shrink-0" @click="pickRightFile">
+              <UiButton size="md" class="shrink-0" @click="pickRightFile">
                 <FolderOpen class="h-3.5 w-3.5" /> 选择
               </UiButton>
             </div>
-          </label>
-          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5 text-xs">
-            <input v-model="skipHeader" type="checkbox" class="accent-[var(--primary)]" />
-            <span>跳过首行表头</span>
           </label>
         </div>
 

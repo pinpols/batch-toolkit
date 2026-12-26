@@ -9,11 +9,11 @@ export interface WorkbenchNotice {
   kind: 'info' | 'error'
   message: string
   targetModule?: WorkbenchModule
+  actionLabel?: string
   revealPath?: string
 }
 
 defineProps<{
-  showNeedsFileHint: boolean
   interruptedTasks: InterruptedTask[]
   fatalError: string | null
   runningTasks: RunningTask[]
@@ -23,7 +23,6 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{
-  pickFile: []
   recoverInterrupted: []
   dismissInterrupted: []
   dismissFatal: []
@@ -37,20 +36,6 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div
-    v-if="showNeedsFileHint"
-    class="flex shrink-0 items-center justify-between gap-3 rounded-xl border border-[var(--border)]/80 bg-[var(--card)]/75 px-4 py-2.5 text-xs text-[var(--muted-foreground)]"
-  >
-    <span> 还没有选择文件：把文件拖进窗口，或按 <kbd class="font-mono">⌘O</kbd> 选择 </span>
-    <button
-      type="button"
-      class="cursor-pointer rounded-lg border border-[var(--primary)]/40 bg-[var(--primary)]/12 px-2.5 py-1 text-[11px] font-medium text-[var(--primary)] transition hover:bg-[var(--primary)]/20"
-      @click="emit('pickFile')"
-    >
-      选择文件
-    </button>
-  </div>
-
   <div
     v-if="interruptedTasks.length > 0"
     class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-4 py-2.5 text-xs text-[var(--foreground)]"
@@ -130,7 +115,9 @@ const emit = defineEmits<{
           <ExternalLink class="h-3 w-3" /> 打开位置
         </button>
         <button
-          v-if="notice.targetModule && notice.targetModule !== activeModule"
+          v-if="
+            notice.kind !== 'error' && notice.targetModule && notice.targetModule !== activeModule
+          "
           type="button"
           class="shrink-0 cursor-pointer rounded-md bg-[var(--primary)]/14 px-2 py-0.5 text-[11px] font-medium text-[var(--primary)] transition hover:opacity-85"
           @click="
@@ -140,7 +127,7 @@ const emit = defineEmits<{
             }
           "
         >
-          查看结果 →
+          {{ notice.actionLabel || '查看结果 →' }}
         </button>
       </div>
       <button

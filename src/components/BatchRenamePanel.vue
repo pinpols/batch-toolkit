@@ -18,6 +18,10 @@ import type {
   RenameJournalEntry,
 } from '@/types/ops'
 
+const props = defineProps<{
+  droppedDir?: string
+}>()
+
 const emit = defineEmits<{
   notify: [kind: 'info' | 'error', message: string]
 }>()
@@ -103,6 +107,17 @@ function appendToken(token: string) {
   template.value += token
 }
 
+watch(
+  () => props.droppedDir,
+  (dir) => {
+    if (dir && dir !== targetDir.value) {
+      targetDir.value = dir
+      void runPreview()
+    }
+  },
+  { immediate: true },
+)
+
 async function chooseDir() {
   const picked = await pickLocalDirectory()
   if (!picked) return
@@ -169,15 +184,20 @@ async function runUndo() {
           <FolderPen class="h-4 w-4" />
         </span>
         <div>
-          <h2 class="text-[14px] font-semibold">批量文件重命名</h2>
+          <h2 class="text-[14px] font-semibold">批量重命名</h2>
           <p class="text-[11px] text-[var(--muted-foreground)]">
-            纯离线 Dry-Run 预览 · 冲突自动拦截 · 两阶段安全落盘 · 一键撤销回滚
+            实时预览变更与冲突拦截，支持一键撤销
           </p>
         </div>
       </div>
 
       <div class="flex items-center gap-2">
-        <UiButton variant="secondary" size="sm" :disabled="loading" @click="chooseDir">
+        <UiButton
+          :variant="targetDir ? 'secondary' : 'primary'"
+          size="sm"
+          :disabled="loading"
+          @click="chooseDir"
+        >
           <FolderOpen class="h-3.5 w-3.5" />
           {{ targetDir ? '切换目录' : '选择目录' }}
         </UiButton>
@@ -197,9 +217,14 @@ async function runUndo() {
     <!-- 规则配置区 -->
     <section class="ot-card flex flex-col gap-3 p-4 text-[12px]">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="font-mono text-[11px] text-[var(--muted-foreground)]">
-          当前目录：{{ targetDir || '尚未选择目录' }}
+        <span
+          v-if="targetDir"
+          class="truncate font-mono text-[11px] text-[var(--muted-foreground)]"
+          :title="targetDir"
+        >
+          {{ targetDir }}
         </span>
+        <span v-else class="text-[11px] text-[var(--muted-foreground)]">规则配置</span>
         <div class="flex items-center gap-3">
           <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
             <span>扩展名过滤</span>
@@ -330,24 +355,20 @@ async function runUndo() {
       </div>
     </section>
 
-    <!-- 未选择目录时的友好空态引导 -->
+    <!-- 未选择目录时的精简空态（目录选择统一收敛在顶部） -->
     <section
       v-if="!targetDir"
-      class="ot-card flex flex-col items-center justify-center gap-2.5 px-6 py-10 text-center"
+      class="ot-card flex flex-col items-center justify-center gap-1.5 px-6 py-10 text-center"
     >
       <span
         class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--muted)] text-[var(--muted-foreground)]"
       >
         <FolderOpen class="h-5 w-5" />
       </span>
-      <div class="text-[13px] font-medium text-[var(--foreground)]">选择一个目录开始批量重命名</div>
-      <p class="max-w-md text-[12px] text-[var(--muted-foreground)]">
-        修改规则后会自动生成实时 Dry-Run 预览，存在重名或已存在文件冲突时将自动拦截执行。
+      <div class="mt-1 text-[13px] font-medium text-[var(--foreground)]">尚未选择目录</div>
+      <p class="max-w-sm text-[12px] text-[var(--muted-foreground)]">
+        在右上角选择目录后，将自动生成重命名预览
       </p>
-      <UiButton variant="primary" size="sm" class="mt-1" @click="chooseDir">
-        <FolderOpen class="h-3.5 w-3.5" />
-        选择目标目录
-      </UiButton>
     </section>
 
     <!-- 预览结果表 -->

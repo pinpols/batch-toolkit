@@ -308,7 +308,7 @@ async function runHexPreview(targetOffset?: number) {
           </h3>
         </div>
         <div class="flex items-center gap-2 text-xs">
-          <select v-model="binEncoding" class="ot-select">
+          <select v-model="binEncoding" class="ot-select h-7">
             <option value="GBK">GBK / GB18030（中文 2B）</option>
             <option value="UTF8">UTF-8（中文 3B）</option>
           </select>
@@ -378,7 +378,7 @@ async function runHexPreview(targetOffset?: number) {
 
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex flex-wrap items-center gap-2">
-          <select v-model="binDirection" class="ot-select">
+          <select v-model="binDirection" class="ot-select h-7">
             <option value="BIN_TO_DELIMITED">无换行 .bin/.dat → 分隔符 CSV</option>
             <option value="DELIMITED_TO_BIN">分隔符 CSV → 无换行 .bin/.dat</option>
           </select>
@@ -406,7 +406,7 @@ async function runHexPreview(targetOffset?: number) {
               type="number"
               min="0"
               step="256"
-              class="ot-input h-8 w-24 font-mono text-[12px] tabular"
+              class="ot-input h-7 w-24 font-mono text-[12px] tabular"
             />
           </label>
           <UiButton

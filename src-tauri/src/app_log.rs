@@ -277,8 +277,17 @@ pub async fn cmd_check_app_update(
                 .get(&url_clone)
                 .send()
                 .map_err(|e| format!("无法连接更新源（离线环境可忽略）：{e}"))?;
+            if resp.status() == reqwest::StatusCode::NOT_FOUND {
+                return Ok(AppUpdateCheckResult {
+                    current_version: current.clone(),
+                    latest_version: current,
+                    has_update: false,
+                    release_url: "https://github.com/pinpols/batch-toolkit/releases".to_string(),
+                    notes: "暂未发布正式版，当前已是最新本地版本".to_string(),
+                });
+            }
             if !resp.status().is_success() {
-                return Err(format!("更新源返回状态码 {}", resp.status()));
+                return Err(format!("检查更新失败（HTTP {}）", resp.status().as_u16()));
             }
             let body: serde_json::Value = resp
                 .json()
@@ -421,6 +430,44 @@ pub async fn cmd_cleanup_local_data(
     })
     .await
     .map_err(|e| format!("清理任务异常: {e}"))?
+}
+
+/// 确保本机数据目录存在并在系统文件管理器（Finder / Explorer）中直接打开。
+#[tauri::command]
+pub async fn cmd_open_local_data_dir() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = resolve_data_dir_pub();
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("无法初始化本地目录 {}: {e}", dir.display()))?;
+
+        #[cfg(target_os = "macos")]
+        let status = std::process::Command::new("open").arg(&dir).status();
+
+        #[cfg(target_os = "windows")]
+        let status = std::process::Command::new("explorer").arg(&dir).status();
+
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+        let status = std::process::Command::new("xdg-open").arg(&dir).status();
+
+        let status = status.map_err(|e| format!("无法打开系统文件管理器: {e}"))?;
+        if status.success() {
+            Ok(dir.display().to_string())
+        } else {
+            #[cfg(target_os = "windows")]
+            {
+                Ok(dir.display().to_string())
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                Err(format!(
+                    "打开系统文件管理器失败（退出码 {:?}）",
+                    status.code()
+                ))
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[cfg(test)]

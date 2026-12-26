@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Download, FileCheck2, FolderSearch, ShieldCheck } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
@@ -24,6 +24,7 @@ import type {
 const props = defineProps<{
   filePath: string
   busy: boolean
+  droppedDir?: string
 }>()
 
 const emit = defineEmits<{
@@ -98,25 +99,37 @@ async function runVerify() {
   }
 }
 
-async function runVerifyDirectory() {
+async function runVerifyDirectory(overrideDir?: string) {
   if (props.busy) return
-  const dir = await pickLocalDirectory()
+  const dir = overrideDir || (await pickLocalDirectory())
   if (!dir) return
   const taskId = createTaskId('chk-dir')
   emit('taskStart', taskId, '正在批量核验目录到达组 .chk…')
   try {
     dirReport.value = await verifyDirectoryChk(taskId, dir)
-    emit(
-      'notify',
-      dirReport.value.allVerified ? 'info' : 'error',
-      `目录核验完成：共 ${dirReport.value.totalFiles} 个文件，通过 ${dirReport.value.verifiedCount}，缺失 .chk ${dirReport.value.missingChkCount}，失败 ${dirReport.value.failedCount}`,
-    )
+    if (dirReport.value.totalFiles === 0) {
+      emit('notify', 'info', '目录内未找到待核验的数据文件')
+    } else {
+      emit(
+        'notify',
+        dirReport.value.allVerified ? 'info' : 'error',
+        `目录核验完成：共 ${dirReport.value.totalFiles} 个文件，通过 ${dirReport.value.verifiedCount}，缺失 .chk ${dirReport.value.missingChkCount}，失败 ${dirReport.value.failedCount}`,
+      )
+    }
   } catch (e) {
     emit('notify', 'error', String(e))
   } finally {
     emit('taskEnd')
   }
 }
+
+watch(
+  () => props.droppedDir,
+  (dir) => {
+    if (dir) void runVerifyDirectory(dir)
+  },
+  { immediate: true },
+)
 
 async function exportArrivalSummary() {
   if (!dirReport.value) return
@@ -168,6 +181,7 @@ async function exportArrivalSummary() {
             size="sm"
             class="w-24 shrink-0 whitespace-nowrap"
             :disabled="busy || !filePath"
+            :title="!filePath ? '请先拖入文件或点击顶栏「打开文件」(⌘O)' : undefined"
             @click="runGenerate"
           >
             <FileCheck2 class="h-3.5 w-3.5" /> 生成 .chk
@@ -176,6 +190,7 @@ async function exportArrivalSummary() {
             size="sm"
             class="w-24 shrink-0 whitespace-nowrap"
             :disabled="busy || !filePath"
+            :title="!filePath ? '请先拖入文件或点击顶栏「打开文件」(⌘O)' : undefined"
             @click="runVerify"
           >
             <ShieldCheck class="h-3.5 w-3.5" /> 核验 .chk
@@ -184,7 +199,7 @@ async function exportArrivalSummary() {
             size="sm"
             class="w-24 shrink-0 whitespace-nowrap"
             :disabled="busy"
-            @click="runVerifyDirectory"
+            @click="runVerifyDirectory()"
           >
             <FolderSearch class="h-3.5 w-3.5" /> 核验目录
           </UiButton>
@@ -279,8 +294,18 @@ async function exportArrivalSummary() {
     <section v-if="dirReport" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <UiBadge :tone="dirReport.allVerified ? 'success' : 'warning'">
-            {{ dirReport.allVerified ? '全部校验通过' : '存在缺失或异常文件' }}
+          <UiBadge
+            :tone="
+              dirReport.totalFiles === 0 ? 'neutral' : dirReport.allVerified ? 'success' : 'warning'
+            "
+          >
+            {{
+              dirReport.totalFiles === 0
+                ? '目录为空'
+                : dirReport.allVerified
+                  ? '全部校验通过'
+                  : '存在缺失或异常文件'
+            }}
           </UiBadge>
           <span class="font-mono text-xs text-[var(--muted-foreground)]">
             {{ dirReport.directory }}

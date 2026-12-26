@@ -1,29 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import {
-  Activity,
-  Clock,
-  Copy,
-  Download,
-  Filter,
-  Play,
-  Scissors,
-  ScrollText,
-} from 'lucide-vue-next'
+import { Activity, Clock, Copy, Download, Filter, Play, ScrollText } from 'lucide-vue-next'
 
+import LogSliceTraceTabs from '@/components/LogSliceTraceTabs.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { deriveSiblingPath, formatBytes } from '@/lib/format'
-import { createTaskId, pickSavePath, revealInFolder, writeTextFile } from '@/lib/ipc'
-import { analyzeLogFile, extractLogTrace, sliceLogByTime } from '@/lib/ipcOps'
+import { createTaskId, pickSavePath, writeTextFile } from '@/lib/ipc'
+import { analyzeLogFile } from '@/lib/ipcOps'
 import { formatLogAnalyzeReportMarkdown } from '@/lib/reportExport'
-import type {
-  LogAnalyzeReport,
-  LogLevel,
-  LogMinuteBucket,
-  LogTimeSliceReport,
-  LogTraceExtractReport,
-} from '@/types/ops'
+import type { LogAnalyzeReport, LogMinuteBucket } from '@/types/ops'
 import type { TaskProgress } from '@/types/toolkit'
 
 const props = defineProps<{
@@ -41,23 +27,12 @@ const emit = defineEmits<{
 
 const activeTab = ref<'analyze' | 'slice' | 'trace'>('analyze')
 
-// 1. 诊断
+// 1. 诊断与时间窗预填
 const topN = ref(20)
 const report = ref<LogAnalyzeReport | null>(null)
 const expandedFp = ref<string | null>(null)
-
-// 2. 时间窗二分切片
 const sliceStart = ref('')
 const sliceEnd = ref('')
-const sliceLinear = ref(false)
-const sliceReport = ref<LogTimeSliceReport | null>(null)
-
-// 3. 链路抽丝
-const traceKeywords = ref('')
-const traceIgnoreCase = ref(false)
-const traceLevels = ref<LogLevel[]>([])
-const traceMaxEvents = ref(0)
-const traceReport = ref<LogTraceExtractReport | null>(null)
 
 watch(
   () => props.filePath,
@@ -66,8 +41,6 @@ watch(
     expandedFp.value = null
     sliceStart.value = ''
     sliceEnd.value = ''
-    sliceReport.value = null
-    traceReport.value = null
   },
 )
 
@@ -81,15 +54,6 @@ const errorBuckets = computed(() => {
   const withErrors = report.value.minuteBuckets.filter((b) => b.errorCount > 0)
   return withErrors.length > 0 ? withErrors.slice(0, 60) : report.value.minuteBuckets.slice(0, 60)
 })
-
-function toggleLevel(lv: LogLevel) {
-  const idx = traceLevels.value.indexOf(lv)
-  if (idx >= 0) {
-    traceLevels.value.splice(idx, 1)
-  } else {
-    traceLevels.value.push(lv)
-  }
-}
 
 function prefillSliceFromBucket(b: LogMinuteBucket) {
   sliceStart.value = `${b.minute}:00`
@@ -147,79 +111,6 @@ async function runAnalyze() {
     emit('taskEnd')
   }
 }
-
-async function runSlice() {
-  if (!props.filePath || props.busy) return
-  if (!sliceStart.value.trim() || !sliceEnd.value.trim()) {
-    emit('notify', 'error', '请填写起始与结束时间（例如 2026-12-26 02:10:00）')
-    return
-  }
-  const out = await pickSavePath(deriveSiblingPath(props.filePath, 'slice'))
-  if (!out) return
-  const taskId = createTaskId('log_slice')
-  emit('taskStart', taskId, '正在定位时间窗并流式导出日志切片…')
-  try {
-    sliceReport.value = await sliceLogByTime(
-      taskId,
-      props.filePath,
-      out,
-      {
-        startTime: sliceStart.value.trim(),
-        endTime: sliceEnd.value.trim(),
-        forceLinear: sliceLinear.value,
-      },
-      (p) => emit('taskProgress', p),
-    )
-    emit(
-      'notify',
-      'info',
-      `切片完成（${sliceReport.value.usedBinarySearch ? '二分查找命中' : '顺序扫描'}）：导出 ${sliceReport.value.matchedLines} 行（${formatBytes(sliceReport.value.outputBytes)}），耗时 ${sliceReport.value.elapsedMs}ms`,
-    )
-  } catch (e) {
-    emit('notify', 'error', String(e))
-  } finally {
-    emit('taskEnd')
-  }
-}
-
-async function runTraceExtract() {
-  if (!props.filePath || props.busy) return
-  const keywords = traceKeywords.value
-    .split(/[,，\n]/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-  if (keywords.length === 0 && traceLevels.value.length === 0) {
-    emit('notify', 'error', '请输入至少一个 traceId / 关键词，或勾选目标日志级别')
-    return
-  }
-  const out = await pickSavePath(deriveSiblingPath(props.filePath, 'trace'))
-  if (!out) return
-  const taskId = createTaskId('log_trace')
-  emit('taskStart', taskId, '正在按多行事件流式抽丝链路日志…')
-  try {
-    traceReport.value = await extractLogTrace(
-      taskId,
-      props.filePath,
-      out,
-      {
-        keywords,
-        ignoreCase: traceIgnoreCase.value,
-        levels: traceLevels.value,
-        maxEvents: Math.max(0, traceMaxEvents.value),
-      },
-      (p) => emit('taskProgress', p),
-    )
-    emit(
-      'notify',
-      'info',
-      `抽丝完成：命中 ${traceReport.value.matchedEvents} 条多行事件（${traceReport.value.writtenLines} 行），耗时 ${traceReport.value.elapsedMs}ms`,
-    )
-  } catch (e) {
-    emit('notify', 'error', String(e))
-  } finally {
-    emit('taskEnd')
-  }
-}
 </script>
 
 <template>
@@ -233,10 +124,9 @@ async function runTraceExtract() {
           <ScrollText class="h-4 w-4" />
         </span>
         <div>
-          <h2 class="text-[14px] font-semibold">运维大日志分析</h2>
+          <h2 class="text-[14px] font-semibold">大日志分析</h2>
           <p class="text-[11px] text-[var(--muted-foreground)]">
-            单遍流式分钟级 ERROR 尖峰 · 多行异常栈 TOP-N 聚合 · O(log N) 时间窗二分切片 · TraceId
-            抽丝
+            异常尖峰聚合 · 时间窗切片 · TraceId 链路提取
           </p>
         </div>
       </div>
@@ -464,125 +354,17 @@ async function runTraceExtract() {
       </template>
     </template>
 
-    <!-- Tab 2: 时间窗二分切片 -->
-    <section v-if="activeTab === 'slice'" class="ot-card flex flex-col gap-3 p-4">
-      <p class="text-[12px] text-[var(--muted-foreground)]">
-        对按时间递增的几十 GB 日志执行 O(log N) 字节二分查找，毫秒级定位起止偏移并原子导出切片。
-      </p>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 text-[12px]">
-        <label class="flex flex-col gap-1">
-          <span class="text-[var(--muted-foreground)]">起始时间（如 2026-12-26 02:10:00）</span>
-          <input v-model="sliceStart" type="text" class="ot-input font-mono" />
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-[var(--muted-foreground)]">结束时间（含，如 2026-12-26 02:15:59）</span>
-          <input v-model="sliceEnd" type="text" class="ot-input font-mono" />
-        </label>
-      </div>
-      <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-[12px]">
-        <label class="flex items-center gap-2 text-[var(--muted-foreground)]">
-          <input v-model="sliceLinear" type="checkbox" class="accent-[var(--primary)]" />
-          <span>日志非严格时间有序时勾选：强制顺序扫描</span>
-        </label>
-        <UiButton variant="primary" size="sm" :disabled="!filePath || busy" @click="runSlice">
-          <Scissors class="h-3.5 w-3.5" />
-          选择输出并导出切片
-        </UiButton>
-      </div>
-      <div
-        v-if="sliceReport"
-        class="ot-tile flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] tabular"
-      >
-        <span>
-          {{ sliceReport.usedBinarySearch ? '二分查找命中' : '顺序扫描' }} · 导出
-          {{ sliceReport.matchedLines }} 行（{{ formatBytes(sliceReport.outputBytes) }}）·
-          {{ sliceReport.elapsedMs }}ms
-        </span>
-        <button
-          type="button"
-          class="cursor-pointer text-[var(--primary)] hover:underline"
-          @click="revealInFolder(sliceReport.outputPath)"
-        >
-          在访达/资源管理器中定位
-        </button>
-      </div>
-    </section>
-
-    <!-- Tab 3: TraceId 抽丝 -->
-    <section v-if="activeTab === 'trace'" class="ot-card flex flex-col gap-3 p-4">
-      <p class="text-[12px] text-[var(--muted-foreground)]">
-        以多行日志事件为单位流式抽丝：任意一行命中关键词，整条多行异常栈都会完整保留导出。
-      </p>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 text-[12px]">
-        <label class="flex flex-col gap-1 sm:col-span-2">
-          <span class="text-[var(--muted-foreground)]">
-            TraceId / JobInstanceId / 线程名（多个用逗号分隔，OR 匹配）
-          </span>
-          <input
-            v-model="traceKeywords"
-            type="text"
-            placeholder="例如 traceId=9f8a12, jobInstance=1024, worker-3"
-            class="ot-input font-mono"
-          />
-        </label>
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-[var(--muted-foreground)]">级别过滤（不选=全部）：</span>
-          <button
-            v-for="lv in ['ERROR', 'WARN', 'INFO', 'DEBUG'] as LogLevel[]"
-            :key="lv"
-            type="button"
-            class="cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition"
-            :class="
-              traceLevels.includes(lv)
-                ? 'border-[var(--primary)] bg-[var(--primary)]/14 text-[var(--primary)]'
-                : 'border-[var(--border)] text-[var(--muted-foreground)]'
-            "
-            @click="toggleLevel(lv)"
-          >
-            {{ lv }}
-          </button>
-        </div>
-        <div class="flex items-center gap-3">
-          <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
-            <input v-model="traceIgnoreCase" type="checkbox" class="accent-[var(--primary)]" />
-            <span>忽略大小写</span>
-          </label>
-          <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
-            <span>最多事件数（0=不限）</span>
-            <input
-              v-model.number="traceMaxEvents"
-              type="number"
-              min="0"
-              class="ot-input h-7 w-24 font-mono tabular"
-            />
-          </label>
-        </div>
-      </div>
-      <div class="flex items-center justify-between pt-1">
-        <div
-          v-if="traceReport"
-          class="font-mono text-[11px] text-[var(--muted-foreground)] tabular"
-        >
-          命中 {{ traceReport.matchedEvents }} 事件（{{ traceReport.writtenLines }} 行）·
-          <button
-            type="button"
-            class="cursor-pointer text-[var(--primary)] hover:underline"
-            @click="revealInFolder(traceReport.outputPath)"
-          >
-            定位文件
-          </button>
-        </div>
-        <span v-else />
-        <UiButton
-          variant="primary"
-          size="sm"
-          :disabled="!filePath || busy"
-          @click="runTraceExtract"
-        >
-          <Filter class="h-3.5 w-3.5" />
-          选择输出并抽丝导出
-        </UiButton>
-      </div>
-    </section>
+    <LogSliceTraceTabs
+      v-if="activeTab !== 'analyze'"
+      :tab="activeTab"
+      :file-path="filePath"
+      :busy="busy"
+      :prefill-start="sliceStart"
+      :prefill-end="sliceEnd"
+      @task-start="(id, label) => emit('taskStart', id, label)"
+      @task-progress="(p) => emit('taskProgress', p)"
+      @task-end="emit('taskEnd')"
+      @notify="(k, m) => emit('notify', k, m)"
+    />
   </div>
 </template>

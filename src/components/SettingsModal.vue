@@ -6,6 +6,8 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  Globe,
+  HelpCircle,
   Monitor,
   Moon,
   RefreshCw,
@@ -30,6 +32,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
+  openTips: []
 }>()
 
 const { mode: themeMode, setThemeMode } = useTheme()
@@ -172,7 +175,7 @@ watch(
         <div class="flex items-center justify-between border-b border-[var(--border)]/70 px-4 py-3">
           <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
             <Settings class="h-4 w-4 text-[var(--primary)]" />
-            <span>偏好设置与系统维护</span>
+            <span>设置</span>
           </div>
           <button
             type="button"
@@ -187,12 +190,7 @@ watch(
         <div class="flex flex-col gap-3.5 overflow-y-auto p-4">
           <!-- 1. 外观主题 -->
           <div class="ot-tile flex items-center justify-between gap-3">
-            <div>
-              <div class="text-xs font-medium text-[var(--foreground)]">外观主题</div>
-              <p class="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
-                支持明亮、暗黑与跟随系统三态无缝切换
-              </p>
-            </div>
+            <div class="text-xs font-medium text-[var(--foreground)]">外观主题</div>
             <div class="inline-flex items-center gap-1 rounded-lg bg-[var(--muted)] p-0.5 text-xs">
               <button
                 v-for="opt in [
@@ -216,12 +214,34 @@ watch(
             </div>
           </div>
 
+          <!-- 1.5 界面语言（预留多语言切换入口）与快捷键速查 -->
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div class="ot-tile flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 text-xs font-medium text-[var(--foreground)]">
+                <Globe class="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
+                <span>界面语言</span>
+              </div>
+              <select class="ot-select h-7 w-28" aria-label="界面语言" value="zh-CN">
+                <option value="zh-CN">简体中文</option>
+                <option value="en-US" disabled>English (敬请期待)</option>
+              </select>
+            </div>
+
+            <div class="ot-tile flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 text-xs font-medium text-[var(--foreground)]">
+                <HelpCircle class="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
+                <span>快捷键与命令</span>
+              </div>
+              <UiButton size="sm" @click="emit('openTips')">查看</UiButton>
+            </div>
+          </div>
+
           <!-- 2. 命令行工具 ottok 可选安装 -->
           <div class="ot-tile flex flex-col gap-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 text-xs font-medium text-[var(--foreground)]">
                 <Terminal class="h-3.5 w-3.5 text-[var(--primary)]" />
-                <span>命令行工具 ottok（可选安装）</span>
+                <span>命令行工具 <code class="font-mono">ottok</code></span>
                 <UiBadge v-if="cliStatus?.installed" tone="success">已安装</UiBadge>
                 <UiBadge v-else-if="cliStatus" tone="neutral">未安装</UiBadge>
               </div>
@@ -248,14 +268,14 @@ watch(
             </div>
             <p class="text-[11px] text-[var(--muted-foreground)]">
               <template v-if="cliStatus">
-                目标路径：<code class="font-mono text-[var(--foreground)]">{{
+                安装至
+                <code class="font-mono text-[var(--foreground)]">{{
                   cliStatus.targetDir
-                }}</code
-                >（仅修改当前用户 PATH，Windows 优先 D 盘、无 D 盘自动选 C 盘）
+                }}</code><template v-if="cliStatus.platform === 'windows'"
+                  >（D 盘不可用时回退 C 盘）</template
+                >
               </template>
-              <template v-else>
-                在桌面端运行可一键将 ottok 安装到用户 PATH，无需手动配置环境变量。
-              </template>
+              <template v-else>可一键安装至当前用户 PATH，无需手动配置环境变量。</template>
             </p>
             <div
               v-if="cliFeedback"
@@ -270,12 +290,10 @@ watch(
             </div>
           </div>
 
-          <!-- 3. 版本检查更新与本地排障日志 -->
+          <!-- 3. 更新与日志 -->
           <div class="ot-tile flex flex-col gap-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="text-xs font-medium text-[var(--foreground)]">
-                版本更新与本地排障日志
-              </span>
+              <span class="text-xs font-medium text-[var(--foreground)]">更新与日志</span>
               <div class="flex flex-wrap items-center gap-1.5">
                 <UiButton
                   variant="secondary"
@@ -297,8 +315,7 @@ watch(
               </div>
             </div>
             <p class="text-[11px] text-[var(--muted-foreground)]">
-              本地日志按 5 MiB 自动轮转（最多保留 3
-              份，严禁记录业务数据与凭据）；检查更新仅在点击时单次请求，平时 0 网络请求。
+              日志本地轮转且不含业务数据 · 仅手动触发更新检查
             </p>
             <div
               v-if="updateResult"
@@ -332,29 +349,28 @@ watch(
             </div>
           </div>
 
-          <!-- 4. 卸载前本地数据清理 -->
+          <!-- 4. 清理本地数据 -->
           <div class="ot-tile flex flex-col gap-2 border-[var(--destructive)]/25">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="text-xs font-medium text-[var(--foreground)]"> 卸载前清理本地数据 </span>
+              <span class="text-xs font-medium text-[var(--foreground)]">清理本地数据</span>
               <UiButton
                 v-if="!cleanupConfirmOpen"
-                variant="secondary"
+                variant="destructive"
                 size="sm"
                 :disabled="cleanupBusy"
                 @click="cleanupConfirmOpen = true"
               >
-                <Trash2 class="h-3.5 w-3.5 text-[var(--destructive)]" /> 清理全部本地数据
+                <Trash2 class="h-3.5 w-3.5" /> 清理数据
               </UiButton>
             </div>
             <p class="text-[11px] text-[var(--muted-foreground)]">
-              一键清空 OttoK
-              自有的滚动日志、任务历史、崩溃恢复点、重命名撤销日志与界面偏好（绝不触碰任何业务数据文件），便于干净卸载。
+              清空日志、任务历史与偏好设置，不影响任何业务文件。
             </p>
             <label
               class="inline-flex h-7 cursor-pointer items-center gap-1.5 text-[11px] text-[var(--muted-foreground)]"
             >
               <input v-model="cleanupAlsoCli" type="checkbox" class="accent-[var(--primary)]" />
-              <span>同时卸载 ottok 命令行并清理用户 Shell / PATH 配置</span>
+              <span>同时卸载 ottok 命令行及 PATH 配置</span>
             </label>
 
             <div
