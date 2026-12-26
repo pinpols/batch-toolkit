@@ -1,17 +1,20 @@
 //! OttoK 纯本地、零后端耦合的批处理大文件流式引擎核心库（覆盖六大业务模块）。
 
+pub mod align;
 pub mod atomic;
 pub mod batch_inspect;
 pub mod encoding;
 pub mod gzip;
 pub mod inspect;
 pub mod jsonl;
+pub mod log_ops;
 pub mod mask;
 pub mod mock;
 pub mod profile;
 pub mod progress;
 pub mod recipe;
 pub mod reconcile;
+pub mod rename;
 pub mod rules;
 pub mod sample;
 pub mod schema;
@@ -20,6 +23,13 @@ pub mod sidecar;
 pub mod sniff;
 pub mod transform;
 
+pub use align::{
+    align_delimited_file_with_progress, check_or_align_fixed_width_with_progress,
+    convert_fixed_delimited_with_progress, split_by_column_with_progress, ByteWidthEncoding,
+    ColumnSplitGroup, ColumnSplitOptions, ColumnSplitReport, DelimitedAlignOptions,
+    DelimitedAlignReport, FixedAlignSide, FixedConvertDirection, FixedConvertOptions,
+    FixedConvertReport, FixedFieldSpec, FixedWidthOptions, FixedWidthReport, OverflowPolicy,
+};
 pub use atomic::AtomicOutputFile;
 pub use batch_inspect::{
     inspect_directory_with_progress, DirectoryInspectItem, DirectoryInspectReport,
@@ -38,6 +48,12 @@ pub use inspect::{
     SparseLineIndex, SPARSE_INDEX_STRIDE,
 };
 pub use jsonl::{inspect_jsonl_with_progress, JsonlInspectReport, JsonlIssue, JsonlKeyStat};
+pub use log_ops::{
+    analyze_log_with_progress, extract_line_timestamp, extract_log_trace_with_progress,
+    slice_log_by_time_with_progress, LogAnalyzeOptions, LogAnalyzeReport, LogErrorCluster,
+    LogLevel, LogMinuteBucket, LogTimeSliceOptions, LogTimeSliceReport, LogTraceExtractOptions,
+    LogTraceExtractReport,
+};
 pub use mask::{
     apply_mask, mask_file_with_progress, ColumnMaskRule, MaskOptions, MaskReport, MaskStrategy,
 };
@@ -54,6 +70,11 @@ pub use recipe::{
 };
 pub use reconcile::{
     reconcile_files_with_progress, DiffKind, ReconcileDiffItem, ReconcileOptions, ReconcileReport,
+};
+pub use rename::{
+    execute_batch_rename, preview_batch_rename, undo_batch_rename, BatchRenameExecuteReport,
+    BatchRenameOptions, BatchRenamePreviewReport, RenameCaseMode, RenameJournalEntry,
+    RenamePlanItem,
 };
 pub use rules::{
     format_decimal_scaled, parse_decimal_scaled, validate_rules_with_progress, ColumnSchemaRule,

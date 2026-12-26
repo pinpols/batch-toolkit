@@ -1,3 +1,6 @@
+export * from './ops'
+export * from './platform'
+
 export type LineEndingStyle = 'LF' | 'CRLF' | 'MIXED' | 'NONE'
 export type TargetLineEnding = 'LF' | 'CRLF'
 export type FileArrivalIntegrityStatus = 'VERIFIED' | 'MISSING_CHK' | 'INTEGRITY_FAILED'
@@ -10,7 +13,15 @@ export type SourceEncoding =
   'AUTO' | 'UTF8' | 'GB18030' | 'GBK' | 'UTF16_LE' | 'UTF16_BE' | 'WINDOWS1252'
 
 export type WorkbenchModule =
-  'inspect' | 'sidecar' | 'explore' | 'transform' | 'reconcile' | 'maskMock' | 'recipe'
+  | 'inspect'
+  | 'sidecar'
+  | 'explore'
+  | 'transform'
+  | 'reconcile'
+  | 'maskMock'
+  | 'recipe'
+  | 'logOps'
+  | 'rename'
 
 export interface TaskProgress {
   bytesProcessed: number

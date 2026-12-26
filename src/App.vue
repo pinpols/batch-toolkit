@@ -2,10 +2,12 @@
 import { computed, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Sparkles, Upload } from 'lucide-vue-next'
 
+import BatchRenamePanel from '@/components/BatchRenamePanel.vue'
 import CommandPalette from '@/components/CommandPalette.vue'
 import EmptyWorkbenchState from '@/components/EmptyWorkbenchState.vue'
 import ExplorePanel from '@/components/ExplorePanel.vue'
 import InspectPanel from '@/components/InspectPanel.vue'
+import LogAnalyzerPanel from '@/components/LogAnalyzerPanel.vue'
 import MaskMockPanel from '@/components/MaskMockPanel.vue'
 import PlatformLinkModal from '@/components/PlatformLinkModal.vue'
 import QuickTipsModal from '@/components/QuickTipsModal.vue'
@@ -22,7 +24,12 @@ import WorkbenchStatusBanners, {
 import WorkbenchTopbar from '@/components/WorkbenchTopbar.vue'
 import { useTaskQueue } from '@/composables/useTaskQueue'
 import { useTheme } from '@/composables/useTheme'
-import { extractOutputPath, MODULE_ORDER, useWorkbenchPrefs } from '@/composables/useWorkbenchPrefs'
+import {
+  extractOutputPath,
+  MODULE_ORDER,
+  MODULE_TITLES,
+  useWorkbenchPrefs,
+} from '@/composables/useWorkbenchPrefs'
 import {
   appendTaskHistory,
   cancelTask,
@@ -44,16 +51,6 @@ import type {
   TaskProgress,
   WorkbenchModule,
 } from '@/types/toolkit'
-
-const MODULE_TITLES: Record<WorkbenchModule, string> = {
-  inspect: '文件预检',
-  sidecar: '清单验签',
-  explore: '浏览检索',
-  transform: '清洗转码',
-  reconcile: '离线对账',
-  maskMock: '脱敏造数',
-  recipe: '流程编排',
-}
 
 const { isDark, setThemeMode } = useTheme()
 const { runningTasks, runningModules, isModuleBusy, startTask, updateProgress, endTask } =
@@ -109,7 +106,9 @@ const showNeedsFileHint = computed(
   () =>
     !filePath.value &&
     !showEmptyGuide.value &&
-    (activeModule.value === 'sidecar' || activeModule.value === 'transform'),
+    (activeModule.value === 'sidecar' ||
+      activeModule.value === 'transform' ||
+      activeModule.value === 'logOps'),
 )
 
 function clearNoticeTimer() {
@@ -246,18 +245,9 @@ function handleGlobalKeydown(event: KeyboardEvent) {
     target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT'
 
   if (event.key === 'Escape') {
-    if (platformOpen.value) {
-      platformOpen.value = false
-      return
-    }
-    if (historyOpen.value) {
-      historyOpen.value = false
-      return
-    }
-    if (tipsOpen.value) {
-      tipsOpen.value = false
-      return
-    }
+    if (platformOpen.value) return void (platformOpen.value = false)
+    if (historyOpen.value) return void (historyOpen.value = false)
+    if (tipsOpen.value) return void (tipsOpen.value = false)
     if (notice.value) {
       clearNoticeTimer()
       notice.value = null
@@ -279,7 +269,7 @@ function handleGlobalKeydown(event: KeyboardEvent) {
   } else if (event.shiftKey && key === 'd') {
     event.preventDefault()
     setThemeMode(isDark.value ? 'light' : 'dark')
-  } else if (!event.shiftKey && key >= '1' && key <= '7') {
+  } else if (!event.shiftKey && key >= '1' && key <= '9') {
     const mod = MODULE_ORDER[Number(key) - 1]
     if (mod) {
       event.preventDefault()
@@ -306,21 +296,11 @@ onMounted(async () => {
     pendingDeepLink.value = deepLink
     platformOpen.value = true
   }
-  if (initialFile) {
-    void applyFilePath(initialFile)
-  }
-  if (recovered.length > 0) {
-    interruptedTasks.value = recovered
-  }
+  if (initialFile) void applyFilePath(initialFile)
+  if (recovered.length > 0) interruptedTasks.value = recovered
   unlistenDrop = await listenFileDrop(
-    (paths) => {
-      if (paths[0]) {
-        void applyFilePath(paths[0])
-      }
-    },
-    (hovering) => {
-      isDragging.value = hovering
-    },
+    (paths) => paths[0] && void applyFilePath(paths[0]),
+    (hovering) => (isDragging.value = hovering),
   )
 })
 
@@ -586,6 +566,22 @@ onUnmounted(() => {
                 @task-progress="(p) => handleTaskProgress('recipe', p)"
                 @task-end="handleTaskEnd('recipe')"
                 @notify="(k, m) => handleNotify(k, m, 'recipe')"
+              />
+              <LogAnalyzerPanel
+                v-if="visitedModules.has('logOps')"
+                v-show="!showEmptyGuide && activeModule === 'logOps'"
+                :file-path="filePath"
+                :busy="isModuleBusy('logOps')"
+                @task-start="(id, label) => handleTaskStart('logOps', id, label)"
+                @task-progress="(p) => handleTaskProgress('logOps', p)"
+                @task-end="handleTaskEnd('logOps')"
+                @jump-to-line="handleJumpToLine"
+                @notify="(k, m) => handleNotify(k, m, 'logOps')"
+              />
+              <BatchRenamePanel
+                v-if="visitedModules.has('rename')"
+                v-show="!showEmptyGuide && activeModule === 'rename'"
+                @notify="(k, m) => handleNotify(k, m, 'rename')"
               />
             </div>
           </div>

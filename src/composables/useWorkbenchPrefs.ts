@@ -13,7 +13,21 @@ export const MODULE_ORDER: WorkbenchModule[] = [
   'reconcile',
   'maskMock',
   'recipe',
+  'logOps',
+  'rename',
 ]
+
+export const MODULE_TITLES: Record<WorkbenchModule, string> = {
+  inspect: '文件预检',
+  sidecar: '清单验签',
+  explore: '浏览检索',
+  transform: '清洗转码',
+  reconcile: '离线对账',
+  maskMock: '脱敏造数',
+  recipe: '流程编排',
+  logOps: '大日志分析',
+  rename: '批量重命名',
+}
 
 export function extractOutputPath(message: string): string | undefined {
   const match = message.match(/((?:[A-Za-z]:\\|\/)[^\s，。；、）】]+(?:\.[A-Za-z0-9_-]+)?)/)

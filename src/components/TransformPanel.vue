@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { Combine, Eraser, FileArchive, FileSliders, Languages, Scissors } from 'lucide-vue-next'
 
+import TransformAlignTab from '@/components/TransformAlignTab.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { deriveSiblingPath, formatBytes } from '@/lib/format'
@@ -531,5 +532,16 @@ async function runMerge() {
         {{ formatBytes(gzipTransformReport.outputBytes) }}
       </div>
     </section>
+
+    <!-- v0.3 新增：分隔符列数对齐、定长字段检测/对齐与互转、按列分组拆分 -->
+    <TransformAlignTab
+      :file-path="filePath"
+      :delimiter="delimiter"
+      :busy="busy"
+      @task-start="(id, label) => emit('taskStart', id, label)"
+      @task-progress="(p) => emit('taskProgress', p)"
+      @task-end="emit('taskEnd')"
+      @notify="(k, m) => emit('notify', k, m)"
+    />
   </div>
 </template>
