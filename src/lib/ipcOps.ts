@@ -3,6 +3,12 @@ import { listen } from '@tauri-apps/api/event'
 import { Channel, invoke } from '@/lib/ipc'
 
 import type {
+  DeepLinkPayload,
+  PlatformFileTemplatePage,
+  PlatformSessionStatus,
+  PlatformTenantSummary,
+} from '@/types/platform'
+import type {
   AppUpdateCheckResult,
   BatchRenameExecuteReport,
   BatchRenameOptions,
@@ -260,9 +266,69 @@ export async function openLocalDataDir(): Promise<string> {
   return invoke<string>('cmd_open_local_data_dir')
 }
 
+export async function platformLoadSavedPassword(
+  baseUrl: string,
+  username: string,
+): Promise<string | null> {
+  try {
+    return await invoke<string | null>('cmd_platform_load_saved_password', { baseUrl, username })
+  } catch {
+    return null
+  }
+}
+
+export async function platformSavePassword(
+  baseUrl: string,
+  username: string,
+  password: string,
+): Promise<void> {
+  await invoke<void>('cmd_platform_save_password', { baseUrl, username, password })
+}
+
+export async function platformDeleteSavedPassword(
+  baseUrl: string,
+  username: string,
+): Promise<void> {
+  try {
+    await invoke<void>('cmd_platform_delete_saved_password', { baseUrl, username })
+  } catch {
+    // 忽略非桌面环境或钥匙串未授权
+  }
+}
+
+export async function platformListTenants(): Promise<PlatformTenantSummary[]> {
+  return invoke<PlatformTenantSummary[]>('cmd_platform_list_tenants')
+}
+
+export async function platformSwitchTenant(tenantId: string): Promise<PlatformSessionStatus> {
+  return invoke<PlatformSessionStatus>('cmd_platform_switch_tenant', { tenantId })
+}
+
+export async function platformListTemplates(
+  keyword?: string,
+  pageNo = 1,
+  pageSize = 15,
+): Promise<PlatformFileTemplatePage> {
+  return invoke<PlatformFileTemplatePage>('cmd_platform_list_templates', {
+    keyword: keyword?.trim() || null,
+    pageNo,
+    pageSize,
+  })
+}
+
 export async function listenMenuAction(handlers: Record<string, () => void>): Promise<() => void> {
   try {
     return await listen<string>('ottok://menu-action', (event) => handlers[event.payload]?.())
+  } catch {
+    return () => {}
+  }
+}
+
+export async function listenDeepLink(
+  handler: (payload: DeepLinkPayload) => void,
+): Promise<() => void> {
+  try {
+    return await listen<DeepLinkPayload>('ottok://deep-link', (event) => handler(event.payload))
   } catch {
     return () => {}
   }

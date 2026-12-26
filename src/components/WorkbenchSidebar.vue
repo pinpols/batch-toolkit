@@ -206,7 +206,7 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
     <div class="flex items-center justify-between px-3 pt-2 text-xs">
       <button
         type="button"
-        class="ot-tip inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[13px] transition duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+        class="ot-tip inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[13px] transition duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
         :class="
           platformConnected
             ? 'text-[var(--success)] hover:bg-[var(--success)]/12'
@@ -216,11 +216,14 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
           platformConnected ? `已连接 ${platformUserLabel || 'OtterFlow'}` : '连接 OtterFlow 平台'
         "
         data-tip-pos="top"
+        data-tip-align="start"
         aria-label="OtterFlow 平台"
         @click="emit('openPlatform')"
       >
         <Cloud class="h-[14px] w-[14px] shrink-0" :stroke-width="1.5" />
-        <span class="truncate">{{ platformConnected ? '已连接' : '离线模式' }}</span>
+        <span class="max-w-[118px] truncate" :class="platformConnected ? 'font-mono text-xs' : ''">
+          {{ platformConnected ? platformUserLabel || 'OtterFlow' : '离线模式' }}
+        </span>
       </button>
 
       <div class="flex items-center gap-0.5">

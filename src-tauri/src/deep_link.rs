@@ -30,6 +30,12 @@ impl InitialDeepLink {
         }
     }
 
+    pub fn set(&self, payload: DeepLinkPayload) {
+        if let Ok(mut slot) = self.payload.lock() {
+            *slot = Some(payload);
+        }
+    }
+
     pub fn take(&self) -> Option<DeepLinkPayload> {
         self.payload.lock().ok().and_then(|mut slot| slot.take())
     }
