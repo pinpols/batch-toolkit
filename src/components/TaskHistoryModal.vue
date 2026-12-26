@@ -88,30 +88,30 @@ watch(
   <Transition name="overlay-fade">
     <div
       v-if="open"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-[var(--foreground)]/25 p-4 backdrop-blur-xs"
-      @click.self="emit('close')"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4 backdrop-blur-xs"
+      @mousedown.self="emit('close')"
     >
       <div
-        class="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl"
+        class="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl"
       >
         <div
-          class="flex items-center justify-between border-b border-[var(--border)]/80 px-5 py-3.5"
+          class="flex items-center justify-between border-b border-[var(--border)] px-4 py-3 text-xs"
         >
-          <div class="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+          <div class="flex items-center gap-2 font-semibold text-[var(--foreground)]">
             <ClipboardList class="h-4 w-4 text-[var(--primary)]" />
-            <span>任务执行历史（本地 JSONL 台账）</span>
+            <span>任务执行历史（本地台账）</span>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1.5">
             <UiButton v-if="records.length > 0" size="sm" variant="ghost" @click="handleClear">
               <Trash2 class="h-3.5 w-3.5" /> 清空
             </UiButton>
             <button
               type="button"
-              class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+              class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
               aria-label="关闭历史窗口"
               @click="emit('close')"
             >
-              <X class="h-4 w-4" />
+              <X class="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -128,11 +128,7 @@ watch(
             <code class="font-mono">~/.ottok/history.jsonl</code>。
           </div>
           <div v-else class="flex flex-col gap-2">
-            <div
-              v-for="item in records"
-              :key="item.id"
-              class="rounded-xl border border-[var(--border)]/80 bg-[var(--canvas)]/60 p-3 text-xs"
-            >
+            <div v-for="item in records" :key="item.id" class="ot-tile text-xs">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
                   <UiBadge :tone="statusTone(item.status)">{{ statusLabel(item.status) }}</UiBadge>
