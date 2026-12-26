@@ -1,12 +1,15 @@
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::bounded_read::{read_line_bounded, skip_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{InspectError, SparseLineIndex};
 
 const TAIL_CHUNK_SIZE: u64 = 64 * 1024;
+/// 反向尾部采样最大读取字节预算（16 MiB），防止无换行符超大文件无限向前回溯撑爆内存。
+const MAX_TAIL_SCAN_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,20 +61,20 @@ pub fn preview_lines_with_index(
     let mut has_more = false;
 
     loop {
-        buf.clear();
-        let n = reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|source| InspectError::Io {
-                path: path.display().to_string(),
-                source,
-            })?;
+        if current + 1 < start {
+            // 零堆分配有界跳过前置行，即使遇到超长行也绝不撑爆 RSS
+            let skipped = skip_line_bounded(&mut reader, DEFAULT_MAX_LINE_BYTES, path, None)?;
+            if skipped == 0 {
+                break;
+            }
+            current += 1;
+            continue;
+        }
+        let n = read_line_bounded(&mut reader, &mut buf, DEFAULT_MAX_LINE_BYTES, path, None)?;
         if n == 0 {
             break;
         }
         current += 1;
-        if current < start {
-            continue;
-        }
         if lines.len() >= capped_limit {
             has_more = true;
             break;
@@ -128,15 +131,19 @@ pub fn preview_tail(
         });
     }
 
-    // 反向按 64 KiB 分块读取，直到收集够 capped_limit + 1 个换行符或抵达文件头
+    // 反向按 64 KiB 分块读取，直到收集够 capped_limit + 1 个换行符、抵达文件头或触及 16 MiB 安全预算
     let mut pos = file_size;
+    let mut scanned_bytes: u64 = 0;
     let mut collected_chunks: Vec<Vec<u8>> = Vec::new();
     let mut newline_count = 0usize;
     let target_newlines = capped_limit + 1;
 
-    while pos > 0 && newline_count <= target_newlines {
-        let chunk_len = TAIL_CHUNK_SIZE.min(pos);
+    while pos > 0 && newline_count <= target_newlines && scanned_bytes < MAX_TAIL_SCAN_BYTES {
+        let chunk_len = TAIL_CHUNK_SIZE
+            .min(pos)
+            .min(MAX_TAIL_SCAN_BYTES - scanned_bytes);
         pos -= chunk_len;
+        scanned_bytes += chunk_len;
         file.seek(SeekFrom::Start(pos))
             .map_err(|source| InspectError::Io {
                 path: path.display().to_string(),

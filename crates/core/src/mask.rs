@@ -71,7 +71,13 @@ where
     F: FnMut(TaskProgress),
 {
     let out_path = Path::new(&options.output_path);
-    ensure_distinct_io_paths(&[path], &[out_path]).map_err(SidecarError::Inspect)?;
+    let chk_target = std::path::PathBuf::from(format!("{}.chk", out_path.display()));
+    if options.generate_chk {
+        ensure_distinct_io_paths(&[path], &[out_path, chk_target.as_path()])
+            .map_err(SidecarError::Inspect)?;
+    } else {
+        ensure_distinct_io_paths(&[path], &[out_path]).map_err(SidecarError::Inspect)?;
+    }
 
     let file = File::open(path).map_err(|source| InspectError::Io {
         path: path.display().to_string(),
@@ -416,5 +422,36 @@ mod tests {
         assert_eq!(report.total_lines, 2);
         assert_eq!(report.masked_cells, 0);
         assert_eq!(fs::read_to_string(&out).unwrap(), "a,b\n1,2\n");
+    }
+
+    #[test]
+    fn rejects_derived_chk_colliding_with_input_file() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("out.csv.chk");
+        let out = dir.path().join("out.csv");
+        let original = "1,13800000000\n";
+        fs::write(&src, original).unwrap();
+
+        let err = mask_file_with_progress(
+            &src,
+            &MaskOptions {
+                output_path: out.display().to_string(),
+                delimiter: ',',
+                csv_quoted: true,
+                has_header: false,
+                rules: vec![ColumnMaskRule {
+                    column_index: 1,
+                    strategy: MaskStrategy::Phone,
+                }],
+                generate_chk: true,
+            },
+            None,
+            |_| {},
+        )
+        .unwrap_err();
+
+        assert!(err.to_string().contains("同一文件"));
+        assert_eq!(fs::read_to_string(&src).unwrap(), original);
+        assert!(!out.exists());
     }
 }

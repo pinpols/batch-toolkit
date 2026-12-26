@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -223,21 +223,22 @@ where
             source,
         })?;
         let mut reader = BufReader::with_capacity(IO_BUF_CAPACITY, file);
-        let mut line = String::new();
+        let mut raw_line = Vec::with_capacity(4096);
         let mut seen = std::collections::HashSet::new();
         let mut sampled = 0usize;
         let max_sample = options.infer_rows.max(1);
         while sampled < max_sample {
-            line.clear();
-            let n = reader
-                .read_line(&mut line)
-                .map_err(|source| InspectError::Io {
-                    path: source_path.display().to_string(),
-                    source,
-                })?;
+            let n = read_line_bounded(
+                &mut reader,
+                &mut raw_line,
+                DEFAULT_MAX_LINE_BYTES,
+                source_path,
+                cancel,
+            )?;
             if n == 0 {
                 break;
             }
+            let line = String::from_utf8_lossy(&raw_line);
             let trimmed = line.trim().trim_start_matches('\u{FEFF}');
             if trimmed.is_empty() {
                 continue;
@@ -265,7 +266,7 @@ where
         source,
     })?;
     let mut reader = BufReader::with_capacity(IO_BUF_CAPACITY, file);
-    let mut line = String::with_capacity(8192);
+    let mut raw_line = Vec::with_capacity(8192);
     let mut processed_bytes: u64 = 0;
     let mut written_rows: u64 = 0;
     let mut skipped_lines: u64 = 0;
@@ -283,17 +284,18 @@ where
             if is_cancelled(cancel) {
                 return Err(InspectError::Cancelled);
             }
-            line.clear();
-            let n = reader
-                .read_line(&mut line)
-                .map_err(|source| InspectError::Io {
-                    path: source_path.display().to_string(),
-                    source,
-                })?;
+            let n = read_line_bounded(
+                &mut reader,
+                &mut raw_line,
+                DEFAULT_MAX_LINE_BYTES,
+                source_path,
+                cancel,
+            )?;
             if n == 0 {
                 break;
             }
             processed_bytes += n as u64;
+            let line = String::from_utf8_lossy(&raw_line);
             let trimmed = line.trim().trim_start_matches('\u{FEFF}');
             if trimmed.is_empty() {
                 continue;

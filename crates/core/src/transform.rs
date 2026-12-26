@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
-use crate::atomic::AtomicOutputFile;
+use crate::atomic::{AtomicOutputFile, OutputTransaction, StagedFile};
 use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{count_delimited_fields, FileInspectOptions, InspectError};
 use crate::path_guard::ensure_distinct_io_paths;
@@ -223,14 +223,19 @@ where
         emitter.maybe_emit(bytes_read, total_lines);
     }
 
-    clean_atomic.commit().map_err(|source| InspectError::Io {
-        path: clean_path.display().to_string(),
-        source,
-    })?;
-    bad_atomic.commit().map_err(|source| InspectError::Io {
-        path: bad_path.display().to_string(),
-        source,
-    })?;
+    let clean_staged = clean_atomic
+        .finish_staged()
+        .map_err(|source| InspectError::Io {
+            path: clean_path.display().to_string(),
+            source,
+        })?;
+    let bad_staged = bad_atomic
+        .finish_staged()
+        .map_err(|source| InspectError::Io {
+            path: bad_path.display().to_string(),
+            source,
+        })?;
+    OutputTransaction::commit(&[path], vec![clean_staged, bad_staged])?;
 
     emitter.finish(bytes_read, total_lines);
     let (elapsed_ms, _) = emitter.elapsed_and_throughput(bytes_read);
@@ -394,6 +399,7 @@ where
     let mut header_bytes: Option<Vec<u8>> = None;
 
     let mut shards: Vec<SplitShardInfo> = Vec::new();
+    let mut staged_files: Vec<StagedFile> = Vec::new();
     let mut current_shard: Option<(PathBuf, AtomicOutputFile, u64, u64)> = None;
     let mut shard_index: usize = 0;
 
@@ -427,26 +433,27 @@ where
 
         if need_rotate {
             if let Some((shard_path, atomic, lines, bytes)) = current_shard.take() {
-                atomic.commit().map_err(|source| SidecarError::Io {
+                let staged = atomic.finish_staged().map_err(|source| SidecarError::Io {
                     path: shard_path.display().to_string(),
                     source,
                 })?;
-                let chk_path = if options.generate_chk {
-                    let (p, _) = generate_chk_file(&shard_path, None)?;
-                    Some(p.display().to_string())
-                } else {
-                    None
-                };
+                staged_files.push(staged);
                 shards.push(SplitShardInfo {
                     path: shard_path.display().to_string(),
-                    chk_path,
+                    chk_path: None,
                     line_count: lines,
                     byte_size: bytes,
                 });
             }
             shard_index += 1;
             let shard_path = out_dir.join(format!("{stem}.part{shard_index:04}{ext}"));
-            ensure_distinct_io_paths(&[path], &[&shard_path]).map_err(SidecarError::Inspect)?;
+            let chk_target = PathBuf::from(format!("{}.chk", shard_path.display()));
+            if options.generate_chk {
+                ensure_distinct_io_paths(&[path], &[&shard_path, &chk_target])
+                    .map_err(SidecarError::Inspect)?;
+            } else {
+                ensure_distinct_io_paths(&[path], &[&shard_path]).map_err(SidecarError::Inspect)?;
+            }
             let mut atomic =
                 AtomicOutputFile::create(&shard_path).map_err(|source| SidecarError::Io {
                     path: shard_path.display().to_string(),
@@ -487,22 +494,27 @@ where
     }
 
     if let Some((shard_path, atomic, lines, bytes)) = current_shard.take() {
-        atomic.commit().map_err(|source| SidecarError::Io {
+        let staged = atomic.finish_staged().map_err(|source| SidecarError::Io {
             path: shard_path.display().to_string(),
             source,
         })?;
-        let chk_path = if options.generate_chk {
-            let (p, _) = generate_chk_file(&shard_path, None)?;
-            Some(p.display().to_string())
-        } else {
-            None
-        };
+        staged_files.push(staged);
         shards.push(SplitShardInfo {
             path: shard_path.display().to_string(),
-            chk_path,
+            chk_path: None,
             line_count: lines,
             byte_size: bytes,
         });
+    }
+
+    // 所有分片均已写毕且全部通过路径冲突检查后，再执行多文件原子事务提交（失败自动保留已有历史分片）
+    OutputTransaction::commit(&[path], staged_files).map_err(SidecarError::Inspect)?;
+
+    if options.generate_chk {
+        for shard in &mut shards {
+            let (p, _) = generate_chk_file(Path::new(&shard.path), None)?;
+            shard.chk_path = Some(p.display().to_string());
+        }
     }
 
     emitter.finish(bytes_read, total_lines);
@@ -544,7 +556,13 @@ where
 
     let out_path = Path::new(&options.output_path);
     let input_refs: Vec<&Path> = options.input_paths.iter().map(Path::new).collect();
-    ensure_distinct_io_paths(&input_refs, &[out_path]).map_err(SidecarError::Inspect)?;
+    if options.generate_chk {
+        let chk_target = PathBuf::from(format!("{}.chk", out_path.display()));
+        ensure_distinct_io_paths(&input_refs, &[out_path, &chk_target])
+            .map_err(SidecarError::Inspect)?;
+    } else {
+        ensure_distinct_io_paths(&input_refs, &[out_path]).map_err(SidecarError::Inspect)?;
+    }
 
     let mut atomic_out = AtomicOutputFile::create(out_path).map_err(|source| SidecarError::Io {
         path: options.output_path.clone(),
@@ -745,6 +763,41 @@ mod tests {
             .unwrap_err();
             assert!(err.to_string().contains("同一文件"));
             assert_eq!(fs::read_to_string(&src).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn split_failure_on_second_shard_preserves_existing_first_shard() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("raw.csv");
+        let original = "id,amt\n1,10\n2,20\n3,30\n";
+        fs::write(&src, original).unwrap();
+
+        let shard_dir = dir.path().join("out");
+        fs::create_dir_all(&shard_dir).unwrap();
+        let existing_p1 = shard_dir.join("raw.part0001.csv");
+        fs::write(&existing_p1, "HISTORICAL_SHARD_1\n").unwrap();
+        let colliding_p2 = shard_dir.join("raw.part0002.csv");
+        if fs::hard_link(&src, &colliding_p2).is_ok() {
+            let err = split_file_with_progress(
+                &src,
+                &SplitOptions {
+                    output_dir: shard_dir.display().to_string(),
+                    max_lines: Some(2),
+                    max_bytes: None,
+                    preserve_header: false,
+                    generate_chk: false,
+                },
+                None,
+                |_| {},
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("同一文件"));
+            assert_eq!(fs::read_to_string(&src).unwrap(), original);
+            assert_eq!(
+                fs::read_to_string(&existing_p1).unwrap(),
+                "HISTORICAL_SHARD_1\n"
+            );
         }
     }
 }

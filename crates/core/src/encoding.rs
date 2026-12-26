@@ -168,7 +168,12 @@ where
     F: FnMut(TaskProgress),
 {
     let out_path = PathBuf::from(&options.output_path);
-    ensure_distinct_io_paths(&[input_path], &[&out_path])?;
+    if options.generate_chk {
+        let chk_target = PathBuf::from(format!("{}.chk", out_path.display()));
+        ensure_distinct_io_paths(&[input_path], &[&out_path, &chk_target])?;
+    } else {
+        ensure_distinct_io_paths(&[input_path], &[&out_path])?;
+    }
 
     let total_bytes = std::fs::metadata(input_path)
         .map_err(|e| map_io(input_path, e))?

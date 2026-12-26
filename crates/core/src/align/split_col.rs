@@ -2,19 +2,43 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use sha2::{Digest, Sha256};
 
+use crate::atomic::{OutputTransaction, StagedFile};
 use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{split_delimited_fields, InspectError};
-use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 
 use super::{
     trim_line_ending, ColumnSplitGroup, ColumnSplitOptions, ColumnSplitReport, IO_BUF_CAPACITY,
 };
+
+static SPLIT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct SplitTempDir {
+    path: PathBuf,
+}
+
+impl SplitTempDir {
+    fn create_in(parent: &Path) -> Result<Self, InspectError> {
+        let seq = SPLIT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = parent.join(format!(".ottok_split_tmp_{}_{seq}", std::process::id()));
+        fs::create_dir_all(&dir).map_err(|source| InspectError::Io {
+            path: dir.display().to_string(),
+            source,
+        })?;
+        Ok(Self { path: dir })
+    }
+}
+
+impl Drop for SplitTempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
 
 /// 业务分组键：将真实空值与字面量 `"_EMPTY_"` 彻底隔离，杜绝语义混用。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -127,11 +151,17 @@ where
     let mut reader = BufReader::with_capacity(IO_BUF_CAPACITY, file);
     let mut emitter = ProgressEmitter::new(total_bytes, on_progress);
 
+    // 在目标目录内创建私有临时子目录：全部写入在临时目录内完成，最后经由 OutputTransaction 一次性校验并提交，
+    // 彻底避免目标目录中互为硬链接的已有文件被截断或互相污染。
+    let staging_dir = SplitTempDir::create_in(output_dir)?;
+
     let mut header_bytes: Option<Vec<u8>> = None;
     let mut writers: HashMap<GroupKey, BufWriter<File>> = HashMap::new();
     let mut lru: VecDeque<GroupKey> = VecDeque::new();
-    let mut group_meta: HashMap<GroupKey, (PathBuf, u64)> = HashMap::new();
+    // group_meta: GroupKey -> (temp_file_path, final_target_path, line_count)
+    let mut group_meta: HashMap<GroupKey, (PathBuf, PathBuf, u64)> = HashMap::new();
     let mut claimed_lower_names: HashSet<String> = HashSet::new();
+    let mut temp_idx: usize = 0;
 
     let mut raw = Vec::with_capacity(16 * 1024);
     let mut line_no: u64 = 0;
@@ -176,19 +206,20 @@ where
         };
 
         let is_new_group = !group_meta.contains_key(&group_key);
-        let target_path = if let Some((existing_path, _)) = group_meta.get(&group_key) {
-            existing_path.clone()
+        let tmp_path = if let Some((existing_tmp, _, _)) = group_meta.get(&group_key) {
+            existing_tmp.clone()
         } else {
-            let p = allocate_unique_group_path(
+            let final_path = allocate_unique_group_path(
                 output_dir,
                 &options.file_prefix,
                 ext,
                 &group_key,
                 &mut claimed_lower_names,
             );
-            ensure_distinct_io_paths(&[source_path], &[&p])?;
-            group_meta.insert(group_key.clone(), (p.clone(), 0));
-            p
+            temp_idx += 1;
+            let t_path = staging_dir.path.join(format!("grp_{temp_idx}.tmp"));
+            group_meta.insert(group_key.clone(), (t_path.clone(), final_path, 0));
+            t_path
         };
 
         if !writers.contains_key(&group_key) {
@@ -202,14 +233,15 @@ where
                     }
                 }
             }
-            let out_file = OpenOptions::new()
+            // 仅在私有临时目录内追加写入，绝不直接截断用户目标目录中的已有文件
+            let out_file = OpenOptions::new() // standards-allow: private temp staging dir
                 .create(true)
                 .write(true)
                 .truncate(is_new_group)
                 .append(!is_new_group)
-                .open(&target_path)
+                .open(&tmp_path)
                 .map_err(|source| InspectError::Io {
-                    path: target_path.display().to_string(),
+                    path: tmp_path.display().to_string(),
                     source,
                 })?;
             let mut bw = BufWriter::with_capacity(32 * 1024, out_file);
@@ -218,7 +250,7 @@ where
                     bw.write_all(hdr)
                         .and_then(|()| bw.write_all(b"\n"))
                         .map_err(|source| InspectError::Io {
-                            path: target_path.display().to_string(),
+                            path: tmp_path.display().to_string(),
                             source,
                         })?;
                 }
@@ -231,11 +263,11 @@ where
             bw.write_all(content)
                 .and_then(|()| bw.write_all(b"\n"))
                 .map_err(|source| InspectError::Io {
-                    path: target_path.display().to_string(),
+                    path: tmp_path.display().to_string(),
                     source,
                 })?;
         }
-        if let Some((_, count)) = group_meta.get_mut(&group_key) {
+        if let Some((_, _, count)) = group_meta.get_mut(&group_key) {
             *count += 1;
         }
 
@@ -246,15 +278,22 @@ where
         bw.flush().map_err(|source| InspectError::Io {
             path: group_meta
                 .get(&key)
-                .map(|(p, _)| p.display().to_string())
+                .map(|(p, _, _)| p.display().to_string())
                 .unwrap_or_else(|| output_dir.display().to_string()),
             source,
         })?;
     }
 
+    // 统一校验源路径与所有输出路径（含目标目录中互为硬链接的已有文件），全通过后再原子落位
+    let staged: Vec<StagedFile> = group_meta
+        .values()
+        .map(|(tmp_p, final_p, _)| StagedFile::from_existing_temp(tmp_p.clone(), final_p.clone()))
+        .collect();
+    OutputTransaction::commit(&[source_path], staged)?;
+
     let mut groups: Vec<ColumnSplitGroup> = group_meta
         .into_iter()
-        .map(|(key, (path, lines))| ColumnSplitGroup {
+        .map(|(key, (_, path, lines))| ColumnSplitGroup {
             key: key.display_key(),
             path: path.display().to_string(),
             lines,

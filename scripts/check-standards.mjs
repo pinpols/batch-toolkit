@@ -95,27 +95,42 @@ function checkRustCoreStandards() {
     { re: /\bunimplemented!\s*\(/, label: 'unimplemented!()' },
   ]
 
-  // 禁止业务模块绕过 AtomicOutputFile / path_guard 直接裸写文件，或绕过 bounded_read 无界 read_until
+  // 禁止业务模块绕过 AtomicOutputFile / OutputTransaction / path_guard 直接裸写文件，
+  // 或绕过 bounded_read 无界 read_until / read_line
   const rawWriteAllowedFiles = new Set([
     'crates/core/src/atomic.rs',
     'crates/core/src/reconcile/partition.rs', // 仅内部临时分桶文件
   ])
-  const rawReadUntilAllowedFiles = new Set([
-    'crates/core/src/bounded_read.rs',
-    'crates/core/src/sample.rs', // 小窗口预览
-  ])
+  const rawReadUntilAllowedFiles = new Set(['crates/core/src/bounded_read.rs'])
 
   for (const file of files) {
     const relPath = rel(file).replaceAll('\\', '/')
     const content = readFileSync(file, 'utf8')
     const lines = content.split('\n')
+    // 精确追踪 #[cfg(test)] 块花括号层级，防止文件末尾测试块之后若出现生产代码被跳过
+    let pendingTestBlock = false
+    let testBraceDepth = 0
+
     for (let idx = 0; idx < lines.length; idx += 1) {
       const line = lines[idx]
-      // 仅检查生产代码区域，遇到 #[cfg(test)] 后停止
-      if (line.trim().startsWith('#[cfg(test)]')) {
-        break
+      const trimmed = line.trim()
+
+      if (testBraceDepth > 0 || pendingTestBlock) {
+        const opens = (line.match(/\{/g) ?? []).length
+        const closes = (line.match(/\}/g) ?? []).length
+        if (pendingTestBlock && opens > 0) {
+          pendingTestBlock = false
+          testBraceDepth = opens - closes
+        } else if (testBraceDepth > 0) {
+          testBraceDepth = Math.max(0, testBraceDepth + opens - closes)
+        }
+        continue
       }
-      if (line.trim().startsWith('//') || line.includes('standards-allow')) {
+      if (trimmed.startsWith('#[cfg(test)]')) {
+        pendingTestBlock = true
+        continue
+      }
+      if (trimmed.startsWith('//') || line.includes('standards-allow')) {
         continue
       }
       for (const { re, label } of forbiddenProdPatterns) {
@@ -125,14 +140,17 @@ function checkRustCoreStandards() {
           )
         }
       }
-      if (!rawWriteAllowedFiles.has(relPath) && /\b(File::create|fs::write)\s*\(/.test(line)) {
+      if (
+        !rawWriteAllowedFiles.has(relPath) &&
+        /\b(File::create|fs::write|OpenOptions::new)\s*\(/.test(line)
+      ) {
         violations.push(
-          `[rust:io-safety] ${relPath}:${idx + 1} 业务模块禁止直接调用 File::create / fs::write，请改用 ensure_distinct_io_paths + AtomicOutputFile`,
+          `[rust:io-safety] ${relPath}:${idx + 1} 业务模块禁止直接调用 File::create / fs::write / OpenOptions::new，请改用 ensure_distinct_io_paths + AtomicOutputFile / OutputTransaction`,
         )
       }
-      if (!rawReadUntilAllowedFiles.has(relPath) && /\.read_until\s*\(/.test(line)) {
+      if (!rawReadUntilAllowedFiles.has(relPath) && /\.(read_until|read_line)\s*\(/.test(line)) {
         violations.push(
-          `[rust:bounded-read] ${relPath}:${idx + 1} 业务流式扫描禁止直接调用无界 .read_until()，请改用 crate::bounded_read::read_line_bounded`,
+          `[rust:bounded-read] ${relPath}:${idx + 1} 业务流式读取禁止直接调用无界 .read_until() / .read_line()，请改用 crate::bounded_read::read_line_bounded / skip_line_bounded`,
         )
       }
     }

@@ -529,4 +529,36 @@ mod tests {
             assert_eq!(text.lines().count(), 2); // 1 header + 1 data row
         }
     }
+
+    #[test]
+    fn rejects_hardlinked_preexisting_group_outputs_without_corruption() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("ab.csv");
+        fs::write(&src, "id,grp\n1,A\n2,B\n").unwrap();
+
+        let out_dir = dir.path().join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        let pa = out_dir.join("part_A.csv");
+        let pb = out_dir.join("part_B.csv");
+        fs::write(&pa, "PREEXISTING_A\n").unwrap();
+        if fs::hard_link(&pa, &pb).is_ok() {
+            let err = split_by_column_with_progress(
+                &src,
+                &out_dir,
+                &ColumnSplitOptions {
+                    column_index: 2,
+                    delimiter: ',',
+                    csv_quoted: true,
+                    has_header: true,
+                    file_prefix: "part_".to_string(),
+                    max_open_files: 8,
+                },
+                None,
+                |_| {},
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("冲突"));
+            assert_eq!(fs::read_to_string(&pa).unwrap(), "PREEXISTING_A\n");
+        }
+    }
 }

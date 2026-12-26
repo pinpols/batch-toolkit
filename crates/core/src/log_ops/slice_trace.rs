@@ -1,11 +1,11 @@
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use crate::atomic::AtomicOutputFile;
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
+use crate::bounded_read::{read_line_bounded, skip_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::InspectError;
 use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
@@ -19,20 +19,26 @@ use super::{
 /// 在文件给定字节位置向后寻找第一条带时间戳的日志行，返回 `(行起止偏移, 时间戳)`。
 fn seek_next_timestamped_line(
     file: &mut File,
+    source_path: &Path,
     offset: u64,
     file_len: u64,
-) -> std::io::Result<Option<(u64, String)>> {
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<(u64, String)>, InspectError> {
     if offset >= file_len {
         return Ok(None);
     }
-    file.seek(SeekFrom::Start(offset))?;
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|source| InspectError::Io {
+            path: source_path.display().to_string(),
+            source,
+        })?;
     let mut reader = BufReader::with_capacity(64 * 1024, file);
     let mut pos = offset;
     let mut buf = Vec::with_capacity(4096);
 
-    // 若不是从文件头开始，先丢弃当前残缺行
+    // 若不是从文件头开始，先零分配有界丢弃当前残缺行
     if offset > 0 {
-        let skipped = reader.read_until(b'\n', &mut buf)?; // standards-allow: binary-search seek probe
+        let skipped = skip_line_bounded(&mut reader, DEFAULT_MAX_LINE_BYTES, source_path, cancel)?;
         if skipped == 0 {
             return Ok(None);
         }
@@ -41,8 +47,13 @@ fn seek_next_timestamped_line(
 
     // 最多向前探查 512 行以跳过多行异常堆栈
     for _ in 0..512 {
-        buf.clear();
-        let n = reader.read_until(b'\n', &mut buf)?; // standards-allow: binary-search seek probe
+        let n = read_line_bounded(
+            &mut reader,
+            &mut buf,
+            DEFAULT_MAX_LINE_BYTES,
+            source_path,
+            cancel,
+        )?;
         if n == 0 {
             return Ok(None);
         }
@@ -58,10 +69,14 @@ fn seek_next_timestamped_line(
 /// 在有序大日志中二分查找第一个时间戳 >= `target_ts` 的字节偏移。
 fn binary_search_time_offset(
     file: &mut File,
+    source_path: &Path,
     file_len: u64,
     target_ts: &str,
-) -> std::io::Result<Option<u64>> {
-    let Some((first_off, first_ts)) = seek_next_timestamped_line(file, 0, file_len)? else {
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<u64>, InspectError> {
+    let Some((first_off, first_ts)) =
+        seek_next_timestamped_line(file, source_path, 0, file_len, cancel)?
+    else {
         return Ok(None);
     };
     if first_ts.as_str() >= target_ts {
@@ -74,7 +89,7 @@ fn binary_search_time_offset(
 
     while hi.saturating_sub(lo) > 64 * 1024 {
         let mid = lo + (hi - lo) / 2;
-        match seek_next_timestamped_line(file, mid, file_len)? {
+        match seek_next_timestamped_line(file, source_path, mid, file_len, cancel)? {
             Some((line_off, ts)) => {
                 if ts.as_str() >= target_ts {
                     best = line_off;
@@ -90,17 +105,26 @@ fn binary_search_time_offset(
     }
 
     // 在缩小后的 64KB 窗口内精确线性定位
-    file.seek(SeekFrom::Start(lo))?;
+    file.seek(SeekFrom::Start(lo))
+        .map_err(|source| InspectError::Io {
+            path: source_path.display().to_string(),
+            source,
+        })?;
     let mut reader = BufReader::with_capacity(64 * 1024, file);
     let mut pos = lo;
     let mut buf = Vec::with_capacity(4096);
     if lo > 0 {
-        let skipped = reader.read_until(b'\n', &mut buf)?; // standards-allow: binary-search seek probe
+        let skipped = skip_line_bounded(&mut reader, DEFAULT_MAX_LINE_BYTES, source_path, cancel)?;
         pos += skipped as u64;
     }
     while pos < best {
-        buf.clear();
-        let n = reader.read_until(b'\n', &mut buf)?; // standards-allow: binary-search seek probe
+        let n = read_line_bounded(
+            &mut reader,
+            &mut buf,
+            DEFAULT_MAX_LINE_BYTES,
+            source_path,
+            cancel,
+        )?;
         if n == 0 {
             break;
         }
@@ -154,12 +178,7 @@ where
 
     let mut used_binary_search = false;
     let start_offset = if !options.force_linear && file_len > 128 * 1024 {
-        match binary_search_time_offset(&mut file, file_len, &start_ts).map_err(|source| {
-            InspectError::Io {
-                path: source_path.display().to_string(),
-                source,
-            }
-        })? {
+        match binary_search_time_offset(&mut file, source_path, file_len, &start_ts, cancel)? {
             Some(off) => {
                 used_binary_search = true;
                 off

@@ -227,7 +227,12 @@ pub fn compress_gzip_with_progress<F>(
 where
     F: FnMut(TaskProgress),
 {
-    ensure_distinct_io_paths(&[input_path], &[output_path])?;
+    if gen_chk {
+        let chk_target = std::path::PathBuf::from(format!("{}.chk", output_path.display()));
+        ensure_distinct_io_paths(&[input_path], &[output_path, &chk_target])?;
+    } else {
+        ensure_distinct_io_paths(&[input_path], &[output_path])?;
+    }
     let input_bytes = std::fs::metadata(input_path)
         .map_err(|e| map_io(input_path, e))?
         .len();
@@ -306,7 +311,12 @@ pub fn decompress_gzip_with_progress<F>(
 where
     F: FnMut(TaskProgress),
 {
-    ensure_distinct_io_paths(&[input_path], &[output_path])?;
+    if gen_chk {
+        let chk_target = std::path::PathBuf::from(format!("{}.chk", output_path.display()));
+        ensure_distinct_io_paths(&[input_path], &[output_path, &chk_target])?;
+    } else {
+        ensure_distinct_io_paths(&[input_path], &[output_path])?;
+    }
     let input_bytes = std::fs::metadata(input_path)
         .map_err(|e| map_io(input_path, e))?
         .len();
