@@ -28,6 +28,17 @@ pub struct AppUpdateCheckResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LocalDataCleanupReport {
+    pub data_dir: String,
+    pub log_dir: String,
+    pub removed_files: Vec<String>,
+    pub cli_uninstalled: bool,
+    pub platform: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DiagnosticSummary {
     pub app_version: String,
     pub os: String,
@@ -319,9 +330,128 @@ pub async fn cmd_check_app_update(
     result
 }
 
+/// 仅清理 OttoK 自有本地数据（日志、任务历史、崩溃恢复点、重命名撤销日志），绝不触碰任何用户业务数据文件。
+pub fn cleanup_local_data_in_dir(data_dir: &Path, log_dir: &Path) -> Result<Vec<String>, String> {
+    let mut removed = Vec::new();
+    let known_state_files = [
+        "history.jsonl",
+        "session-recovery.json",
+        "rename-journal.json",
+    ];
+    for name in known_state_files {
+        let p = data_dir.join(name);
+        if p.is_file() {
+            fs::remove_file(&p).map_err(|e| format!("删除 {} 失败: {e}", p.display()))?;
+            removed.push(p.display().to_string());
+        }
+    }
+
+    let mut known_log_files = vec!["ottok.log".to_string()];
+    for idx in 1..=MAX_ROTATED_FILES {
+        known_log_files.push(format!("ottok.log.{idx}"));
+    }
+    for name in known_log_files {
+        let p = log_dir.join(&name);
+        if p.is_file() {
+            fs::remove_file(&p).map_err(|e| format!("删除 {} 失败: {e}", p.display()))?;
+            removed.push(p.display().to_string());
+        }
+    }
+
+    // 若日志目录或数据目录已清空则顺手移除空目录（仅当空时才移除，防止误删非空目录）
+    if log_dir.is_dir() && fs::read_dir(log_dir).is_ok_and(|mut it| it.next().is_none()) {
+        let _ = fs::remove_dir(log_dir);
+    }
+    if data_dir.is_dir() && fs::read_dir(data_dir).is_ok_and(|mut it| it.next().is_none()) {
+        let _ = fs::remove_dir(data_dir);
+    }
+
+    Ok(removed)
+}
+
+#[tauri::command]
+pub async fn cmd_cleanup_local_data(
+    also_uninstall_cli: bool,
+) -> Result<LocalDataCleanupReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = resolve_data_dir_pub();
+        let log_dir = data_dir.join("logs");
+        let removed_files = cleanup_local_data_in_dir(&data_dir, &log_dir)?;
+
+        let cli_uninstalled = if also_uninstall_cli {
+            crate::cli_installer::uninstall_cli_from_path()?;
+            true
+        } else {
+            false
+        };
+
+        let platform = if cfg!(target_os = "macos") {
+            "macos"
+        } else if cfg!(target_os = "windows") {
+            "windows"
+        } else {
+            "linux"
+        };
+
+        let next_step = match platform {
+            "macos" => "现在可将 OttoK.app 拖入废纸篓完成卸载。",
+            "windows" => "现在可在系统「设置 → 应用」中卸载 OttoK。",
+            _ => "现在可直接移除 OttoK 安装包或 AppImage 完成卸载。",
+        };
+        let cli_note = if cli_uninstalled {
+            "并已卸载 ottok 命令行及 PATH 配置；"
+        } else {
+            ""
+        };
+        let message = format!(
+            "已清理 {} 项本地状态与日志文件，{}{}",
+            removed_files.len(),
+            cli_note,
+            next_step
+        );
+
+        Ok(LocalDataCleanupReport {
+            data_dir: data_dir.display().to_string(),
+            log_dir: log_dir.display().to_string(),
+            removed_files,
+            cli_uninstalled,
+            platform: platform.to_string(),
+            message,
+        })
+    })
+    .await
+    .map_err(|e| format!("清理任务异常: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleans_up_ottok_state_and_log_files_only() {
+        let dir = std::env::temp_dir().join("ottok_local_data_cleanup_test");
+        let _ = fs::remove_dir_all(&dir);
+        let log_dir = dir.join("logs");
+        fs::create_dir_all(&log_dir).unwrap();
+        fs::write(dir.join("history.jsonl"), "{}\n").unwrap();
+        fs::write(dir.join("session-recovery.json"), "[]").unwrap();
+        fs::write(dir.join("rename-journal.json"), "[]").unwrap();
+        fs::write(log_dir.join("ottok.log"), "log").unwrap();
+        fs::write(log_dir.join("ottok.log.1"), "old").unwrap();
+        // 模拟用户误放在目录里的其他文件，不得被删除
+        fs::write(dir.join("user_note.txt"), "keep me").unwrap();
+
+        let removed = cleanup_local_data_in_dir(&dir, &log_dir).unwrap();
+        assert_eq!(removed.len(), 5);
+        assert!(!dir.join("history.jsonl").exists());
+        assert!(!log_dir.exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("user_note.txt")).unwrap(),
+            "keep me"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn rotates_log_files_within_cap_and_redacts_secrets() {
