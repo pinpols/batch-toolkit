@@ -12,6 +12,7 @@ import {
   History,
   PanelLeft,
   Search,
+  Settings,
   X,
 } from 'lucide-vue-next'
 
@@ -38,6 +39,7 @@ const emit = defineEmits<{
   openPalette: []
   openPlatform: []
   openHistory: []
+  openSettings: []
   openTips: []
   revealFile: [path: string]
   notify: [kind: 'info' | 'error', message: string]
@@ -279,8 +281,18 @@ onUnmounted(() => {
         <button
           type="button"
           class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          title="使用提示与常用命令"
-          aria-label="使用提示与常用命令"
+          title="偏好设置与系统维护 (⌘,)"
+          aria-label="偏好设置"
+          @click="emit('openSettings')"
+        >
+          <Settings class="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          title="快捷键与常用命令速查"
+          aria-label="快捷键与常用命令速查"
           @click="emit('openTips')"
         >
           <HelpCircle class="h-4 w-4" />
