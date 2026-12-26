@@ -57,6 +57,7 @@ const baseUrl = ref(loadSavedUrl())
 const username = ref('')
 const password = ref('')
 const submitting = ref(false)
+const inlineFeedback = ref<{ kind: 'info' | 'error'; text: string } | null>(null)
 
 const templates = ref<PlatformFileTemplateSummary[]>([])
 const targets = ref<PlatformUploadTarget[]>([])
@@ -85,8 +86,9 @@ function saveUrl(url: string) {
 }
 
 async function handleLogin() {
+  inlineFeedback.value = null
   if (!baseUrl.value.trim() || !username.value.trim() || !password.value) {
-    emit('notify', 'error', '请完整填写平台地址、账号与密码')
+    inlineFeedback.value = { kind: 'error', text: '请完整填写平台地址、账号与密码' }
     return
   }
   submitting.value = true
@@ -94,17 +96,22 @@ async function handleLogin() {
     const next = await platformLogin(baseUrl.value.trim(), username.value.trim(), password.value)
     saveUrl(baseUrl.value.trim())
     password.value = ''
+    inlineFeedback.value = {
+      kind: 'info',
+      text: `已连接：${next.username} @ ${next.tenantId}`,
+    }
     emit('statusChange', next)
     emit('notify', 'info', `已连接 OtterFlow 平台：${next.username} @ ${next.tenantId}`)
     void refreshRemoteData()
   } catch (e) {
-    emit('notify', 'error', String(e))
+    inlineFeedback.value = { kind: 'error', text: String(e) }
   } finally {
     submitting.value = false
   }
 }
 
 async function handleLogout() {
+  inlineFeedback.value = null
   submitting.value = true
   try {
     const next = await platformLogout()
@@ -114,7 +121,7 @@ async function handleLogout() {
     emit('statusChange', next)
     emit('notify', 'info', '已断开平台连接，恢复纯离线模式')
   } catch (e) {
-    emit('notify', 'error', String(e))
+    inlineFeedback.value = { kind: 'error', text: String(e) }
   } finally {
     submitting.value = false
   }
@@ -217,8 +224,11 @@ async function handleDownloadErrors() {
 watch(
   () => props.open,
   (val) => {
-    if (val && props.status.connected && templates.value.length === 0) {
-      void refreshRemoteData()
+    if (val) {
+      inlineFeedback.value = null
+      if (props.status.connected && templates.value.length === 0) {
+        void refreshRemoteData()
+      }
     }
   },
 )
@@ -228,16 +238,16 @@ watch(
   <Transition name="overlay-fade">
     <div
       v-if="open"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-[var(--foreground)]/25 p-4 backdrop-blur-xs"
-      @click.self="emit('close')"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4 backdrop-blur-xs"
+      @mousedown.self="emit('close')"
     >
       <div
-        class="flex max-h-[84vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl"
+        class="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl"
       >
         <div
-          class="flex items-center justify-between border-b border-[var(--border)]/80 px-5 py-3.5"
+          class="flex items-center justify-between border-b border-[var(--border)] px-4 py-3 text-xs"
         >
-          <div class="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+          <div class="flex items-center gap-2 font-semibold text-[var(--foreground)]">
             <Cloud v-if="status.connected" class="h-4 w-4 text-[var(--success)]" />
             <CloudOff v-else class="h-4 w-4 text-[var(--muted-foreground)]" />
             <span>OtterFlow 平台联动（可选）</span>
@@ -245,7 +255,7 @@ watch(
               {{ status.connected ? `${status.username} @ ${status.tenantId}` : '纯离线模式' }}
             </UiBadge>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1.5">
             <UiButton
               v-if="status.connected"
               size="sm"
@@ -253,27 +263,37 @@ watch(
               :disabled="submitting"
               @click="handleLogout"
             >
-              <LogOut class="h-3.5 w-3.5" /> 断开连接
+              <LogOut class="h-3.5 w-3.5" /> 断开
             </UiButton>
             <button
               type="button"
-              class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+              class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
               aria-label="关闭平台联动窗口"
               @click="emit('close')"
             >
-              <X class="h-4 w-4" />
+              <X class="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
+        <div
+          v-if="inlineFeedback"
+          class="mx-4 mt-3 rounded-lg border px-3 py-2 text-xs"
+          :class="
+            inlineFeedback.kind === 'error'
+              ? 'border-[var(--destructive)]/30 bg-[var(--destructive)]/10 text-[var(--destructive)]'
+              : 'border-[var(--primary)]/25 bg-[var(--primary)]/10 text-[var(--primary)]'
+          "
+        >
+          {{ inlineFeedback.text }}
+        </div>
+
         <!-- 未连接：可选登录表单 -->
-        <div v-if="!status.connected" class="flex flex-col gap-4 p-5 text-xs">
-          <div
-            class="rounded-xl border border-[var(--border)]/80 bg-[var(--canvas)]/70 px-3.5 py-2.5 text-[var(--muted-foreground)]"
-          >
+        <div v-if="!status.connected" class="flex flex-col gap-4 p-4 text-xs">
+          <div class="ot-tile text-[var(--muted-foreground)] leading-relaxed">
             默认纯离线运行、零网络请求。主动连接内网 <code class="font-mono">batch-platform</code>
-            后，可解锁：拉取平台模板契约、4 MiB 流式分片断点续传直投、一键拉取失败错误行排障。会话
-            Cookie 仅驻留内存，断开即毁。
+            后，可按需解锁：拉取平台模板契约、4 MiB
+            流式分片断点续传直投、一键拉取失败错误行排障。会话 Cookie 仅驻留内存，断开即毁。
           </div>
           <div class="grid gap-3">
             <label class="flex flex-col gap-1">

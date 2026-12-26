@@ -244,22 +244,26 @@ onUnmounted(() => {
 
         <button
           type="button"
-          class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          class="relative inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
           :class="
             platformConnected
-              ? 'border-[var(--success)]/40 bg-[var(--success)]/12 text-[var(--success)]'
-              : 'border-[var(--border)] bg-[var(--card)]/70 text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]'
+              ? 'text-[var(--success)] hover:bg-[var(--success)]/12'
+              : 'text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]'
           "
           :title="
             platformConnected
               ? `已连接 OtterFlow 平台 (${platformUserLabel || ''})`
               : '纯离线模式 · 点击可选择连接 OtterFlow 平台'
           "
+          aria-label="OtterFlow 平台联动"
           @click="emit('openPlatform')"
         >
-          <Cloud v-if="platformConnected" class="h-3 w-3" />
-          <CloudOff v-else class="h-3 w-3" />
-          <span>{{ platformConnected ? '已连平台' : '离线' }}</span>
+          <Cloud v-if="platformConnected" class="h-4 w-4" />
+          <CloudOff v-else class="h-4 w-4" />
+          <span
+            v-if="platformConnected"
+            class="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--success)]"
+          />
         </button>
 
         <button
