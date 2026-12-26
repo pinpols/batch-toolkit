@@ -189,8 +189,11 @@ async function runBinConvert() {
   }
 }
 
-async function runHexPreview() {
+async function runHexPreview(targetOffset?: number) {
   if (!props.filePath || hexLoading.value) return
+  if (targetOffset !== undefined) {
+    hexOffset.value = Math.max(0, targetOffset)
+  }
   hexLoading.value = true
   try {
     hexReport.value = await previewHexDump(props.filePath, Math.max(0, hexOffset.value), 256)
@@ -304,8 +307,8 @@ async function runHexPreview() {
             无换行纯定长 .bin/.dat 互转 &amp; 十六进制 Hex 预览
           </h3>
         </div>
-        <div class="flex items-center gap-2 text-[12px]">
-          <select v-model="binEncoding" class="ot-input h-7 py-0 text-[12px]">
+        <div class="flex items-center gap-2 text-xs">
+          <select v-model="binEncoding" class="ot-select">
             <option value="GBK">GBK / GB18030（中文 2B）</option>
             <option value="UTF8">UTF-8（中文 3B）</option>
           </select>
@@ -329,32 +332,36 @@ async function runHexPreview() {
           </thead>
           <tbody>
             <tr v-for="(f, idx) in binFields" :key="idx" class="border-t border-[var(--border)]/60">
-              <td class="px-2 py-1">
-                <input v-model="f.name" type="text" class="ot-input h-7 font-mono text-[12px]" />
+              <td class="px-2 py-1.5">
+                <input
+                  v-model="f.name"
+                  type="text"
+                  class="ot-input h-7 w-full font-mono text-[12px]"
+                />
               </td>
-              <td class="w-24 px-2 py-1">
+              <td class="w-28 px-2 py-1.5">
                 <input
                   v-model.number="f.width"
                   type="number"
                   min="1"
-                  class="ot-input h-7 font-mono text-[12px] tabular"
+                  class="ot-input h-7 w-full font-mono text-[12px] tabular"
                 />
               </td>
-              <td class="w-32 px-2 py-1">
-                <select v-model="f.align" class="ot-input h-7 py-0 text-[12px]">
-                  <option value="LEFT">左对齐（右补）</option>
-                  <option value="RIGHT">右对齐（左补）</option>
+              <td class="w-40 px-2 py-1.5">
+                <select v-model="f.align" class="ot-select h-7 w-full text-[12px]">
+                  <option value="LEFT">左对齐 · 右补</option>
+                  <option value="RIGHT">右对齐 · 左补</option>
                 </select>
               </td>
-              <td class="w-24 px-2 py-1">
+              <td class="w-24 px-2 py-1.5">
                 <input
                   v-model="f.padChar"
                   type="text"
                   maxlength="1"
-                  class="ot-input h-7 font-mono text-[12px]"
+                  class="ot-input h-7 w-full font-mono text-[12px]"
                 />
               </td>
-              <td class="px-2 py-1 text-right">
+              <td class="px-2 py-1.5 text-right">
                 <button
                   type="button"
                   class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--destructive)]"
@@ -369,13 +376,15 @@ async function runHexPreview() {
         </table>
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex flex-wrap items-center gap-2">
-          <select v-model="binDirection" class="ot-input h-7 py-0 text-[12px]">
+          <select v-model="binDirection" class="ot-select">
             <option value="BIN_TO_DELIMITED">无换行 .bin/.dat → 分隔符 CSV</option>
             <option value="DELIMITED_TO_BIN">分隔符 CSV → 无换行 .bin/.dat</option>
           </select>
-          <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
+          <label
+            class="inline-flex h-8 cursor-pointer items-center gap-1.5 text-[var(--muted-foreground)]"
+          >
             <input v-model="binHasHeader" type="checkbox" class="accent-[var(--primary)]" />
             <span>含表头</span>
           </label>
@@ -389,7 +398,7 @@ async function runHexPreview() {
           </UiButton>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
           <label class="flex items-center gap-1 text-[var(--muted-foreground)]">
             <span>偏移(B)</span>
             <input
@@ -397,17 +406,35 @@ async function runHexPreview() {
               type="number"
               min="0"
               step="256"
-              class="ot-input h-7 w-24 font-mono text-[12px] tabular"
+              class="ot-input h-8 w-24 font-mono text-[12px] tabular"
             />
           </label>
           <UiButton
             variant="secondary"
             size="sm"
             :disabled="!filePath || hexLoading"
-            @click="runHexPreview"
+            @click="runHexPreview()"
           >
             <Eye class="h-3.5 w-3.5" />
-            Hex 预览 (256B)
+            Hex 预览
+          </UiButton>
+          <UiButton
+            v-if="hexReport"
+            variant="ghost"
+            size="sm"
+            :disabled="hexLoading || hexOffset <= 0"
+            @click="runHexPreview(hexOffset - 256)"
+          >
+            -256B
+          </UiButton>
+          <UiButton
+            v-if="hexReport"
+            variant="ghost"
+            size="sm"
+            :disabled="hexLoading || hexOffset + 256 >= hexReport.fileSizeBytes"
+            @click="runHexPreview(hexOffset + 256)"
+          >
+            +256B
           </UiButton>
         </div>
       </div>

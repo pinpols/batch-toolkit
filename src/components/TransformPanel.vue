@@ -536,6 +536,7 @@ async function runMerge() {
 
     <!-- v0.3 新增：分隔符列数对齐、定长字段检测/对齐与互转、按列分组拆分 -->
     <TransformAlignTab
+      class="lg:col-span-2"
       :file-path="filePath"
       :delimiter="delimiter"
       :busy="busy"
@@ -547,6 +548,7 @@ async function runMerge() {
 
     <!-- v0.3 新增：JSON/JSONL ↔ CSV 流式互转、无换行纯定长 .bin/.dat 互转与 Hex 预览 -->
     <FormatConvertTab
+      class="lg:col-span-2"
       :file-path="filePath"
       :delimiter="delimiter"
       :busy="busy"

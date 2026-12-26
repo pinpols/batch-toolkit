@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
 import { AlertTriangle, Check, Eye, FolderOpen, FolderPen, Play, Undo2 } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
@@ -33,6 +33,35 @@ const dateLabel = ref('')
 const loading = ref(false)
 const preview = ref<BatchRenamePreviewReport | null>(null)
 const lastJournal = ref<RenameJournalEntry[]>([])
+let previewTimer: number | null = null
+
+// 规则变化时自动防抖刷新 Dry-Run 预览，无需反复手动点击
+watch(
+  [
+    extensionsText,
+    recursive,
+    template,
+    find,
+    replace,
+    useRegex,
+    prefix,
+    suffix,
+    caseMode,
+    seqStart,
+    dateLabel,
+  ],
+  () => {
+    if (!targetDir.value) return
+    if (previewTimer !== null) window.clearTimeout(previewTimer)
+    previewTimer = window.setTimeout(() => {
+      void runPreview()
+    }, 260)
+  },
+)
+
+onUnmounted(() => {
+  if (previewTimer !== null) window.clearTimeout(previewTimer)
+})
 
 function buildOptions(): BatchRenameOptions {
   const extensions = extensionsText.value
@@ -172,18 +201,18 @@ async function runUndo() {
         </div>
       </div>
 
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <label class="flex flex-col gap-1 sm:col-span-2">
-          <div class="flex items-center justify-between">
-            <span class="text-[var(--muted-foreground)]">
+      <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-3">
+        <div class="flex flex-col gap-1 sm:col-span-2">
+          <div class="flex min-h-6 items-center justify-between gap-2">
+            <label for="rename-template-input" class="text-[var(--muted-foreground)]">
               整名模板（留空则走下方查找替换 / 前后缀）
-            </span>
+            </label>
             <div class="flex items-center gap-1">
               <button
                 v-for="tk in ['{name}', '{date}', '{seq:03}', '{ext}']"
                 :key="tk"
                 type="button"
-                class="cursor-pointer rounded bg-[var(--muted)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--foreground)] hover:bg-[var(--primary)]/15"
+                class="min-h-6 cursor-pointer rounded-md bg-[var(--muted)] px-2 py-0.5 font-mono text-[11px] text-[var(--foreground)] transition hover:bg-[var(--primary)]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
                 @click="appendToken(tk)"
               >
                 {{ tk }}
@@ -191,16 +220,17 @@ async function runUndo() {
             </div>
           </div>
           <input
+            id="rename-template-input"
             v-model="template"
             type="text"
             placeholder="例如 PAY_{date}_{seq:03}"
             class="ot-input font-mono"
           />
-        </label>
+        </div>
 
-        <div class="grid grid-cols-2 gap-2">
+        <div class="grid grid-cols-2 items-end gap-2">
           <label class="flex flex-col gap-1">
-            <span class="text-[var(--muted-foreground)]">起始序号</span>
+            <span class="flex min-h-6 items-center text-[var(--muted-foreground)]">起始序号</span>
             <input
               v-model.number="seqStart"
               type="number"
@@ -209,8 +239,8 @@ async function runUndo() {
             />
           </label>
           <label class="flex flex-col gap-1">
-            <span class="text-[var(--muted-foreground)]">大小写</span>
-            <select v-model="caseMode" class="ot-input">
+            <span class="flex min-h-6 items-center text-[var(--muted-foreground)]">大小写</span>
+            <select v-model="caseMode" class="ot-select">
               <option value="KEEP">保持原样</option>
               <option value="LOWER">全小写</option>
               <option value="UPPER">全大写</option>
@@ -282,6 +312,26 @@ async function runUndo() {
           </UiButton>
         </div>
       </div>
+    </section>
+
+    <!-- 未选择目录时的友好空态引导 -->
+    <section
+      v-if="!targetDir"
+      class="ot-card flex flex-col items-center justify-center gap-2.5 px-6 py-10 text-center"
+    >
+      <span
+        class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--muted)] text-[var(--muted-foreground)]"
+      >
+        <FolderOpen class="h-5 w-5" />
+      </span>
+      <div class="text-[13px] font-medium text-[var(--foreground)]">选择一个目录开始批量重命名</div>
+      <p class="max-w-md text-[12px] text-[var(--muted-foreground)]">
+        修改规则后会自动生成实时 Dry-Run 预览，存在重名或已存在文件冲突时将自动拦截执行。
+      </p>
+      <UiButton variant="primary" size="sm" class="mt-1" @click="chooseDir">
+        <FolderOpen class="h-3.5 w-3.5" />
+        选择目标目录
+      </UiButton>
     </section>
 
     <!-- 预览结果表 -->

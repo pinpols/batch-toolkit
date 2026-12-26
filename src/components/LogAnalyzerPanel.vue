@@ -222,7 +222,7 @@ async function runTraceExtract() {
       <div class="flex items-center gap-1 rounded-lg bg-[var(--muted)]/60 p-1 text-[12px]">
         <button
           type="button"
-          class="cursor-pointer rounded-md px-3 py-1 transition"
+          class="min-h-7 cursor-pointer rounded-md px-3 py-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
           :class="
             activeTab === 'analyze'
               ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-xs'
@@ -235,7 +235,7 @@ async function runTraceExtract() {
         </button>
         <button
           type="button"
-          class="cursor-pointer rounded-md px-3 py-1 transition"
+          class="min-h-7 cursor-pointer rounded-md px-3 py-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
           :class="
             activeTab === 'slice'
               ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-xs'
@@ -248,7 +248,7 @@ async function runTraceExtract() {
         </button>
         <button
           type="button"
-          class="cursor-pointer rounded-md px-3 py-1 transition"
+          class="min-h-7 cursor-pointer rounded-md px-3 py-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
           :class="
             activeTab === 'trace'
               ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-xs'
@@ -285,6 +285,27 @@ async function runTraceExtract() {
           <Play class="h-3.5 w-3.5" />
           开始单遍流式诊断
         </UiButton>
+      </section>
+
+      <section v-if="!report" class="ot-card grid grid-cols-1 gap-3 p-4 text-[12px] sm:grid-cols-3">
+        <div class="ot-tile flex flex-col gap-1">
+          <div class="font-medium text-[var(--foreground)]">1. 分钟级 ERROR 尖峰</div>
+          <p class="text-[11px] text-[var(--muted-foreground)]">
+            单遍流式扫描统计每分钟 ERROR/WARN 数量，点击异常分钟一键预填时间窗切片。
+          </p>
+        </div>
+        <div class="ot-tile flex flex-col gap-1">
+          <div class="font-medium text-[var(--foreground)]">2. 多行异常栈 TOP-N</div>
+          <p class="text-[11px] text-[var(--muted-foreground)]">
+            自动将 Java/Go/Python 跨行堆栈归并为异常指纹，支持展开完整堆栈与行号跳转。
+          </p>
+        </div>
+        <div class="ot-tile flex flex-col gap-1">
+          <div class="font-medium text-[var(--foreground)]">3. 二分切片 &amp; 链路抽丝</div>
+          <p class="text-[11px] text-[var(--muted-foreground)]">
+            几十 GB 有序日志 O(log N) 毫秒级切片，或按 TraceId 完整抽出关联多行事件。
+          </p>
+        </div>
       </section>
 
       <template v-if="report">
