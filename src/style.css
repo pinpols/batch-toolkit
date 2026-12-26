@@ -7,10 +7,10 @@
   --shell: #f1f3f6;
   --canvas: #fcfcfd;
   --background: #f1f3f6;
-  --foreground: #1a1f2c;
+  --foreground: #14171f;
   --card: #ffffff;
   --muted: #eaedf2;
-  --muted-foreground: #646c7a;
+  --muted-foreground: #545c6b;
   --border: #e4e7ee;
   --primary: #2568be;
   --primary-foreground: #ffffff;
@@ -24,10 +24,10 @@
   --shell: #131519;
   --canvas: #0f1014;
   --background: #131519;
-  --foreground: #e5e7eb;
+  --foreground: #eceff4;
   --card: #17191f;
   --muted: #20232b;
-  --muted-foreground: #8c93a0;
+  --muted-foreground: #9aa2b0;
   --border: #262a33;
   --primary: #4d86cc;
   --primary-foreground: #ffffff;
@@ -49,9 +49,14 @@ body {
     sans-serif;
   background: var(--background);
   color: var(--foreground);
+  /* 浅色模式使用系统原生渲染，避免 PingFang SC 中文笔画发虚；暗黑模式启用 antialiased 防止白字发糊 */
+  -webkit-font-smoothing: auto;
+  text-rendering: optimizeLegibility;
+}
+
+.dark body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
 }
 
 /* 明暗主题切换瞬间全局禁用过渡，确保所有面板/边框/卡片在单帧内同步翻转，杜绝闪烁 */

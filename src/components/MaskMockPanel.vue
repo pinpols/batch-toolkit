@@ -160,7 +160,7 @@ async function runMock() {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+  <div class="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
     <section
       class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
     >

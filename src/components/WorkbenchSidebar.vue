@@ -1,17 +1,15 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { ref } from 'vue'
 import {
   ChevronRight,
   Cloud,
   FileSearch,
   FolderPen,
   GitCompareArrows,
-  History,
   Moon,
   ScanSearch,
   Scissors,
   ScrollText,
-  Search,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -25,65 +23,31 @@ import type { WorkbenchModule } from '@/types/toolkit'
 defineProps<{
   activeModule: WorkbenchModule
   runningModules?: Set<WorkbenchModule>
-  recentFiles?: string[]
   platformConnected?: boolean
   platformUserLabel?: string
 }>()
 
 const emit = defineEmits<{
   select: [module: WorkbenchModule]
-  openPalette: []
-  selectRecent: [path: string]
-  clearRecent: []
   openPlatform: []
   openSettings: []
 }>()
 
 const { isDark, setThemeMode } = useTheme()
-const recentOpen = ref(false)
-const recentRef = ref<HTMLElement | null>(null)
 
-const COLLAPSED_GROUPS_KEY = 'ottok.sidebar.collapsedGroups'
-
-function loadCollapsedGroups(): Set<string> {
-  try {
-    const raw = window.localStorage.getItem(COLLAPSED_GROUPS_KEY)
-    if (!raw) return new Set()
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed)
-      ? new Set(parsed.filter((x): x is string => typeof x === 'string'))
-      : new Set()
-  } catch {
-    return new Set()
-  }
-}
-
-const collapsedGroups = ref<Set<string>>(loadCollapsedGroups())
+// 默认全部展开，会话内可按需折叠分组
+const collapsedGroups = ref<Set<string>>(new Set())
 
 function toggleGroup(title: string) {
   const next = new Set(collapsedGroups.value)
   if (next.has(title)) next.delete(title)
   else next.add(title)
   collapsedGroups.value = next
-  try {
-    window.localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify([...next]))
-  } catch {
-    // 忽略受限环境存储异常
-  }
 }
 
 function groupHasRunning(items: NavItem[], running?: Set<WorkbenchModule>): boolean {
   return Boolean(running && items.some((i) => running.has(i.id)))
 }
-
-function handleDocClick(event: MouseEvent) {
-  if (recentOpen.value && recentRef.value && !recentRef.value.contains(event.target as Node)) {
-    recentOpen.value = false
-  }
-}
-
-onMounted(() => document.addEventListener('mousedown', handleDocClick))
-onUnmounted(() => document.removeEventListener('mousedown', handleDocClick))
 
 function toggleLightDark() {
   setThemeMode(isDark.value ? 'light' : 'dark')
@@ -129,87 +93,42 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
     class="flex h-full w-52 shrink-0 select-none flex-col justify-between bg-[var(--shell)] pb-2.5"
   >
     <div>
-      <!-- 侧栏顶部 48px 原生拖拽区：左侧留白给常驻折叠按钮，右侧放搜索与最近文件 -->
-      <div
-        data-tauri-drag-region
-        class="flex h-12 shrink-0 items-center justify-end pl-[114px] pr-2.5"
-      >
-        <div class="flex items-center gap-0.5">
-          <button
-            type="button"
-            class="ot-tip inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)]/80 hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            data-tip="命令面板 ⌘K"
-            data-tip-align="end"
-            aria-label="命令面板"
-            @click="emit('openPalette')"
-          >
-            <Search class="h-[15px] w-[15px]" :stroke-width="1.5" />
-          </button>
+      <!-- 侧栏顶部 48px 原生拖拽区（留给红绿灯与常驻折叠/前进/后退导航组） -->
+      <div data-tauri-drag-region class="h-12 shrink-0" />
 
-          <div v-if="recentFiles && recentFiles.length > 0" ref="recentRef" class="relative">
-            <button
-              type="button"
-              class="ot-tip inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)]/80 hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-              data-tip="最近文件"
-              data-tip-align="end"
-              aria-label="最近打开的文件"
-              @click="recentOpen = !recentOpen"
-            >
-              <History class="h-[15px] w-[15px]" :stroke-width="1.5" />
-            </button>
-            <div
-              v-if="recentOpen"
-              class="absolute left-0 top-9 z-30 w-80 rounded-xl border border-[var(--border)] bg-[var(--card)] p-1.5 shadow-lg"
-            >
-              <div class="flex items-center justify-between px-2 py-1">
-                <span class="text-[11px] font-medium text-[var(--muted-foreground)]">
-                  最近打开的文件
-                </span>
-                <button
-                  type="button"
-                  class="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-                  @click="
-                    () => {
-                      recentOpen = false
-                      emit('clearRecent')
-                    }
-                  "
-                >
-                  清空
-                </button>
-              </div>
-              <button
-                v-for="item in recentFiles"
-                :key="item"
-                type="button"
-                class="flex w-full cursor-pointer flex-col rounded-lg px-2 py-1.5 text-left transition hover:bg-[var(--muted)]"
-                :title="item"
-                @click="
-                  () => {
-                    recentOpen = false
-                    emit('selectRecent', item)
-                  }
-                "
-              >
-                <span class="truncate font-mono text-[11px] font-medium text-[var(--foreground)]">
-                  {{ item.split(/[\\/]/).pop() || item }}
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
+      <!-- 品牌行（对齐 Codex 顶栏下方布局） -->
+      <div class="mb-2 flex items-center gap-2 px-3.5">
+        <img
+          src="/icons/otter-toolkit-light.png"
+          alt="OttoK"
+          class="h-5 w-5 rounded-md dark:hidden"
+        />
+        <img
+          src="/icons/otter-toolkit-dark.png"
+          alt="OttoK"
+          class="hidden h-5 w-5 rounded-md dark:block"
+        />
+        <span class="text-[17px] font-semibold tracking-tight text-[var(--foreground)]">
+          OttoK
+        </span>
       </div>
 
-      <nav class="flex flex-col px-2.5 pt-1" aria-label="功能模块导航">
+      <nav class="flex flex-col px-2.5" aria-label="功能模块导航">
         <div
           v-for="(group, groupIdx) in navGroups"
           :key="group.title"
           class="flex flex-col"
-          :class="groupIdx > 0 ? 'mt-2.5' : ''"
+          :class="
+            groupIdx > 0
+              ? collapsedGroups.has(navGroups[groupIdx - 1].title)
+                ? 'mt-1'
+                : 'mt-2.5'
+              : ''
+          "
         >
           <button
             type="button"
-            class="group flex h-7 w-full cursor-pointer items-center justify-between rounded-md px-2 text-left text-[11px] font-semibold tracking-wide text-[var(--muted-foreground)]/90 transition hover:bg-[var(--muted)]/50 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+            class="group flex h-8 w-full cursor-pointer items-center justify-between rounded-lg px-2 text-left text-[13px] font-medium text-[var(--foreground)]/72 transition hover:bg-[var(--muted)]/55 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
             :aria-expanded="!collapsedGroups.has(group.title)"
             @click="toggleGroup(group.title)"
           >
@@ -244,23 +163,23 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
                   v-for="item in group.items"
                   :key="item.id"
                   type="button"
-                  class="group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg pl-3.5 pr-2 text-left text-[13px] transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+                  class="group flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg pl-3.5 pr-2 text-left text-sm transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
                   :class="
                     activeModule === item.id
                       ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-2xs dark:bg-[var(--muted)]'
-                      : 'font-normal text-[var(--foreground)]/78 hover:bg-[var(--muted)]/55 hover:text-[var(--foreground)]'
+                      : 'font-normal text-[var(--foreground)]/92 hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]'
                   "
                   :title="`${item.label} (${item.shortcut})`"
                   @click="emit('select', item.id)"
                 >
                   <component
                     :is="item.icon"
-                    class="h-[15px] w-[15px] shrink-0 transition duration-150"
-                    :stroke-width="1.6"
+                    class="h-4 w-4 shrink-0 transition duration-150"
+                    :stroke-width="1.75"
                     :class="
                       activeModule === item.id
                         ? 'text-[var(--primary)]'
-                        : 'text-[var(--muted-foreground)] group-hover:text-[var(--foreground)]'
+                        : 'text-[var(--foreground)]/72 group-hover:text-[var(--foreground)]'
                     "
                   />
                   <span class="flex-1 truncate">{{ item.label }}</span>
@@ -283,47 +202,28 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
       </nav>
     </div>
 
-    <div
-      class="flex items-center justify-between px-4 pt-2 text-[12px] text-[var(--muted-foreground)]"
-    >
-      <div class="flex items-center gap-2">
-        <img
-          src="/icons/otter-toolkit-light.png"
-          alt="OttoK"
-          class="h-5 w-5 rounded-md dark:hidden"
-        />
-        <img
-          src="/icons/otter-toolkit-dark.png"
-          alt="OttoK"
-          class="hidden h-5 w-5 rounded-md dark:block"
-        />
-        <span class="font-medium text-[var(--foreground)]">OttoK</span>
-      </div>
+    <!-- 底部工具条：左平台连接状态入口，右主题与设置图标 -->
+    <div class="flex items-center justify-between px-3 pt-2 text-xs">
+      <button
+        type="button"
+        class="ot-tip inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[13px] transition duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+        :class="
+          platformConnected
+            ? 'text-[var(--success)] hover:bg-[var(--success)]/12'
+            : 'text-[var(--muted-foreground)] hover:bg-[var(--muted)]/80 hover:text-[var(--foreground)]'
+        "
+        :data-tip="
+          platformConnected ? `已连接 ${platformUserLabel || 'OtterFlow'}` : '连接 OtterFlow 平台'
+        "
+        data-tip-pos="top"
+        aria-label="OtterFlow 平台"
+        @click="emit('openPlatform')"
+      >
+        <Cloud class="h-[14px] w-[14px] shrink-0" :stroke-width="1.5" />
+        <span class="truncate">{{ platformConnected ? '已连接' : '离线模式' }}</span>
+      </button>
 
       <div class="flex items-center gap-0.5">
-        <button
-          type="button"
-          class="ot-tip relative inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          :class="
-            platformConnected
-              ? 'text-[var(--success)] hover:bg-[var(--success)]/12'
-              : 'text-[var(--muted-foreground)] hover:bg-[var(--muted)]/80 hover:text-[var(--foreground)]'
-          "
-          :data-tip="
-            platformConnected ? `已连接 ${platformUserLabel || 'OtterFlow'}` : 'OtterFlow 平台'
-          "
-          data-tip-pos="top"
-          data-tip-align="end"
-          aria-label="OtterFlow 平台"
-          @click="emit('openPlatform')"
-        >
-          <Cloud class="h-[15px] w-[15px]" :stroke-width="1.5" />
-          <span
-            v-if="platformConnected"
-            class="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--success)]"
-          />
-        </button>
-
         <button
           type="button"
           class="ot-tip inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition duration-150 hover:bg-[var(--muted)]/80 hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"

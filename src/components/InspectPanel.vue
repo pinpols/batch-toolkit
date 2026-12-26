@@ -15,6 +15,7 @@ import {
 import InspectExtraTabs from '@/components/InspectExtraTabs.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiTabs from '@/components/ui/UiTabs.vue'
 import { buildInspectMarkdownReport, formatBytes, formatDuration } from '@/lib/format'
 import {
   createTaskId,
@@ -263,27 +264,15 @@ async function exportReport(kind: 'json' | 'md') {
   <div class="flex flex-col gap-4">
     <!-- 子视图切换胶囊（结构预检 / Schema 与尾标 / 列级画像 / 目录巡检） -->
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="inline-flex items-center gap-1 rounded-lg bg-[var(--muted)] p-0.5 text-xs">
-        <button
-          v-for="t in [
-            { id: 'basic', label: '结构预检' },
-            { id: 'schema', label: '契约尾标' },
-            { id: 'profile', label: '列级画像' },
-            { id: 'directory', label: '目录巡检' },
-          ] as const"
-          :key="t.id"
-          type="button"
-          class="cursor-pointer rounded-md px-3 py-1 transition"
-          :class="
-            activeSubTab === t.id
-              ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-xs'
-              : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-          "
-          @click="activeSubTab = t.id"
-        >
-          {{ t.label }}
-        </button>
-      </div>
+      <UiTabs
+        v-model="activeSubTab"
+        :items="[
+          { id: 'basic', label: '结构预检' },
+          { id: 'schema', label: '契约尾标' },
+          { id: 'profile', label: '列级画像' },
+          { id: 'directory', label: '目录巡检' },
+        ]"
+      />
 
       <div v-if="activeSubTab === 'basic'" class="flex flex-wrap gap-2">
         <UiButton
@@ -392,7 +381,7 @@ async function exportReport(kind: 'json' | 'md') {
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <div class="grid grid-cols-2 gap-3 @2xl:grid-cols-5">
           <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
             <span>分隔符</span>
             <input v-model="delimiter" maxlength="1" class="ot-input w-full" placeholder="," />
@@ -431,7 +420,7 @@ async function exportReport(kind: 'json' | 'md') {
       </section>
 
       <section v-if="report" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div class="grid grid-cols-2 gap-3 @2xl:grid-cols-4">
           <div class="ot-tile">
             <div class="text-[11px] text-[var(--muted-foreground)]">文件大小</div>
             <div class="mt-1 font-mono text-base font-semibold tabular">
@@ -560,7 +549,7 @@ async function exportReport(kind: 'json' | 'md') {
             <ShieldCheck class="h-3.5 w-3.5" /> 开始核对
           </UiButton>
         </div>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div class="grid grid-cols-1 gap-3 @2xl:grid-cols-3">
           <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
             <span>金额列位置（从 0 开始）</span>
             <input v-model="amountCol" class="ot-input w-full" placeholder="例如 3" />

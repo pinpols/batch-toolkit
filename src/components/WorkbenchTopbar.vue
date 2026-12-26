@@ -1,15 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
-import {
-  Check,
-  Copy,
-  ExternalLink,
-  FolderOpen,
-  History,
-  PanelRight,
-  Search,
-  X,
-} from 'lucide-vue-next'
+import { ref } from 'vue'
+import { Check, Copy, ExternalLink, FolderOpen, PanelRight, X } from 'lucide-vue-next'
 
 import { formatBytes } from '@/lib/format'
 import type { FileSniffResult } from '@/types/toolkit'
@@ -18,34 +9,23 @@ const props = defineProps<{
   sidebarOpen: boolean
   rightDrawerOpen: boolean
   hasRunningTasks?: boolean
+  activeGroup: string
   activeTitle: string
   filePath: string
   sniff: FileSniffResult | null
   busy: boolean
-  recentFiles: string[]
   showFileSlot?: boolean
 }>()
 
 const emit = defineEmits<{
   pickFile: []
-  selectRecent: [path: string]
-  clearRecent: []
   clearFile: []
-  openPalette: []
   toggleRightDrawer: []
   revealFile: [path: string]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
-const recentMenuOpen = ref(false)
-const recentMenuRef = ref<HTMLElement | null>(null)
 const copiedPath = ref(false)
-
-function parentDirLabel(fullPath: string): string {
-  const parts = fullPath.split(/[\\/]/)
-  if (parts.length <= 2) return ''
-  return parts.slice(-3, -1).join('/')
-}
 
 async function copyCurrentPath() {
   if (!props.filePath) return
@@ -59,117 +39,26 @@ async function copyCurrentPath() {
     emit('notify', 'error', '复制文件路径失败')
   }
 }
-
-function handlePickRecent(path: string) {
-  recentMenuOpen.value = false
-  emit('selectRecent', path)
-}
-
-function handleClearRecent() {
-  recentMenuOpen.value = false
-  emit('clearRecent')
-}
-
-function handleDocumentPointerDown(event: MouseEvent) {
-  if (!recentMenuOpen.value) return
-  if (recentMenuRef.value && !recentMenuRef.value.contains(event.target as Node)) {
-    recentMenuOpen.value = false
-  }
-}
-
-function handleEscape(event: KeyboardEvent) {
-  if (event.key === 'Escape' && recentMenuOpen.value) {
-    recentMenuOpen.value = false
-  }
-}
-
-onMounted(() => {
-  document.addEventListener('mousedown', handleDocumentPointerDown)
-  window.addEventListener('keydown', handleEscape)
-})
-
-onUnmounted(() => {
-  document.removeEventListener('mousedown', handleDocumentPointerDown)
-  window.removeEventListener('keydown', handleEscape)
-})
 </script>
 
 <template>
-  <!-- 右侧圆角画布内嵌单层 40px 顶栏（与右侧抽屉 40px 顶栏严格同轴，无双层顶栏） -->
+  <!-- 右侧圆角画布内嵌单层 40px 顶栏（右侧栏展开时自动浮现 1px 底线与右侧栏贯通，收起时隐藏保持无界感） -->
   <header
     data-tauri-drag-region
-    class="flex h-10 shrink-0 items-center justify-between gap-4 bg-[var(--canvas)] pr-4 transition-[padding-left] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-    :class="sidebarOpen ? 'pl-5' : 'pl-[112px]'"
+    class="flex h-10 shrink-0 items-center justify-between gap-4 border-b bg-[var(--canvas)] pr-4 transition-[padding-left,border-color] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+    :class="[
+      sidebarOpen ? 'pl-5' : 'pl-[204px]',
+      rightDrawerOpen ? 'border-[var(--border)]/50' : 'border-transparent',
+    ]"
   >
     <div data-tauri-drag-region class="flex min-w-0 items-center gap-1.5">
-      <div
-        class="flex shrink-0 items-center gap-0.5 overflow-hidden transition-[max-width,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-        :class="sidebarOpen ? 'pointer-events-none max-w-0 opacity-0' : 'max-w-20 pr-1 opacity-100'"
-      >
-        <button
-          type="button"
-          class="ot-tip inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)]/80 hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          data-tip="命令面板 ⌘K"
-          aria-label="命令面板"
-          @click="emit('openPalette')"
-        >
-          <Search class="h-[15px] w-[15px]" :stroke-width="1.5" />
-        </button>
-
-        <div v-if="recentFiles.length > 0" ref="recentMenuRef" class="relative">
-          <button
-            type="button"
-            :disabled="busy"
-            class="ot-tip inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)]/80 hover:text-[var(--foreground)] active:scale-95 disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-            data-tip="最近文件"
-            aria-label="最近打开的文件"
-            @click="recentMenuOpen = !recentMenuOpen"
-          >
-            <History class="h-[15px] w-[15px]" :stroke-width="1.5" />
-          </button>
-          <div
-            v-if="recentMenuOpen"
-            class="absolute left-0 top-9 z-30 w-80 rounded-xl border border-[var(--border)] bg-[var(--card)] p-1.5 shadow-lg"
-          >
-            <div class="flex items-center justify-between px-2 py-1">
-              <span class="text-[11px] font-medium text-[var(--muted-foreground)]">
-                最近打开的文件
-              </span>
-              <button
-                type="button"
-                class="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-                @click="handleClearRecent"
-              >
-                清空
-              </button>
-            </div>
-            <button
-              v-for="item in recentFiles"
-              :key="item"
-              type="button"
-              class="flex w-full cursor-pointer flex-col rounded-lg px-2 py-1.5 text-left transition hover:bg-[var(--muted)]"
-              :title="item"
-              @click="handlePickRecent(item)"
-            >
-              <span class="truncate font-mono text-[11px] font-medium text-[var(--foreground)]">
-                {{ item.split(/[\\/]/).pop() || item }}
-              </span>
-              <span
-                v-if="parentDirLabel(item)"
-                class="truncate font-mono text-[11px] text-[var(--muted-foreground)]"
-              >
-                {{ parentDirLabel(item) }}
-              </span>
-            </button>
-          </div>
-        </div>
-      </div>
-
       <h1
         data-tauri-drag-region
-        class="truncate text-[13px] font-medium tracking-tight text-[var(--foreground)]"
+        class="flex min-w-0 items-center gap-1.5 truncate text-sm tracking-tight"
       >
-        {{ activeTitle }}
+        <span class="shrink-0 font-normal text-[var(--muted-foreground)]">{{ activeGroup }}</span>
+        <span class="shrink-0 text-[var(--muted-foreground)]/45">/</span>
+        <span class="truncate font-medium text-[var(--foreground)]">{{ activeTitle }}</span>
       </h1>
     </div>
 
@@ -178,7 +67,7 @@ onUnmounted(() => {
       <template v-if="showFileSlot !== false">
         <div
           v-if="filePath"
-          class="flex h-7 max-w-md items-center gap-1.5 rounded-lg bg-[var(--muted)]/60 px-2.5 text-[11px] transition hover:bg-[var(--muted)]/85"
+          class="flex h-7 max-w-md items-center gap-1.5 rounded-lg bg-[var(--muted)]/60 px-2.5 text-xs transition hover:bg-[var(--muted)]/85"
         >
           <button
             type="button"
@@ -244,9 +133,9 @@ onUnmounted(() => {
         v-if="!rightDrawerOpen"
         type="button"
         class="ot-tip relative inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)]/75 hover:text-[var(--foreground)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-        data-tip="检视与活动 ⌘⇧\"
+        data-tip="任务活动 ⌘⇧\"
         data-tip-align="end"
-        aria-label="打开检视与活动栏"
+        aria-label="打开任务活动栏"
         @click="emit('toggleRightDrawer')"
       >
         <PanelRight class="h-[15px] w-[15px]" :stroke-width="1.5" />

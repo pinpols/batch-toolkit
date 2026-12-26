@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue'
-import { PanelLeft, Upload } from 'lucide-vue-next'
+import { Upload } from 'lucide-vue-next'
 
 import BatchRenamePanel from '@/components/BatchRenamePanel.vue'
 import CommandPalette from '@/components/CommandPalette.vue'
@@ -15,6 +15,7 @@ import ReconcilePanel from '@/components/ReconcilePanel.vue'
 import SettingsModal from '@/components/SettingsModal.vue'
 import SidecarPanel from '@/components/SidecarPanel.vue'
 import TransformPanel from '@/components/TransformPanel.vue'
+import WindowNavControls from '@/components/WindowNavControls.vue'
 import WorkbenchRightDrawer from '@/components/WorkbenchRightDrawer.vue'
 import WorkbenchSidebar from '@/components/WorkbenchSidebar.vue'
 import WorkbenchStatusBanners, {
@@ -26,6 +27,7 @@ import { useTaskQueue } from '@/composables/useTaskQueue'
 import { useTheme } from '@/composables/useTheme'
 import {
   extractOutputPath,
+  MODULE_GROUPS,
   MODULE_ORDER,
   MODULE_TITLES,
   useWorkbenchPrefs,
@@ -55,19 +57,21 @@ import type {
 } from '@/types/toolkit'
 
 const { isDark, setThemeMode } = useTheme()
-const {
-  rightDrawerOpen,
-  leftSidebarOverlay,
-  rightDrawerShellClass,
-  rightDrawerShellStyle,
-  toggleDrawer,
-  clearDetail,
-} = useRightDrawer()
+const { rightDrawerOpen, rightDrawerShellClass, rightDrawerShellStyle, toggleDrawer, clearDetail } =
+  useRightDrawer()
 const { runningTasks, runningModules, isModuleBusy, startTask, updateProgress, endTask } =
   useTaskQueue()
 
-const { activeModule, sidebarOpen, recentFiles, recordRecentFile, clearRecentFiles } =
-  useWorkbenchPrefs()
+const {
+  activeModule,
+  sidebarOpen,
+  recentFiles,
+  canGoBack,
+  canGoForward,
+  goBack,
+  goForward,
+  recordRecentFile,
+} = useWorkbenchPrefs()
 // 惰性挂载 + 保活已访问面板：切页不销毁组件，后台任务可继续运行且不丢结果
 const visitedModules = ref<Set<WorkbenchModule>>(new Set([activeModule.value]))
 const paletteOpen = ref(false)
@@ -325,16 +329,15 @@ onUnmounted(() => {
   <div
     class="relative flex h-screen select-none overflow-hidden bg-[var(--shell)] text-[var(--foreground)]"
   >
-    <!-- 单一常驻侧栏折叠按钮：固定在红绿灯右侧 82px、中轴 24px，展开/收起永不卸载或位移，彻底消除闪烁 -->
-    <button
-      type="button"
-      class="ot-tip absolute left-[82px] top-[10px] z-20 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)]/80 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-      :data-tip="sidebarOpen ? '收起侧栏 ⌘\\' : '展开侧栏 ⌘\\'"
-      :aria-label="sidebarOpen ? '收起侧栏' : '展开侧栏'"
-      @click="sidebarOpen = !sidebarOpen"
-    >
-      <PanelLeft class="h-[15px] w-[15px]" :stroke-width="1.5" />
-    </button>
+    <WindowNavControls
+      :sidebar-open="sidebarOpen"
+      :can-go-back="canGoBack"
+      :can-go-forward="canGoForward"
+      @toggle-sidebar="sidebarOpen = !sidebarOpen"
+      @go-back="goBack"
+      @go-forward="goForward"
+      @open-palette="paletteOpen = true"
+    />
 
     <PlatformLinkModal
       :open="platformOpen"
@@ -369,29 +372,20 @@ onUnmounted(() => {
       @toggle-theme="setThemeMode(isDark ? 'light' : 'dark')"
     />
 
-    <!-- 主体区：左侧全高侧栏（宽窗并排分栏、窄窗浮层滑出不挤压中间表单）+ 右侧四边圆角浮动画布 -->
+    <!-- 主体区：左侧全高侧栏（始终并排分栏，250ms 平滑收起展开）+ 右侧四边圆角浮动画布 -->
     <div
-      class="h-full overflow-hidden transition-[width,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-      :class="[
-        leftSidebarOverlay
-          ? 'absolute inset-y-0 left-0 z-15 bg-[var(--shell)] shadow-xl'
-          : 'shrink-0',
-        sidebarOpen ? 'w-52 opacity-100' : 'pointer-events-none w-0 opacity-0',
-      ]"
+      class="h-full shrink-0 overflow-hidden transition-[width,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+      :class="sidebarOpen ? 'w-52 opacity-100' : 'pointer-events-none w-0 opacity-0'"
       :aria-hidden="!sidebarOpen"
     >
       <WorkbenchSidebar
         :active-module="activeModule"
         :running-modules="runningModules"
-        :recent-files="recentFiles"
         :platform-connected="platformStatus.connected"
         :platform-user-label="
           platformStatus.username ? `${platformStatus.username}@${platformStatus.tenantId}` : ''
         "
         @select="activeModule = $event"
-        @open-palette="paletteOpen = true"
-        @select-recent="applyFilePath"
-        @clear-recent="clearRecentFiles"
         @open-platform="platformOpen = true"
         @open-settings="settingsOpen = true"
       />
@@ -400,33 +394,30 @@ onUnmounted(() => {
     <main
       class="relative my-1 mr-1 flex min-h-0 min-w-0 flex-1 select-text overflow-hidden rounded-xl border bg-[var(--canvas)] shadow-2xs transition-colors duration-150"
       :class="[
-        sidebarOpen && !leftSidebarOverlay ? 'ml-0' : 'ml-1',
+        sidebarOpen ? 'ml-0' : 'ml-1',
         isDragging ? 'border-dashed border-[var(--primary)]' : 'border-[var(--border)]/75',
       ]"
     >
       <div class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <WorkbenchTopbar
-          :sidebar-open="sidebarOpen && !leftSidebarOverlay"
+          :sidebar-open="sidebarOpen"
           :right-drawer-open="rightDrawerOpen"
           :has-running-tasks="runningTasks.length > 0"
+          :active-group="MODULE_GROUPS[activeModule]"
           :active-title="activeTitle"
           :file-path="filePath"
           :sniff="sniff"
           :busy="false"
-          :recent-files="recentFiles"
           :show-file-slot="activeModule !== 'rename'"
           @pick-file="handlePickFile"
-          @select-recent="applyFilePath"
-          @clear-recent="clearRecentFiles"
           @clear-file="clearFile"
-          @open-palette="paletteOpen = true"
           @toggle-right-drawer="toggleDrawer"
           @reveal-file="handleRevealPath"
           @notify="handleNotify"
         />
 
-        <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-5">
-          <div class="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4">
+        <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-5 py-4">
+          <div class="@container mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4">
             <WorkbenchStatusBanners
               :interrupted-tasks="interruptedTasks"
               :fatal-error="fatalError"
@@ -570,7 +561,7 @@ onUnmounted(() => {
         </div>
       </Transition>
 
-      <!-- 右侧可折叠「检视 / 活动」公共抽屉：单层 40px 顶栏同轴（对齐 ChatGPT / AGY），宽窗并排、窄窗浮层 -->
+      <!-- 右侧可折叠「检视 / 活动」公共抽屉：始终并排分栏、单层 40px 顶栏同轴 -->
       <div
         class="h-full overflow-hidden motion-reduce:transition-none"
         :class="rightDrawerShellClass"
@@ -578,13 +569,10 @@ onUnmounted(() => {
         :aria-hidden="!rightDrawerOpen"
       >
         <WorkbenchRightDrawer
-          :sidebar-open="sidebarOpen && !leftSidebarOverlay"
-          :file-path="filePath"
-          :sniff="sniff"
+          :sidebar-open="sidebarOpen"
           :running-tasks="runningTasks"
           :module-titles="MODULE_TITLES"
           :history-version="historyVersion"
-          @pick-file="handlePickFile"
           @open-file="handleOpenHistoryFile"
           @reveal-path="handleRevealPath"
           @jump-module="activeModule = $event"

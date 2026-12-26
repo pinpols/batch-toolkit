@@ -234,12 +234,12 @@ async function runSplitByColumn() {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+  <div class="grid grid-cols-1 gap-3 @3xl:grid-cols-2">
     <!-- 1. 分隔符列数对齐修复 -->
-    <section class="ot-card flex flex-col justify-between gap-3 p-4">
+    <section class="ot-card flex flex-col justify-between gap-2.5 p-3">
       <div>
         <div
-          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          class="mb-2.5 flex items-center justify-between gap-2 border-b border-[var(--border)]/60 pb-2"
         >
           <div class="min-w-0">
             <h2 class="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight">
@@ -261,28 +261,33 @@ async function runSplitByColumn() {
             对齐输出
           </UiButton>
         </div>
-        <div class="grid grid-cols-2 gap-2.5 text-xs">
+        <div class="grid grid-cols-2 gap-2 text-xs">
           <label class="flex flex-col gap-1">
             <span class="text-[var(--muted-foreground)]">期望列数</span>
             <input
               v-model.number="expectedColumns"
               type="number"
               min="1"
-              class="ot-input font-mono tabular"
+              class="ot-input h-7 font-mono tabular"
             />
           </label>
           <label class="flex flex-col gap-1">
             <span class="text-[var(--muted-foreground)]">缺列填充值（默认空）</span>
-            <input v-model="padValue" type="text" placeholder="留空仅补分隔符" class="ot-input" />
+            <input
+              v-model="padValue"
+              type="text"
+              placeholder="留空仅补分隔符"
+              class="ot-input h-7"
+            />
           </label>
           <label class="flex flex-col gap-1">
             <span class="text-[var(--muted-foreground)]">多列修复策略</span>
-            <select v-model="overflowPolicy" class="ot-select">
+            <select v-model="overflowPolicy" class="ot-select h-7">
               <option value="MERGE_LAST">合并多余列至末列</option>
               <option value="TRUNCATE">截断超出列</option>
             </select>
           </label>
-          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5 self-end">
+          <label class="inline-flex h-7 cursor-pointer items-center gap-1.5 self-end">
             <input v-model="keepHeader" type="checkbox" class="accent-[var(--primary)]" />
             <span>保留首行表头</span>
           </label>
@@ -307,10 +312,10 @@ async function runSplitByColumn() {
     </section>
 
     <!-- 2. 按列值分组拆分 -->
-    <section class="ot-card flex flex-col justify-between gap-3 p-4">
+    <section class="ot-card flex flex-col justify-between gap-2.5 p-3">
       <div>
         <div
-          class="mb-3.5 flex min-h-12 items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          class="mb-2.5 flex items-center justify-between gap-2 border-b border-[var(--border)]/60 pb-2"
         >
           <div class="min-w-0">
             <h2 class="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight">
@@ -332,21 +337,21 @@ async function runSplitByColumn() {
             分组拆分
           </UiButton>
         </div>
-        <div class="grid grid-cols-2 gap-2.5 text-xs">
+        <div class="grid grid-cols-2 gap-2 text-xs">
           <label class="flex flex-col gap-1">
             <span class="text-[var(--muted-foreground)]">分组列号（从 1 开始）</span>
             <input
               v-model.number="splitColIndex"
               type="number"
               min="1"
-              class="ot-input font-mono tabular"
+              class="ot-input h-7 font-mono tabular"
             />
           </label>
           <label class="flex flex-col gap-1">
             <span class="text-[var(--muted-foreground)]">输出文件名前缀</span>
-            <input v-model="splitColPrefix" type="text" class="ot-input font-mono" />
+            <input v-model="splitColPrefix" type="text" class="ot-input h-7 font-mono" />
           </label>
-          <label class="col-span-2 inline-flex h-8 cursor-pointer items-center gap-1.5">
+          <label class="col-span-2 inline-flex h-7 cursor-pointer items-center gap-1.5">
             <input v-model="splitColHasHeader" type="checkbox" class="accent-[var(--primary)]" />
             <span>首行为表头（自动写入每个分组文件首行）</span>
           </label>
@@ -368,9 +373,9 @@ async function runSplitByColumn() {
     </section>
 
     <!-- 3. 定长文件字节宽检测 / 对齐 & 定长↔分隔符互转 -->
-    <section class="ot-card col-span-1 flex flex-col gap-3 p-4 lg:col-span-2">
+    <section class="ot-card col-span-1 flex flex-col gap-2.5 p-3 @3xl:col-span-2">
       <div
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/60 pb-3"
+        class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/60 pb-2"
       >
         <div class="min-w-0">
           <h2 class="flex items-center gap-1.5 text-[13px] font-semibold tracking-tight">
@@ -382,7 +387,7 @@ async function runSplitByColumn() {
           </p>
         </div>
         <div class="flex items-center gap-2 text-xs">
-          <select v-model="fixedEncoding" class="ot-select">
+          <select v-model="fixedEncoding" class="ot-select h-7">
             <option value="GBK">GBK / GB18030（中文 2B）</option>
             <option value="UTF8">UTF-8（中文 3B）</option>
           </select>
@@ -410,14 +415,14 @@ async function runSplitByColumn() {
               :key="idx"
               class="border-t border-[var(--border)]/60"
             >
-              <td class="px-2 py-1.5">
+              <td class="px-2 py-1">
                 <input
                   v-model="f.name"
                   type="text"
                   class="ot-input h-7 w-full font-mono text-[12px]"
                 />
               </td>
-              <td class="w-28 px-2 py-1.5">
+              <td class="w-28 px-2 py-1">
                 <input
                   v-model.number="f.width"
                   type="number"

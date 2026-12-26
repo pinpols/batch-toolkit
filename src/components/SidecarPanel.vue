@@ -166,7 +166,7 @@ async function exportArrivalSummary() {
             <h2 class="text-[13px] font-semibold tracking-tight text-[var(--foreground)]">
               .chk 校验清单生成与核验
             </h2>
-            <select v-model="schemaVersion" class="ot-select !h-6 !px-2 !text-[11px]">
+            <select v-model="schemaVersion" class="ot-select h-6 pl-2 pr-7 text-[11px]">
               <option value="file-sidecar-manifest-v1">接收校验 (v1)</option>
               <option value="dispatch-sidecar-manifest-v1">发送回盘 (v1)</option>
             </select>
@@ -206,7 +206,7 @@ async function exportArrivalSummary() {
         </div>
       </div>
 
-      <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div class="grid grid-cols-2 gap-3 @2xl:grid-cols-4">
         <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
           <span>业务日期</span>
           <input v-model="bizDate" class="ot-input" placeholder="YYYY-MM-DD" />
@@ -238,7 +238,7 @@ async function exportArrivalSummary() {
           {{ verifyResult.chkPath }}
         </span>
       </div>
-      <div class="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+      <div class="grid grid-cols-1 gap-3 text-xs @2xl:grid-cols-2">
         <div class="ot-tile font-mono">
           <div class="mb-1 text-[11px] text-[var(--muted-foreground)]">清单记录值</div>
           <div>文件大小: {{ verifyResult.expected.sizeBytes.toLocaleString() }} B</div>

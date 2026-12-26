@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Cloud, Download, FileCode2, LogOut, RefreshCw, UploadCloud, X } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiTabs from '@/components/ui/UiTabs.vue'
 import { formatBytes } from '@/lib/format'
 import {
   createTaskId,
@@ -52,6 +53,48 @@ const password = ref('')
 const submitting = ref(false)
 const inlineFeedback = ref<{ kind: 'info' | 'error'; text: string } | null>(null)
 
+const authorities = computed(() => new Set(props.status.authorities ?? []))
+const isSystemTenant = computed(() => !props.status.tenantId || props.status.tenantId === 'system')
+const isAdmin = computed(() => authorities.value.has('ROLE_ADMIN'))
+const isAuditor = computed(() => authorities.value.has('ROLE_AUDITOR'))
+const isTenantAdmin = computed(() => authorities.value.has('ROLE_TENANT_ADMIN'))
+const isTenantUser = computed(() => authorities.value.has('ROLE_TENANT_USER'))
+
+const canViewTemplates = computed(() => isAdmin.value || isTenantAdmin.value || isAuditor.value)
+const canUpload = computed(() => isTenantAdmin.value && !isSystemTenant.value)
+
+const visibleTabs = computed(() => {
+  const list: Array<{ id: 'templates' | 'upload' | 'errors'; label: string }> = []
+  if (canViewTemplates.value) list.push({ id: 'templates', label: '模板契约' })
+  if (canUpload.value) list.push({ id: 'upload', label: '分片直投' })
+  list.push({ id: 'errors', label: '错误排障' })
+  return list
+})
+
+const roleHint = computed(() => {
+  if (!props.status.connected) return ''
+  if (isAdmin.value && isSystemTenant.value) {
+    return '当前为平台超管（system），不含业务租户上传通道；如需分片直投，请使用「租户管理员」账号登录。'
+  }
+  if (isAuditor.value) {
+    return '当前为平台只读审计账号，仅支持查看模板契约与错误排障，不支持分片上传。'
+  }
+  if (isTenantUser.value && !isTenantAdmin.value) {
+    return '当前为租户只读账号，仅支持按 fileId 拉取错误行排障；如需直投上传或导出模板，请使用租户管理员账号。'
+  }
+  return ''
+})
+
+watch(
+  visibleTabs,
+  (tabs) => {
+    if (tabs.length > 0 && !tabs.some((t) => t.id === activeTab.value)) {
+      activeTab.value = tabs[0].id
+    }
+  },
+  { immediate: true },
+)
+
 const templates = ref<PlatformFileTemplateSummary[]>([])
 const targets = ref<PlatformUploadTarget[]>([])
 const channels = ref<PlatformChannelSummary[]>([])
@@ -64,9 +107,9 @@ const errorFileId = ref('')
 
 function loadSavedUrl(): string {
   try {
-    return window.localStorage.getItem(URL_STORAGE_KEY) || 'http://localhost:8080'
+    return window.localStorage.getItem(URL_STORAGE_KEY) || 'http://localhost:18080'
   } catch {
-    return 'http://localhost:8080'
+    return 'http://localhost:18080'
   }
 }
 
@@ -89,10 +132,7 @@ async function handleLogin() {
     const next = await platformLogin(baseUrl.value.trim(), username.value.trim(), password.value)
     saveUrl(baseUrl.value.trim())
     password.value = ''
-    inlineFeedback.value = {
-      kind: 'info',
-      text: `已连接：${next.username} @ ${next.tenantId}`,
-    }
+    inlineFeedback.value = null
     emit('statusChange', next)
     emit('notify', 'info', `已连接 OtterFlow 平台：${next.username} @ ${next.tenantId}`)
     void refreshRemoteData()
@@ -124,15 +164,17 @@ async function refreshRemoteData() {
   if (!props.status.connected) return
   loadingRemote.value = true
   try {
-    const [tplList, [targetList, channelList]] = await Promise.all([
-      platformListTemplates(),
-      platformListUploadTargets(),
+    const [tplList, uploadMeta] = await Promise.all([
+      canViewTemplates.value ? platformListTemplates() : Promise.resolve([]),
+      canUpload.value
+        ? platformListUploadTargets()
+        : Promise.resolve([[], []] as [PlatformUploadTarget[], PlatformChannelSummary[]]),
     ])
     templates.value = tplList
-    targets.value = targetList
-    channels.value = channelList
-    if (!channelCode.value && channelList[0]) {
-      channelCode.value = channelList[0].channelCode
+    targets.value = uploadMeta[0]
+    channels.value = uploadMeta[1]
+    if (!channelCode.value && uploadMeta[1][0]) {
+      channelCode.value = uploadMeta[1][0].channelCode
     }
   } catch (e) {
     emit('notify', 'error', String(e))
@@ -308,7 +350,7 @@ watch(
               <input
                 v-model="baseUrl"
                 type="text"
-                placeholder="http://localhost:8080"
+                placeholder="http://localhost:18080"
                 class="ot-input font-mono"
               />
             </label>
@@ -336,34 +378,22 @@ watch(
           </div>
         </div>
 
-        <!-- 已连接：三大联动能力面板 -->
+        <!-- 已连接：按角色权限展示联动能力面板 -->
         <div v-else class="flex min-h-0 flex-1 flex-col">
           <div
-            class="flex items-center justify-between border-b border-[var(--border)]/70 px-5 py-2"
+            v-if="roleHint"
+            class="border-b border-[var(--warning)]/25 bg-[var(--warning)]/8 px-4 py-2 text-[11px] leading-relaxed text-[var(--warning)]"
           >
-            <div class="flex items-center gap-1.5">
-              <button
-                v-for="tab in [
-                  { id: 'templates', label: '模板契约' },
-                  { id: 'upload', label: '分片直投' },
-                  { id: 'errors', label: '错误排障' },
-                ] as const"
-                :key="tab.id"
-                type="button"
-                class="cursor-pointer rounded-lg px-3 py-1 text-xs font-medium transition"
-                :class="
-                  activeTab === tab.id
-                    ? 'bg-[var(--primary)]/14 text-[var(--primary)]'
-                    : 'text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]'
-                "
-                @click="activeTab = tab.id"
-              >
-                {{ tab.label }}
-              </button>
-            </div>
+            {{ roleHint }}
+          </div>
+          <div
+            class="flex items-center justify-between border-b border-[var(--border)]/60 px-4 py-2.5"
+          >
+            <UiTabs v-model="activeTab" :items="visibleTabs" />
             <UiButton
+              v-if="canViewTemplates || canUpload"
               size="sm"
-              variant="ghost"
+              variant="secondary"
               :disabled="loadingRemote"
               @click="refreshRemoteData"
             >
@@ -371,7 +401,7 @@ watch(
             </UiButton>
           </div>
 
-          <div class="flex-1 overflow-y-auto p-5 text-xs">
+          <div class="flex-1 overflow-y-auto p-4 text-xs">
             <!-- 1. 模板契约 -->
             <div v-if="activeTab === 'templates'" class="flex flex-col gap-2.5">
               <div

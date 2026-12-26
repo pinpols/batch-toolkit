@@ -206,7 +206,7 @@ async function runHexPreview(targetOffset?: number) {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+  <div class="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
     <!-- 1. JSON / JSONL ↔ CSV 互转 -->
     <section class="ot-card col-span-1 flex flex-col gap-3 p-4 lg:col-span-2">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -217,7 +217,7 @@ async function runHexPreview(targetOffset?: number) {
         <UiBadge tone="primary">嵌套扁平化 · O(单行) 内存</UiBadge>
       </div>
 
-      <div class="grid grid-cols-1 gap-3 md:grid-cols-2 text-[12px]">
+      <div class="grid grid-cols-1 gap-3 @xl:grid-cols-2 text-[12px]">
         <!-- JSON -> CSV -->
         <div class="ot-tile flex flex-col gap-2.5">
           <div class="font-medium text-[var(--foreground)]">JSON / JSONL → CSV</div>

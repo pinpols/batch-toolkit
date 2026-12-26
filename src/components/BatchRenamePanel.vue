@@ -242,7 +242,7 @@ async function runUndo() {
         </div>
       </div>
 
-      <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-3">
+      <div class="grid grid-cols-1 items-end gap-3 @2xl:grid-cols-3">
         <div class="flex flex-col gap-1 sm:col-span-2">
           <div class="flex min-h-6 items-center justify-between gap-2">
             <label for="rename-template-input" class="text-[var(--muted-foreground)]">

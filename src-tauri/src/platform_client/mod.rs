@@ -146,12 +146,7 @@ impl PlatformClientState {
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().unwrap_or_default();
-            let fallback = match status.as_u16() {
-                401 | 403 => "账号或密码错误，请核对后重试".to_string(),
-                404 => format!("未找到登录接口（{base_url}），请确认填写的是平台后端地址"),
-                code => format!("登录失败（HTTP {code}）"),
-            };
-            return Err(extract_api_error(&text, &fallback));
+            return Err(format_login_error(status.as_u16(), &text, &base_url));
         }
 
         // 拉取当前用户画像（租户与角色）
@@ -243,13 +238,14 @@ impl PlatformClientState {
     pub fn list_file_templates(&self) -> Result<Vec<PlatformFileTemplateSummary>, String> {
         let (base_url, tenant_id, client) = self.snapshot_session()?;
         let url = format!("{base_url}/api/console/file-templates");
+        let mut query: Vec<(&str, &str)> = vec![("page", "1"), ("size", "100")];
+        // 系统管理员 tenantId=system 时不按 system 过滤，允许查看业务租户模板
+        if !tenant_id.is_empty() && tenant_id != "system" {
+            query.push(("tenantId", tenant_id.as_str()));
+        }
         let resp = client
             .get(&url)
-            .query(&[
-                ("tenantId", tenant_id.as_str()),
-                ("page", "1"),
-                ("size", "100"),
-            ])
+            .query(&query)
             .send()
             .map_err(|e| format!("拉取平台模板列表失败: {e}"))?;
         if !resp.status().is_success() {
@@ -329,9 +325,13 @@ impl PlatformClientState {
     ) -> Result<(Vec<PlatformUploadTarget>, Vec<PlatformChannelSummary>), String> {
         let (base_url, tenant_id, client) = self.snapshot_session()?;
         let targets_url = format!("{base_url}/api/console/files/manual-upload-targets");
+        let mut target_query: Vec<(&str, &str)> = Vec::new();
+        if !tenant_id.is_empty() && tenant_id != "system" {
+            target_query.push(("tenantId", tenant_id.as_str()));
+        }
         let t_resp = client
             .get(&targets_url)
-            .query(&[("tenantId", tenant_id.as_str())])
+            .query(&target_query)
             .send()
             .map_err(|e| format!("拉取上传目标失败: {e}"))?;
         let mut targets = Vec::new();
@@ -352,13 +352,13 @@ impl PlatformClientState {
         }
 
         let channels_url = format!("{base_url}/api/console/file-channels");
+        let mut channel_query: Vec<(&str, &str)> = vec![("page", "1"), ("size", "100")];
+        if !tenant_id.is_empty() && tenant_id != "system" {
+            channel_query.push(("tenantId", tenant_id.as_str()));
+        }
         let c_resp = client
             .get(&channels_url)
-            .query(&[
-                ("tenantId", tenant_id.as_str()),
-                ("page", "1"),
-                ("size", "100"),
-            ])
+            .query(&channel_query)
             .send()
             .map_err(|e| format!("拉取文件通道失败: {e}"))?;
         let mut channels = Vec::new();
@@ -440,6 +440,35 @@ fn unwrap_data(json: &Value) -> Result<&Value, String> {
     Ok(json.get("data").unwrap_or(json))
 }
 
+fn format_login_error(status_code: u16, body: &str, base_url: &str) -> String {
+    if let Ok(json) = serde_json::from_str::<Value>(body) {
+        let code = json.get("code").and_then(Value::as_str).unwrap_or_default();
+        let msg = json
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if code.eq_ignore_ascii_case("CAPTCHA_REQUIRED")
+            || msg.contains("captcha_required")
+            || msg.contains("captcha_failed")
+        {
+            return "当前账号或网络触发了平台登录风控，请先在浏览器打开 OtterFlow 控制台完成一次登录验证后再连接，或 15 分钟后重试"
+                .to_string();
+        }
+        if msg == "error.auth.invalid_credentials" {
+            return "账号或密码错误，请核对后重试".to_string();
+        }
+    }
+    if status_code == 429 {
+        return "登录尝试过于频繁，已触发平台限流，请 1 分钟后再试".to_string();
+    }
+    let fallback = match status_code {
+        401 | 403 => "账号或密码错误，请核对后重试".to_string(),
+        404 => format!("未找到登录接口（{base_url}），请确认填写的是平台后端地址"),
+        code => format!("登录失败（HTTP {code}）"),
+    };
+    extract_api_error(body, &fallback)
+}
+
 fn extract_api_error(body: &str, fallback: &str) -> String {
     if let Ok(json) = serde_json::from_str::<Value>(body) {
         if let Some(msg) = json.get("message").and_then(Value::as_str) {
@@ -516,5 +545,26 @@ mod tests {
             normalize_base_url("http://localhost:8080/").unwrap(),
             "http://localhost:8080"
         );
+    }
+
+    #[test]
+    fn formats_captcha_and_rate_limit_login_errors_friendly() {
+        let captcha_err = format_login_error(
+            403,
+            r#"{"code":"CAPTCHA_REQUIRED","message":"error.auth.captcha_required"}"#,
+            "http://localhost:18080",
+        );
+        assert!(captcha_err.contains("登录风控"));
+        assert!(captcha_err.contains("15 分钟"));
+
+        let rate_err = format_login_error(429, "", "http://localhost:18080");
+        assert!(rate_err.contains("平台限流"));
+
+        let cred_err = format_login_error(
+            401,
+            r#"{"code":"UNAUTHORIZED","message":"error.auth.invalid_credentials"}"#,
+            "http://localhost:18080",
+        );
+        assert_eq!(cred_err, "账号或密码错误，请核对后重试");
     }
 }

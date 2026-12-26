@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import type { WorkbenchModule } from '@/types/toolkit'
 
@@ -27,6 +27,18 @@ export const MODULE_TITLES: Record<WorkbenchModule, string> = {
   recipe: '流程编排',
   logOps: '大日志分析',
   rename: '批量重命名',
+}
+
+export const MODULE_GROUPS: Record<WorkbenchModule, string> = {
+  inspect: '巡检与契约',
+  sidecar: '巡检与契约',
+  explore: '巡检与契约',
+  transform: '加工与对账',
+  reconcile: '加工与对账',
+  maskMock: '加工与对账',
+  recipe: '运维与批量',
+  logOps: '运维与批量',
+  rename: '运维与批量',
 }
 
 export function extractOutputPath(message: string): string | undefined {
@@ -72,6 +84,36 @@ export function useWorkbenchPrefs() {
   const activeModule = ref<WorkbenchModule>(initial.activeModule)
   const sidebarOpen = ref(initial.sidebarOpen)
   const recentFiles = ref<string[]>(loadRecentFiles())
+  const navHistory = ref<WorkbenchModule[]>([initial.activeModule])
+  const navIndex = ref(0)
+  let navigatingHistory = false
+
+  const canGoBack = computed(() => navIndex.value > 0)
+  const canGoForward = computed(() => navIndex.value < navHistory.value.length - 1)
+
+  function goBack() {
+    if (!canGoBack.value) return
+    navigatingHistory = true
+    navIndex.value -= 1
+    activeModule.value = navHistory.value[navIndex.value]
+  }
+
+  function goForward() {
+    if (!canGoForward.value) return
+    navigatingHistory = true
+    navIndex.value += 1
+    activeModule.value = navHistory.value[navIndex.value]
+  }
+
+  watch(activeModule, (next) => {
+    if (navigatingHistory) {
+      navigatingHistory = false
+      return
+    }
+    if (navHistory.value[navIndex.value] === next) return
+    navHistory.value = [...navHistory.value.slice(0, navIndex.value + 1), next].slice(-30)
+    navIndex.value = navHistory.value.length - 1
+  })
 
   function savePrefs() {
     try {
@@ -109,6 +151,10 @@ export function useWorkbenchPrefs() {
     activeModule,
     sidebarOpen,
     recentFiles,
+    canGoBack,
+    canGoForward,
+    goBack,
+    goForward,
     recordRecentFile,
     clearRecentFiles,
   }

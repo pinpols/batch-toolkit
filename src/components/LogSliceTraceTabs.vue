@@ -159,7 +159,7 @@ async function runTraceExtract() {
       </UiButton>
     </div>
 
-    <div class="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+    <div class="grid grid-cols-1 gap-3 text-xs @2xl:grid-cols-2">
       <label class="flex flex-col gap-1">
         <span class="text-[var(--muted-foreground)]">起始时间</span>
         <input

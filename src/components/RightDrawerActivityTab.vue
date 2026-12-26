@@ -136,7 +136,7 @@ watch(
     <div
       class="flex shrink-0 items-center justify-between border-b border-[var(--border)]/45 px-3 py-2"
     >
-      <span class="text-[11px] font-medium text-[var(--muted-foreground)]">
+      <span class="text-xs font-medium text-[var(--muted-foreground)]">
         最近记录<span v-if="records.length > 0" class="ml-1 font-mono tabular"
           >({{ records.length }})</span
         >
@@ -144,18 +144,18 @@ watch(
       <div class="flex items-center gap-0.5">
         <button
           type="button"
-          class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+          class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
           @click="handleOpenDataDir"
         >
-          <FolderOpen class="h-3 w-3" :stroke-width="1.6" /> 目录
+          <FolderOpen class="h-3.5 w-3.5" :stroke-width="1.6" /> 目录
         </button>
         <button
           v-if="records.length > 0"
           type="button"
-          class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] text-[var(--muted-foreground)] transition hover:bg-[var(--destructive)]/10 hover:text-[var(--destructive)]"
+          class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs text-[var(--muted-foreground)] transition hover:bg-[var(--destructive)]/10 hover:text-[var(--destructive)]"
           @click="handleClearHistory"
         >
-          <Trash2 class="h-3 w-3" :stroke-width="1.6" /> 清空
+          <Trash2 class="h-3.5 w-3.5" :stroke-width="1.6" /> 清空
         </button>
       </div>
     </div>
@@ -185,7 +185,7 @@ watch(
                 class="h-1.5 w-1.5 shrink-0 rounded-full"
                 :class="statusDotClass(item.status)"
               />
-              <span class="truncate text-xs font-medium text-[var(--foreground)]">
+              <span class="truncate text-[13px] font-medium text-[var(--foreground)]">
                 {{ formatHistoryLabel(item.label) }}
               </span>
               <span
@@ -200,7 +200,7 @@ watch(
           </div>
           <div class="mt-1 flex items-center justify-between gap-2 pl-3">
             <p
-              class="min-w-0 truncate text-[11px] text-[var(--muted-foreground)]"
+              class="min-w-0 truncate text-xs text-[var(--muted-foreground)]"
               :title="item.summary"
             >
               {{ item.summary || '已完成' }}
@@ -212,7 +212,7 @@ watch(
               <button
                 v-if="item.inputPath"
                 type="button"
-                class="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground)] transition hover:bg-[var(--card)] hover:text-[var(--foreground)]"
+                class="cursor-pointer rounded px-1.5 py-0.5 text-xs text-[var(--muted-foreground)] transition hover:bg-[var(--card)] hover:text-[var(--foreground)]"
                 @click="emit('openFile', item.inputPath, item.module as WorkbenchModule)"
               >
                 重开
@@ -220,7 +220,7 @@ watch(
               <button
                 v-if="item.outputPath"
                 type="button"
-                class="cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--primary)] transition hover:bg-[var(--primary)]/10"
+                class="cursor-pointer rounded px-1.5 py-0.5 text-xs font-medium text-[var(--primary)] transition hover:bg-[var(--primary)]/10"
                 @click="emit('revealPath', item.outputPath)"
               >
                 定位
