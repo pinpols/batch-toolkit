@@ -1,11 +1,14 @@
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufReader, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
+use crate::atomic::AtomicOutputFile;
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{split_delimited_fields, InspectError};
+use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 
 const DEFAULT_MAX_MATCHES: usize = 100;
@@ -80,14 +83,14 @@ where
         .filter(|s| !s.is_empty())
     {
         Some(out_path) => {
-            let f = File::create(out_path).map_err(|source| InspectError::Io {
-                path: out_path.to_string(),
-                source,
+            ensure_distinct_io_paths(&[path], &[Path::new(out_path)])?;
+            let atomic = AtomicOutputFile::create(Path::new(out_path)).map_err(|source| {
+                InspectError::Io {
+                    path: out_path.to_string(),
+                    source,
+                }
             })?;
-            Some((
-                out_path.to_string(),
-                BufWriter::with_capacity(256 * 1024, f),
-            ))
+            Some((out_path.to_string(), atomic))
         }
         None => None,
     };
@@ -113,14 +116,8 @@ where
         if line_number.is_multiple_of(256) && is_cancelled(cancel) {
             return Err(InspectError::Cancelled);
         }
-        buf.clear();
         let line_start = byte_offset;
-        let n = reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|source| InspectError::Io {
-                path: path.display().to_string(),
-                source,
-            })?;
+        let n = read_line_bounded(&mut reader, &mut buf, DEFAULT_MAX_LINE_BYTES, path, cancel)?;
         if n == 0 {
             break;
         }
@@ -149,7 +146,11 @@ where
                     preview: truncate_chars(&text, MAX_PREVIEW_CHARS),
                 });
             }
-            if let Some((ref out_path, ref mut writer)) = exporter {
+            if let Some((ref out_path, ref mut atomic)) = exporter {
+                let writer = atomic.writer_mut().map_err(|source| InspectError::Io {
+                    path: out_path.clone(),
+                    source,
+                })?;
                 writer.write_all(&buf).map_err(|source| InspectError::Io {
                     path: out_path.clone(),
                     source,
@@ -160,8 +161,8 @@ where
         emitter.maybe_emit(byte_offset, line_number);
     }
 
-    let exported_path = if let Some((out_path, mut writer)) = exporter {
-        writer.flush().map_err(|source| InspectError::Io {
+    let exported_path = if let Some((out_path, atomic)) = exporter {
+        atomic.commit().map_err(|source| InspectError::Io {
             path: out_path.clone(),
             source,
         })?;
@@ -248,5 +249,61 @@ mod tests {
         assert_eq!(report.matches[1].line_number, 4);
         let exported = fs::read_to_string(&export).unwrap();
         assert_eq!(exported, "2,Bob,FAILED\n3,Alicia,FAILED\n");
+    }
+
+    #[test]
+    fn rejects_export_path_same_as_source_without_truncating() {
+        let dir = tempdir().unwrap();
+        let data = dir.path().join("orders.csv");
+        let original = "id,name\n1,Alice\n2,Bob\n";
+        fs::write(&data, original).unwrap();
+
+        let err = search_file_with_progress(
+            &data,
+            &FileSearchOptions {
+                query: "Alice".to_string(),
+                case_sensitive: false,
+                column_index: None,
+                delimiter: None,
+                csv_quoted: true,
+                max_matches: Some(10),
+                export_path: Some(data.display().to_string()),
+            },
+            None,
+            |_| {},
+        )
+        .unwrap_err();
+
+        assert!(err.to_string().contains("同一文件"));
+        assert_eq!(fs::read_to_string(&data).unwrap(), original);
+    }
+
+    #[test]
+    fn cancelling_export_preserves_existing_target_file() {
+        let dir = tempdir().unwrap();
+        let data = dir.path().join("orders.csv");
+        let export = dir.path().join("existing_hits.csv");
+        fs::write(&data, "1,Alice\n2,Bob\n").unwrap();
+        fs::write(&export, "PRESERVED_CONTENT\n").unwrap();
+
+        let cancel = AtomicBool::new(true);
+        let err = search_file_with_progress(
+            &data,
+            &FileSearchOptions {
+                query: "Alice".to_string(),
+                case_sensitive: false,
+                column_index: None,
+                delimiter: None,
+                csv_quoted: true,
+                max_matches: Some(10),
+                export_path: Some(export.display().to_string()),
+            },
+            Some(&cancel),
+            |_| {},
+        )
+        .unwrap_err();
+
+        assert!(matches!(err, InspectError::Cancelled));
+        assert_eq!(fs::read_to_string(&export).unwrap(), "PRESERVED_CONTENT\n");
     }
 }

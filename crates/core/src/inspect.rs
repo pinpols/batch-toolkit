@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::sniff::LineEndingStyle;
 
@@ -325,14 +326,8 @@ where
             return Err(InspectError::Cancelled);
         }
 
-        buf.clear();
         let line_start_offset = byte_size;
-        let n = reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|source| InspectError::Io {
-                path: path.display().to_string(),
-                source,
-            })?;
+        let n = read_line_bounded(&mut reader, &mut buf, DEFAULT_MAX_LINE_BYTES, path, cancel)?;
         if n == 0 {
             break;
         }

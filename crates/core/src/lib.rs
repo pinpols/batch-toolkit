@@ -3,6 +3,7 @@
 pub mod align;
 pub mod atomic;
 pub mod batch_inspect;
+pub mod bounded_read;
 pub mod encoding;
 pub mod format_convert;
 pub mod gzip;
@@ -11,6 +12,7 @@ pub mod jsonl;
 pub mod log_ops;
 pub mod mask;
 pub mod mock;
+pub mod path_guard;
 pub mod profile;
 pub mod progress;
 pub mod recipe;

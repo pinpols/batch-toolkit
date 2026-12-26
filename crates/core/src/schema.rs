@@ -1,10 +1,11 @@
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{split_delimited_fields, InspectError};
 use crate::progress::TaskProgress;
 use crate::rules::{
@@ -78,13 +79,15 @@ pub fn infer_schema_template(
         source,
     })?;
     let mut reader = BufReader::with_capacity(256 * 1024, file);
-    let mut first_line = String::new();
-    let _ = reader
-        .read_line(&mut first_line)
-        .map_err(|source| InspectError::Io {
-            path: path.display().to_string(),
-            source,
-        })?;
+    let mut raw_first = Vec::with_capacity(4096);
+    let _ = read_line_bounded(
+        &mut reader,
+        &mut raw_first,
+        DEFAULT_MAX_LINE_BYTES,
+        path,
+        None,
+    )?;
+    let first_line = String::from_utf8_lossy(&raw_first);
     let trimmed = first_line
         .trim_end_matches(&['\r', '\n'][..])
         .trim_start_matches('\u{feff}');

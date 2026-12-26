@@ -367,7 +367,7 @@ pub fn execute_batch_rename(
     })
 }
 
-/// 一键撤销上一次批量重命名（按逆向映射执行两阶段安全回滚）。
+/// 一键撤销上一次批量重命名（按逆向映射执行两阶段安全回滚，默认拒绝覆盖已被新文件占用的原路径）。
 pub fn undo_batch_rename(
     journal: &[RenameJournalEntry],
 ) -> Result<BatchRenameExecuteReport, InspectError> {
@@ -383,6 +383,32 @@ pub fn undo_batch_rename(
         .rev()
         .map(|e| (PathBuf::from(&e.to_path), PathBuf::from(&e.from_path)))
         .collect();
+
+    // 撤销前预检：核实源文件存在、目标路径未被新文件占用且批内无重复目标
+    let source_set: HashSet<String> = pairs.iter().map(|(from, _)| conflict_key(from)).collect();
+    let mut target_set: HashSet<String> = HashSet::with_capacity(pairs.len());
+    for (from, to) in &pairs {
+        if !from.exists() {
+            return Err(InspectError::InvalidOption(format!(
+                "撤销中止：当前文件不存在（{}），可能已被移动或删除",
+                from.display()
+            )));
+        }
+        let to_key = conflict_key(to);
+        if !target_set.insert(to_key.clone()) {
+            return Err(InspectError::InvalidOption(format!(
+                "撤销中止：撤销日志中存在重复目标路径（{}）",
+                to.display()
+            )));
+        }
+        if from != to && to.exists() && !source_set.contains(&to_key) {
+            return Err(InspectError::InvalidOption(format!(
+                "撤销中止：原路径 {} 已被新文件占用，拒绝覆盖",
+                to.display()
+            )));
+        }
+    }
+
     let undone = run_two_phase_rename(&pairs)?;
     Ok(BatchRenameExecuteReport {
         renamed_count: undone.len(),
@@ -423,17 +449,35 @@ fn run_two_phase_rename(
         staged.push((from.clone(), tmp_path, to.clone()));
     }
 
-    // 阶段 2：从临时名落位到最终目标路径
+    // 阶段 2：从临时名落位到最终目标路径（中途失败时回滚已落位与未落位文件，恢复原状）
     let mut journal = Vec::with_capacity(staged.len());
-    for (from, tmp, to) in staged {
-        fs::rename(&tmp, &to).map_err(|source| InspectError::Io {
-            path: to.display().to_string(),
-            source,
-        })?;
+    let mut committed: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::with_capacity(staged.len());
+    let mut remaining = staged.into_iter();
+    while let Some((from, tmp, to)) = remaining.next() {
+        if let Err(source) = fs::rename(&tmp, &to) {
+            // 先把已落位到 to 的文件撤回临时名，再把所有临时名恢复到 from
+            let mut to_restore: Vec<(PathBuf, PathBuf)> = Vec::new();
+            for (orig_from, orig_tmp, orig_to) in committed.into_iter().rev() {
+                let _ = fs::rename(&orig_to, &orig_tmp);
+                to_restore.push((orig_tmp, orig_from));
+            }
+            to_restore.push((tmp, from));
+            for (rem_from, rem_tmp, _) in remaining {
+                to_restore.push((rem_tmp, rem_from));
+            }
+            for (src_tmp, orig_from) in to_restore {
+                let _ = fs::rename(&src_tmp, &orig_from);
+            }
+            return Err(InspectError::Io {
+                path: to.display().to_string(),
+                source,
+            });
+        }
         journal.push(RenameJournalEntry {
             from_path: from.display().to_string(),
             to_path: to.display().to_string(),
         });
+        committed.push((from, tmp, to));
     }
     Ok(journal)
 }
@@ -519,5 +563,42 @@ mod tests {
         let preview = preview_batch_rename(dir.path(), &opts).unwrap();
         assert_eq!(preview.conflict_count, 2);
         assert!(execute_batch_rename(dir.path(), &opts).is_err());
+    }
+
+    #[test]
+    fn undo_refuses_to_overwrite_newly_created_file() {
+        let dir = tempdir().unwrap();
+        let orig = dir.path().join("a.txt");
+        fs::write(&orig, "original-content").unwrap();
+
+        let opts = BatchRenameOptions {
+            extensions: vec!["txt".to_string()],
+            recursive: false,
+            find: "a".to_string(),
+            replace: "b".to_string(),
+            use_regex: false,
+            template: String::new(),
+            prefix: String::new(),
+            suffix: String::new(),
+            case_mode: RenameCaseMode::Keep,
+            seq_start: 1,
+            date_label: String::new(),
+        };
+
+        let exec = execute_batch_rename(dir.path(), &opts).unwrap();
+        assert_eq!(exec.renamed_count, 1);
+        assert!(dir.path().join("b.txt").exists());
+
+        // 用户在原路径新建了一个全新的 a.txt
+        fs::write(&orig, "brand-new-file").unwrap();
+
+        // 撤销必须拒绝覆盖新文件
+        let err = undo_batch_rename(&exec.journal).unwrap_err();
+        assert!(err.to_string().contains("占用"));
+        assert_eq!(fs::read_to_string(&orig).unwrap(), "brand-new-file");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("b.txt")).unwrap(),
+            "original-content"
+        );
     }
 }

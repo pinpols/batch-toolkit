@@ -34,7 +34,7 @@ defineProps<{
           <CheckCircle2 v-if="report?.stepResults[idx]" class="h-3 w-3 shrink-0" />
           <span
             v-else
-            class="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[var(--primary)]/14 font-mono text-[10px] text-[var(--primary)]"
+            class="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[var(--primary)]/14 font-mono text-[11px] text-[var(--primary)]"
           >
             {{ idx + 1 }}
           </span>

@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{for_each_delimited_field, InspectError};
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::rules::{format_decimal_scaled, parse_decimal_scaled};
@@ -165,13 +166,13 @@ where
         if is_cancelled(cancel) {
             return Err(InspectError::Cancelled);
         }
-        raw_buf.clear();
-        let n = reader
-            .read_until(b'\n', &mut raw_buf)
-            .map_err(|source| InspectError::Io {
-                path: path.display().to_string(),
-                source,
-            })?;
+        let n = read_line_bounded(
+            &mut reader,
+            &mut raw_buf,
+            DEFAULT_MAX_LINE_BYTES,
+            path,
+            cancel,
+        )?;
         if n == 0 {
             break;
         }

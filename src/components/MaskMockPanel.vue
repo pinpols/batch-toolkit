@@ -34,6 +34,7 @@ const maskRules = ref<ColumnMaskRule[]>([
   { columnIndex: 4, strategy: 'BANK_CARD' },
 ])
 const maskGenChk = ref(true)
+const maskHasHeader = ref(true)
 const maskReport = ref<MaskReport | null>(null)
 
 // 仿真造数参数
@@ -96,7 +97,7 @@ async function runMask() {
         outputPath: out,
         delimiter: props.delimiter ? props.delimiter[0] : ',',
         csvQuoted: true,
-        hasHeader: true,
+        hasHeader: maskHasHeader.value,
         rules: maskRules.value.map((r) => ({
           columnIndex: Math.max(0, Number(r.columnIndex) || 0),
           strategy: r.strategy,
@@ -105,11 +106,19 @@ async function runMask() {
       },
       (p) => emit('taskProgress', p),
     )
-    emit(
-      'notify',
-      'info',
-      `脱敏完成：已脱敏 ${maskReport.value.maskedCells.toLocaleString()} 个单元格 → ${maskReport.value.outputPath}`,
-    )
+    if (maskReport.value.maskedCells === 0 && maskReport.value.totalLines > 0) {
+      emit(
+        'notify',
+        'error',
+        `脱敏完成但命中 0 个单元格（共 ${maskReport.value.totalLines} 行），请检查列号（0-based）或是否误勾了「首行为表头」`,
+      )
+    } else {
+      emit(
+        'notify',
+        'info',
+        `脱敏完成：已脱敏 ${maskReport.value.maskedCells.toLocaleString()} 个单元格 → ${maskReport.value.outputPath}`,
+      )
+    }
   } catch (e) {
     emit('notify', 'error', String(e))
   } finally {
@@ -220,10 +229,16 @@ async function runMock() {
           <UiButton size="sm" variant="ghost" @click="addMaskRule">
             <Plus class="h-3.5 w-3.5" /> 添加脱敏列
           </UiButton>
-          <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
-            <input v-model="maskGenChk" type="checkbox" class="accent-[var(--primary)]" />
-            <span>同时生成 .chk</span>
-          </label>
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+              <input v-model="maskHasHeader" type="checkbox" class="accent-[var(--primary)]" />
+              <span>首行为表头（跳过首行）</span>
+            </label>
+            <label class="inline-flex h-8 cursor-pointer items-center gap-1.5">
+              <input v-model="maskGenChk" type="checkbox" class="accent-[var(--primary)]" />
+              <span>同时生成 .chk</span>
+            </label>
+          </div>
         </div>
 
         <div
