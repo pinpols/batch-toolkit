@@ -1,10 +1,11 @@
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{split_delimited_fields, InspectError, LineIssue};
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 
@@ -104,13 +105,7 @@ where
         if line_no.is_multiple_of(256) && is_cancelled(cancel) {
             return Err(InspectError::Cancelled);
         }
-        buf.clear();
-        let n = reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|source| InspectError::Io {
-                path: path.display().to_string(),
-                source,
-            })?;
+        let n = read_line_bounded(&mut reader, &mut buf, DEFAULT_MAX_LINE_BYTES, path, cancel)?;
         if n == 0 {
             break;
         }

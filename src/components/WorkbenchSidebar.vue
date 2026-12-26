@@ -114,7 +114,7 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
               />
               <span
                 v-else
-                class="font-mono text-[10px] text-[var(--muted-foreground)]/60 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+                class="font-mono text-[11px] text-[var(--muted-foreground)]/60 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
               >
                 {{ item.shortcut }}
               </span>

@@ -179,7 +179,7 @@ function windowBarSegments(w: BatchWindowItem): Array<{ leftPct: number; widthPc
       <!-- 24 小时可视化时间轴 -->
       <div class="ot-tile mt-3.5 flex flex-col gap-2">
         <div
-          class="flex justify-between font-mono text-[10px] tabular text-[var(--muted-foreground)]"
+          class="flex justify-between font-mono text-[11px] tabular text-[var(--muted-foreground)]"
         >
           <span>00:00</span>
           <span>06:00</span>

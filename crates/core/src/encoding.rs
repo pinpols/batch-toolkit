@@ -7,7 +7,9 @@ use encoding_rs::{Encoding, GB18030, GBK, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_125
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::atomic::AtomicOutputFile;
 use crate::inspect::InspectError;
+use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::sidecar::{generate_chk_file_with_progress, ChkGenerateOptions};
 use crate::transform::TargetLineEnding;
@@ -165,6 +167,14 @@ pub fn transcode_file_with_progress<F>(
 where
     F: FnMut(TaskProgress),
 {
+    let out_path = PathBuf::from(&options.output_path);
+    if options.generate_chk {
+        let chk_target = PathBuf::from(format!("{}.chk", out_path.display()));
+        ensure_distinct_io_paths(&[input_path], &[&out_path, &chk_target])?;
+    } else {
+        ensure_distinct_io_paths(&[input_path], &[&out_path])?;
+    }
+
     let total_bytes = std::fs::metadata(input_path)
         .map_err(|e| map_io(input_path, e))?
         .len();
@@ -180,11 +190,8 @@ where
         IO_BUF_SIZE,
         File::open(input_path).map_err(|e| map_io(input_path, e))?,
     );
-    let out_path = PathBuf::from(&options.output_path);
-    let mut writer = BufWriter::with_capacity(
-        IO_BUF_SIZE,
-        File::create(&out_path).map_err(|e| map_io(&out_path, e))?,
-    );
+    let mut atomic_out = AtomicOutputFile::create(&out_path).map_err(|e| map_io(&out_path, e))?;
+    let writer = atomic_out.writer_mut().map_err(|e| map_io(&out_path, e))?;
     let mut hasher = Sha256::new();
     let mut emitter = ProgressEmitter::new(total_bytes, on_progress);
 
@@ -225,7 +232,7 @@ where
                     out_str.as_bytes(),
                     options.target_line_ending,
                     &mut pending_cr,
-                    &mut writer,
+                    writer,
                     &out_path,
                     &mut hasher,
                     &mut bytes_written,
@@ -254,8 +261,7 @@ where
         bytes_written += eol.len() as u64;
     }
 
-    writer.flush().map_err(|e| map_io(&out_path, e))?;
-    drop(writer);
+    atomic_out.commit().map_err(|e| map_io(&out_path, e))?;
     let (elapsed_ms, _) = emitter.elapsed_and_throughput(bytes_read);
     emitter.finish(bytes_read, 0);
 

@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -6,7 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::atomic::AtomicOutputFile;
 use crate::inspect::{inspect_file_with_progress, FileInspectOptions, InspectError};
+use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, TaskProgress};
 
 /// `batch-platform` 入站 sidecar manifest 协议版本。
@@ -187,6 +190,17 @@ pub fn generate_chk_file_with_progress<F>(
 where
     F: FnMut(TaskProgress),
 {
+    let target = options
+        .output_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default_chk_path(data_file));
+
+    // 先校验目标 .chk 路径不与原数据文件指向同一实体，防止误传 `-o raw.csv` 覆盖原数据
+    ensure_distinct_io_paths(&[data_file], &[&target])?;
+
     let (report, _) = inspect_file_with_progress(
         data_file,
         &FileInspectOptions::default(),
@@ -218,17 +232,23 @@ where
         generated_at: clean_opt(&options.generated_at).or_else(|| Some(current_utc_iso8601())),
     };
 
-    let target = options
-        .output_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| default_chk_path(data_file));
-
     let json = serde_json::to_string_pretty(&manifest)
         .map_err(|e| SidecarError::InvalidFormat(e.to_string()))?;
-    fs::write(&target, format!("{json}\n")).map_err(|source| SidecarError::Io {
+    let mut atomic = AtomicOutputFile::create(&target).map_err(|source| SidecarError::Io {
+        path: target.display().to_string(),
+        source,
+    })?;
+    let writer = atomic.writer_mut().map_err(|source| SidecarError::Io {
+        path: target.display().to_string(),
+        source,
+    })?;
+    writer
+        .write_all(format!("{json}\n").as_bytes())
+        .map_err(|source| SidecarError::Io {
+            path: target.display().to_string(),
+            source,
+        })?;
+    atomic.commit().map_err(|source| SidecarError::Io {
         path: target.display().to_string(),
         source,
     })?;
@@ -664,5 +684,17 @@ mod tests {
         assert_eq!(report.missing_chk_count, 1);
         assert_eq!(report.failed_count, 1);
         assert!(!report.all_verified);
+    }
+
+    #[test]
+    fn rejects_chk_output_same_as_source_data_file() {
+        let dir = tempdir().unwrap();
+        let data = dir.path().join("raw.csv");
+        let original = "id,amt\n1,100\n2,200\n";
+        fs::write(&data, original).unwrap();
+
+        let err = generate_chk_file(&data, Some(&data)).unwrap_err();
+        assert!(err.to_string().contains("同一文件"));
+        assert_eq!(fs::read_to_string(&data).unwrap(), original);
     }
 }

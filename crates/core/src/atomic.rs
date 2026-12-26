@@ -3,6 +3,9 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::inspect::InspectError;
+use crate::path_guard::ensure_distinct_io_paths;
+
 const DEFAULT_BUF_CAPACITY: usize = 256 * 1024;
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -52,6 +55,20 @@ impl AtomicOutputFile {
             .ok_or_else(|| io::Error::other("原子输出文件已提交"))
     }
 
+    /// 仅刷盘并关闭临时文件句柄，暂不替换目标路径，交由 `OutputTransaction` 统一提交。
+    pub fn finish_staged(mut self) -> io::Result<StagedFile> {
+        if let Some(mut writer) = self.writer.take() {
+            writer.flush()?;
+            drop(writer);
+        }
+        self.committed = true;
+        Ok(StagedFile {
+            tmp_path: self.tmp_path.clone(),
+            target_path: self.target_path.clone(),
+            committed: false,
+        })
+    }
+
     /// 刷盘并原子替换目标路径（Windows 下若目标已存在会先安全替换）。
     pub fn commit(mut self) -> io::Result<()> {
         if let Some(mut writer) = self.writer.take() {
@@ -61,8 +78,32 @@ impl AtomicOutputFile {
         }
         #[cfg(target_os = "windows")]
         {
+            // Windows 下先将已有目标移至同目录备份临时名，避免「先删后移」失败时丢原文件
             if self.target_path.exists() {
-                let _ = fs::remove_file(&self.target_path);
+                let bak_name = format!(
+                    ".{}.ottok.bak.{}.tmp",
+                    self.target_path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("target"),
+                    std::process::id()
+                );
+                let bak_path = match self.target_path.parent() {
+                    Some(parent) if !parent.as_os_str().is_empty() => parent.join(bak_name),
+                    _ => PathBuf::from(bak_name),
+                };
+                fs::rename(&self.target_path, &bak_path)?;
+                match fs::rename(&self.tmp_path, &self.target_path) {
+                    Ok(()) => {
+                        let _ = fs::remove_file(&bak_path);
+                        self.committed = true;
+                        return Ok(());
+                    }
+                    Err(err) => {
+                        let _ = fs::rename(&bak_path, &self.target_path);
+                        return Err(err);
+                    }
+                }
             }
         }
         fs::rename(&self.tmp_path, &self.target_path)?;
@@ -78,6 +119,124 @@ impl Drop for AtomicOutputFile {
             let _ = self.writer.take();
             let _ = fs::remove_file(&self.tmp_path);
         }
+    }
+}
+
+/// 已完成写入与刷盘、待事务统一提交的暂存输出文件；未提交离开作用域时自动清理临时文件。
+pub struct StagedFile {
+    tmp_path: PathBuf,
+    target_path: PathBuf,
+    committed: bool,
+}
+
+impl StagedFile {
+    /// 将外部临时目录中已写毕关闭的文件注册为事务暂存项。
+    pub fn from_existing_temp(tmp_path: PathBuf, target_path: PathBuf) -> Self {
+        Self {
+            tmp_path,
+            target_path,
+            committed: false,
+        }
+    }
+
+    pub fn tmp_path(&self) -> &Path {
+        &self.tmp_path
+    }
+
+    pub fn target_path(&self) -> &Path {
+        &self.target_path
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = fs::remove_file(&self.tmp_path);
+        }
+    }
+}
+
+/// 多文件输出原子事务：
+/// 1. 统一执行全部输入 × 全部输出（含硬链接/软链接/多输出互撞）路径守卫校验；
+/// 2. 先将所有已存在的旧目标文件移至同目录备份名；
+/// 3. 批量将临时文件落位至最终目标；任一步骤失败均完整恢复全部旧目标并清理临时文件。
+pub struct OutputTransaction;
+
+impl OutputTransaction {
+    pub fn commit(inputs: &[&Path], mut staged: Vec<StagedFile>) -> Result<(), InspectError> {
+        if staged.is_empty() {
+            return Ok(());
+        }
+        let target_refs: Vec<&Path> = staged.iter().map(|s| s.target_path.as_path()).collect();
+        ensure_distinct_io_paths(inputs, &target_refs)?;
+
+        // 阶段 A：对所有已存在的旧目标文件做同目录备份，确保失败时可 100% 恢复历史内容
+        let mut backups: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for item in &staged {
+            if item.target_path.exists() {
+                let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                let name = item
+                    .target_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("target");
+                let bak_name = format!(".{name}.ottok.txbak.{}.{seq}.tmp", std::process::id());
+                let bak_path = match item.target_path.parent() {
+                    Some(p) if !p.as_os_str().is_empty() => p.join(bak_name),
+                    _ => PathBuf::from(bak_name),
+                };
+                if let Err(source) = fs::rename(&item.target_path, &bak_path) {
+                    for (orig, prev_bak) in backups.into_iter().rev() {
+                        let _ = fs::rename(&prev_bak, &orig);
+                    }
+                    return Err(InspectError::Io {
+                        path: item.target_path.display().to_string(),
+                        source,
+                    });
+                }
+                backups.push((item.target_path.clone(), bak_path));
+            }
+        }
+
+        // 阶段 B：全部暂存文件落位至最终路径；任一失败则撤回已落位文件并还原所有备份
+        let mut committed_targets: Vec<PathBuf> = Vec::with_capacity(staged.len());
+        for item in &mut staged {
+            if let Some(parent) = item.target_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    if let Err(source) = fs::create_dir_all(parent) {
+                        rollback_commit(&committed_targets, backups);
+                        return Err(InspectError::Io {
+                            path: parent.display().to_string(),
+                            source,
+                        });
+                    }
+                }
+            }
+            if let Err(source) = fs::rename(&item.tmp_path, &item.target_path) {
+                rollback_commit(&committed_targets, backups);
+                return Err(InspectError::Io {
+                    path: item.target_path.display().to_string(),
+                    source,
+                });
+            }
+            item.committed = true;
+            committed_targets.push(item.target_path.clone());
+        }
+
+        // 阶段 C：全部落位成功，安全清理旧备份
+        for (_, bak_path) in backups {
+            let _ = fs::remove_file(&bak_path);
+        }
+        Ok(())
+    }
+}
+
+fn rollback_commit(committed_targets: &[PathBuf], backups: Vec<(PathBuf, PathBuf)>) {
+    for target in committed_targets.iter().rev() {
+        let _ = fs::remove_file(target);
+    }
+    for (orig, bak_path) in backups.into_iter().rev() {
+        let _ = fs::rename(&bak_path, &orig);
     }
 }
 
@@ -116,5 +275,30 @@ mod tests {
 
         assert!(!tmp.exists());
         assert_eq!(fs::read_to_string(&target).unwrap(), "original-content");
+    }
+
+    #[test]
+    fn output_transaction_preserves_existing_files_when_any_target_conflicts() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("src.csv");
+        let existing_p1 = dir.path().join("part1.csv");
+        fs::write(&src, "source-data").unwrap();
+        fs::write(&existing_p1, "historical-part1").unwrap();
+
+        let mut a1 = AtomicOutputFile::create(&existing_p1).unwrap();
+        writeln!(a1.writer_mut().unwrap(), "new-part1").unwrap();
+        let s1 = a1.finish_staged().unwrap();
+
+        // 第二个目标直接冲突源文件
+        let mut a2 = AtomicOutputFile::create(&src).unwrap();
+        writeln!(a2.writer_mut().unwrap(), "new-part2").unwrap();
+        let s2 = a2.finish_staged().unwrap();
+
+        assert!(OutputTransaction::commit(&[&src], vec![s1, s2]).is_err());
+        assert_eq!(fs::read_to_string(&src).unwrap(), "source-data");
+        assert_eq!(
+            fs::read_to_string(&existing_p1).unwrap(),
+            "historical-part1"
+        );
     }
 }

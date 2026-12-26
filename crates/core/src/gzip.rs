@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -9,7 +9,10 @@ use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::atomic::AtomicOutputFile;
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{split_delimited_fields, InspectError, LineIssue};
+use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::sidecar::{generate_chk_file_with_progress, ChkGenerateOptions};
 
@@ -132,10 +135,13 @@ where
         if is_cancelled(cancel) {
             return Err(InspectError::Cancelled);
         }
-        raw_buf.clear();
-        let n = reader
-            .read_until(b'\n', &mut raw_buf)
-            .map_err(|e| map_io(path, e))?;
+        let n = read_line_bounded(
+            &mut reader,
+            &mut raw_buf,
+            DEFAULT_MAX_LINE_BYTES,
+            path,
+            cancel,
+        )?;
         if n == 0 {
             break;
         }
@@ -221,6 +227,12 @@ pub fn compress_gzip_with_progress<F>(
 where
     F: FnMut(TaskProgress),
 {
+    if gen_chk {
+        let chk_target = std::path::PathBuf::from(format!("{}.chk", output_path.display()));
+        ensure_distinct_io_paths(&[input_path], &[output_path, &chk_target])?;
+    } else {
+        ensure_distinct_io_paths(&[input_path], &[output_path])?;
+    }
     let input_bytes = std::fs::metadata(input_path)
         .map_err(|e| map_io(input_path, e))?
         .len();
@@ -228,11 +240,12 @@ where
         IO_BUF_SIZE,
         File::open(input_path).map_err(|e| map_io(input_path, e))?,
     );
-    let out_file = File::create(output_path).map_err(|e| map_io(output_path, e))?;
-    let mut encoder = GzEncoder::new(
-        BufWriter::with_capacity(IO_BUF_SIZE, out_file),
-        Compression::default(),
-    );
+    let mut atomic_out =
+        AtomicOutputFile::create(output_path).map_err(|e| map_io(output_path, e))?;
+    let writer = atomic_out
+        .writer_mut()
+        .map_err(|e| map_io(output_path, e))?;
+    let mut encoder = GzEncoder::new(writer, Compression::default());
     let mut emitter = ProgressEmitter::new(input_bytes, on_progress);
 
     let mut buf = vec![0u8; IO_BUF_SIZE];
@@ -251,9 +264,8 @@ where
         read_total += n as u64;
         emitter.maybe_emit(read_total, 0);
     }
-    let mut bw = encoder.finish().map_err(|e| map_io(output_path, e))?;
-    bw.flush().map_err(|e| map_io(output_path, e))?;
-    drop(bw);
+    let _ = encoder.finish().map_err(|e| map_io(output_path, e))?;
+    atomic_out.commit().map_err(|e| map_io(output_path, e))?;
     let (elapsed_ms, _) = emitter.elapsed_and_throughput(input_bytes);
     emitter.finish(input_bytes, 0);
 
@@ -299,6 +311,12 @@ pub fn decompress_gzip_with_progress<F>(
 where
     F: FnMut(TaskProgress),
 {
+    if gen_chk {
+        let chk_target = std::path::PathBuf::from(format!("{}.chk", output_path.display()));
+        ensure_distinct_io_paths(&[input_path], &[output_path, &chk_target])?;
+    } else {
+        ensure_distinct_io_paths(&[input_path], &[output_path])?;
+    }
     let input_bytes = std::fs::metadata(input_path)
         .map_err(|e| map_io(input_path, e))?
         .len();
@@ -306,10 +324,11 @@ where
         IO_BUF_SIZE,
         File::open(input_path).map_err(|e| map_io(input_path, e))?,
     ));
-    let mut writer = BufWriter::with_capacity(
-        IO_BUF_SIZE,
-        File::create(output_path).map_err(|e| map_io(output_path, e))?,
-    );
+    let mut atomic_out =
+        AtomicOutputFile::create(output_path).map_err(|e| map_io(output_path, e))?;
+    let writer = atomic_out
+        .writer_mut()
+        .map_err(|e| map_io(output_path, e))?;
     let mut hasher = Sha256::new();
     let mut emitter = ProgressEmitter::new(input_bytes, on_progress);
 
@@ -330,8 +349,7 @@ where
         output_bytes += n as u64;
         emitter.maybe_emit(output_bytes.min(input_bytes), 0);
     }
-    writer.flush().map_err(|e| map_io(output_path, e))?;
-    drop(writer);
+    atomic_out.commit().map_err(|e| map_io(output_path, e))?;
     let (elapsed_ms, _) = emitter.elapsed_and_throughput(input_bytes);
     emitter.finish(input_bytes, 0);
 
