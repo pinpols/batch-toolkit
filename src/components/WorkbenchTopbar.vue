@@ -181,7 +181,7 @@ onUnmounted(() => {
             </span>
             <span
               v-if="parentDirLabel(item)"
-              class="truncate font-mono text-[10px] text-[var(--muted-foreground)]"
+              class="truncate font-mono text-[11px] text-[var(--muted-foreground)]"
             >
               {{ parentDirLabel(item) }}
             </span>

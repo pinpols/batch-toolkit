@@ -246,7 +246,7 @@ function handleKeydown(event: KeyboardEvent) {
             placeholder="搜索功能、快捷操作或最近打开的文件…"
           />
           <kbd
-            class="rounded border border-[var(--border)] bg-[var(--muted)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted-foreground)]"
+            class="rounded border border-[var(--border)] bg-[var(--muted)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--muted-foreground)]"
           >
             Esc
           </kbd>
@@ -287,7 +287,7 @@ function handleKeydown(event: KeyboardEvent) {
             </div>
             <span
               v-if="item.shortcut"
-              class="shrink-0 font-mono text-[10px] text-[var(--muted-foreground)]"
+              class="shrink-0 font-mono text-[11px] text-[var(--muted-foreground)]"
             >
               {{ item.shortcut }}
             </span>

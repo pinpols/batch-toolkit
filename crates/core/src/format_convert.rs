@@ -18,6 +18,7 @@ use serde_json::{Map, Value};
 use crate::align::{ByteWidthEncoding, FixedAlignSide, FixedFieldSpec};
 use crate::atomic::AtomicOutputFile;
 use crate::inspect::{split_delimited_fields, write_delimited_field, InspectError};
+use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 
 const IO_BUF_CAPACITY: usize = 256 * 1024;
@@ -264,6 +265,7 @@ where
     let is_array = first == Some(b'[');
     let detected_format = if is_array { "JSON_ARRAY" } else { "JSONL" }.to_string();
 
+    ensure_distinct_io_paths(&[source_path], &[output_path])?;
     let mut emitter = ProgressEmitter::new(total_bytes.max(1), on_progress);
     let mut atomic = AtomicOutputFile::create(output_path).map_err(|source| InspectError::Io {
         path: output_path.display().to_string(),
@@ -518,6 +520,7 @@ where
         path: source_path.display().to_string(),
         source,
     })?;
+    ensure_distinct_io_paths(&[source_path], &[output_path])?;
     let mut reader = BufReader::with_capacity(IO_BUF_CAPACITY, file);
     let mut atomic = AtomicOutputFile::create(output_path).map_err(|source| InspectError::Io {
         path: output_path.display().to_string(),
@@ -752,6 +755,7 @@ where
         path: source_path.display().to_string(),
         source,
     })?;
+    ensure_distinct_io_paths(&[source_path], &[output_path])?;
     let mut reader = BufReader::with_capacity(IO_BUF_CAPACITY, file);
     let mut atomic = AtomicOutputFile::create(output_path).map_err(|source| InspectError::Io {
         path: output_path.display().to_string(),

@@ -61,8 +61,32 @@ impl AtomicOutputFile {
         }
         #[cfg(target_os = "windows")]
         {
+            // Windows 下先将已有目标移至同目录备份临时名，避免「先删后移」失败时丢原文件
             if self.target_path.exists() {
-                let _ = fs::remove_file(&self.target_path);
+                let bak_name = format!(
+                    ".{}.ottok.bak.{}.tmp",
+                    self.target_path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("target"),
+                    std::process::id()
+                );
+                let bak_path = match self.target_path.parent() {
+                    Some(parent) if !parent.as_os_str().is_empty() => parent.join(bak_name),
+                    _ => PathBuf::from(bak_name),
+                };
+                fs::rename(&self.target_path, &bak_path)?;
+                match fs::rename(&self.tmp_path, &self.target_path) {
+                    Ok(()) => {
+                        let _ = fs::remove_file(&bak_path);
+                        self.committed = true;
+                        return Ok(());
+                    }
+                    Err(err) => {
+                        let _ = fs::rename(&bak_path, &self.target_path);
+                        return Err(err);
+                    }
+                }
             }
         }
         fs::rename(&self.tmp_path, &self.target_path)?;

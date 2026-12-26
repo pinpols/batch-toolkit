@@ -194,6 +194,8 @@ enum Commands {
         #[arg(long, default_value_t = ',')]
         delimiter: char,
         #[arg(long, default_value_t = false)]
+        no_header: bool,
+        #[arg(long, default_value_t = false)]
         generate_chk: bool,
     },
     /// 流式生成仿真大文件（CSV / 定长），支持坏行注入与自动生成 .chk
@@ -768,6 +770,7 @@ fn main() -> ExitCode {
             output,
             rules,
             delimiter,
+            no_header,
             generate_chk,
         } => {
             let parsed_rules = match parse_mask_rules(&rules) {
@@ -778,7 +781,7 @@ fn main() -> ExitCode {
                 output_path: output,
                 delimiter,
                 csv_quoted: true,
-                has_header: true,
+                has_header: !no_header,
                 rules: parsed_rules,
                 generate_chk,
             };

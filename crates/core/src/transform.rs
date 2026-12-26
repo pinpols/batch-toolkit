@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::atomic::AtomicOutputFile;
 use crate::inspect::{count_delimited_fields, FileInspectOptions, InspectError};
+use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::sidecar::{generate_chk_file, SidecarError};
 
@@ -122,6 +123,8 @@ pub fn clean_file_with_progress<F>(
 where
     F: FnMut(TaskProgress),
 {
+    ensure_distinct_io_paths(&[path], &[clean_path, bad_path])?;
+
     let file = File::open(path).map_err(|source| InspectError::Io {
         path: path.display().to_string(),
         source,
@@ -135,20 +138,25 @@ where
         .len();
 
     let mut reader = BufReader::with_capacity(256 * 1024, file);
-    let mut clean_writer = BufWriter::with_capacity(
-        256 * 1024,
-        File::create(clean_path).map_err(|source| InspectError::Io {
+    let mut clean_atomic =
+        AtomicOutputFile::create(clean_path).map_err(|source| InspectError::Io {
             path: clean_path.display().to_string(),
             source,
-        })?,
-    );
-    let mut bad_writer = BufWriter::with_capacity(
-        256 * 1024,
-        File::create(bad_path).map_err(|source| InspectError::Io {
-            path: bad_path.display().to_string(),
+        })?;
+    let mut bad_atomic = AtomicOutputFile::create(bad_path).map_err(|source| InspectError::Io {
+        path: bad_path.display().to_string(),
+        source,
+    })?;
+    let clean_writer = clean_atomic
+        .writer_mut()
+        .map_err(|source| InspectError::Io {
+            path: clean_path.display().to_string(),
             source,
-        })?,
-    );
+        })?;
+    let bad_writer = bad_atomic.writer_mut().map_err(|source| InspectError::Io {
+        path: bad_path.display().to_string(),
+        source,
+    })?;
 
     let mut emitter = ProgressEmitter::new(total_bytes, on_progress);
     let mut buf = Vec::with_capacity(4096);
@@ -220,11 +228,11 @@ where
         emitter.maybe_emit(bytes_read, total_lines);
     }
 
-    clean_writer.flush().map_err(|source| InspectError::Io {
+    clean_atomic.commit().map_err(|source| InspectError::Io {
         path: clean_path.display().to_string(),
         source,
     })?;
-    bad_writer.flush().map_err(|source| InspectError::Io {
+    bad_atomic.commit().map_err(|source| InspectError::Io {
         path: bad_path.display().to_string(),
         source,
     })?;
@@ -252,6 +260,8 @@ pub fn normalize_file_with_progress<F>(
 where
     F: FnMut(TaskProgress),
 {
+    ensure_distinct_io_paths(&[path], &[Path::new(&options.output_path)])?;
+
     let file = File::open(path).map_err(|source| InspectError::Io {
         path: path.display().to_string(),
         source,
@@ -544,13 +554,17 @@ where
     }
 
     let out_path = Path::new(&options.output_path);
-    let mut writer = BufWriter::with_capacity(
-        256 * 1024,
-        File::create(out_path).map_err(|source| SidecarError::Io {
-            path: options.output_path.clone(),
-            source,
-        })?,
-    );
+    let input_refs: Vec<&Path> = options.input_paths.iter().map(Path::new).collect();
+    ensure_distinct_io_paths(&input_refs, &[out_path]).map_err(SidecarError::Inspect)?;
+
+    let mut atomic_out = AtomicOutputFile::create(out_path).map_err(|source| SidecarError::Io {
+        path: options.output_path.clone(),
+        source,
+    })?;
+    let writer = atomic_out.writer_mut().map_err(|source| SidecarError::Io {
+        path: options.output_path.clone(),
+        source,
+    })?;
 
     let mut emitter = ProgressEmitter::new(total_input_bytes, on_progress);
     let mut buf = Vec::with_capacity(4096);
@@ -596,11 +610,10 @@ where
         }
     }
 
-    writer.flush().map_err(|source| SidecarError::Io {
+    atomic_out.commit().map_err(|source| SidecarError::Io {
         path: options.output_path.clone(),
         source,
     })?;
-    drop(writer);
 
     let chk_path = if options.generate_chk {
         let (p, _) = generate_chk_file(out_path, None)?;

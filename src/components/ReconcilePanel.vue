@@ -190,7 +190,16 @@ async function runReconcile(withExport = false) {
 
     <section v-if="report" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <span class="text-xs font-medium text-[var(--foreground)]">对账结果汇总</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-medium text-[var(--foreground)]">对账结果汇总</span>
+          <UiBadge
+            v-if="(report.duplicateLeftKeys ?? 0) > 0 || (report.duplicateRightKeys ?? 0) > 0"
+            tone="warning"
+          >
+            重复主键：左 {{ (report.duplicateLeftKeys ?? 0).toLocaleString() }} / 右
+            {{ (report.duplicateRightKeys ?? 0).toLocaleString() }}
+          </UiBadge>
+        </div>
         <UiButton variant="secondary" size="sm" @click="exportReconcileMd">
           <Download class="h-3.5 w-3.5" /> 导出报告 (.md)
         </UiButton>

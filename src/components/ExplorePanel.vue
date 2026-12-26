@@ -91,25 +91,46 @@ const maxTableCols = computed(() =>
   tableRows.value.reduce((max, row) => Math.max(max, row.cells.length), 0),
 )
 
+// 当首行作为表头展示且位于第 1 页时，从数据体中剔除第 1 行，保留真实物理行号（2, 3, ...）
+const tableBodyRows = computed(() => {
+  if (tableFirstRowHeader.value && preview.value?.startLine === 1) {
+    return tableRows.value.slice(1)
+  }
+  return tableRows.value
+})
+
+// 防止快速切换文件或翻页时，较慢的旧异步预览响应反向覆盖最新文件内容
+let previewRequestSeq = 0
+
 async function loadPage(targetStart: number, highlight: number | null = null) {
-  if (!props.filePath) return
+  const filePath = props.filePath
+  if (!filePath) return
+  const seq = ++previewRequestSeq
   try {
     const safeStart = Math.max(1, targetStart)
     startLine.value = safeStart
     activeHighlight.value = highlight
-    preview.value = await previewLines(props.filePath, safeStart, pageSize.value)
+    const result = await previewLines(filePath, safeStart, pageSize.value)
+    if (seq !== previewRequestSeq || props.filePath !== filePath) return
+    preview.value = result
   } catch (e) {
+    if (seq !== previewRequestSeq) return
     emit('notify', 'error', String(e))
   }
 }
 
 async function loadTail() {
-  if (!props.filePath) return
+  const filePath = props.filePath
+  if (!filePath) return
+  const seq = ++previewRequestSeq
   try {
     activeHighlight.value = null
-    preview.value = await previewTail(props.filePath, pageSize.value)
-    startLine.value = preview.value.startLine
+    const result = await previewTail(filePath, pageSize.value)
+    if (seq !== previewRequestSeq || props.filePath !== filePath) return
+    preview.value = result
+    startLine.value = result.startLine
   } catch (e) {
+    if (seq !== previewRequestSeq) return
     emit('notify', 'error', String(e))
   }
 }
@@ -324,7 +345,7 @@ watch(
                   "
                 >
                   {{ tableRows[0].cells[colIdx - 1] }}
-                  <span class="ml-1 text-[10px] opacity-60">#{{ colIdx }}</span>
+                  <span class="ml-1 text-[11px] opacity-60">#{{ colIdx }}</span>
                 </template>
                 <template v-else>列 {{ colIdx }}</template>
               </th>
@@ -332,7 +353,7 @@ watch(
           </thead>
           <tbody>
             <tr
-              v-for="row in tableRows"
+              v-for="row in tableBodyRows"
               :key="row.lineNumber"
               class="border-b border-[var(--border)]/50"
               :class="activeHighlight === row.lineNumber ? 'bg-[var(--destructive)]/15' : ''"

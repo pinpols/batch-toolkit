@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::atomic::AtomicOutputFile;
 use crate::inspect::InspectError;
+use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 
 const IO_BUF_CAPACITY: usize = 256 * 1024;
@@ -708,6 +709,7 @@ where
             path: source_path.display().to_string(),
             source,
         })?;
+    ensure_distinct_io_paths(&[source_path], &[output_path])?;
     let mut reader = BufReader::with_capacity(IO_BUF_CAPACITY, file);
     let mut atomic = AtomicOutputFile::create(output_path).map_err(|source| InspectError::Io {
         path: output_path.display().to_string(),
@@ -829,6 +831,7 @@ where
         path: source_path.display().to_string(),
         source,
     })?;
+    ensure_distinct_io_paths(&[source_path], &[output_path])?;
     let mut reader = BufReader::with_capacity(IO_BUF_CAPACITY, file);
     let mut atomic = AtomicOutputFile::create(output_path).map_err(|source| InspectError::Io {
         path: output_path.display().to_string(),

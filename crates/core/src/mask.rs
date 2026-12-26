@@ -1,14 +1,15 @@
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
-
-use crate::atomic::AtomicOutputFile;
 use sha2::{Digest, Sha256};
 
+use crate::atomic::AtomicOutputFile;
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{for_each_delimited_field, write_delimited_field, InspectError};
+use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::sidecar::{generate_chk_file, SidecarError};
 
@@ -69,6 +70,9 @@ pub fn mask_file_with_progress<F>(
 where
     F: FnMut(TaskProgress),
 {
+    let out_path = Path::new(&options.output_path);
+    ensure_distinct_io_paths(&[path], &[out_path]).map_err(SidecarError::Inspect)?;
+
     let file = File::open(path).map_err(|source| InspectError::Io {
         path: path.display().to_string(),
         source,
@@ -81,7 +85,6 @@ where
         })?
         .len();
 
-    let out_path = Path::new(&options.output_path);
     let mut reader = BufReader::with_capacity(256 * 1024, file);
     let mut atomic_out = AtomicOutputFile::create(out_path).map_err(|source| SidecarError::Io {
         path: options.output_path.clone(),
@@ -102,13 +105,8 @@ where
         if total_lines.is_multiple_of(256) && is_cancelled(cancel) {
             return Err(SidecarError::Inspect(InspectError::Cancelled));
         }
-        buf.clear();
-        let n = reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|source| InspectError::Io {
-                path: path.display().to_string(),
-                source,
-            })?;
+        let n = read_line_bounded(&mut reader, &mut buf, DEFAULT_MAX_LINE_BYTES, path, cancel)
+            .map_err(SidecarError::Inspect)?;
         if n == 0 {
             break;
         }
@@ -357,5 +355,36 @@ mod tests {
         assert!(report.chk_path.is_some());
         let masked = fs::read_to_string(&out).unwrap();
         assert!(masked.contains("张*,138****5678,6222 **** **** 7890,a***@example.com"));
+    }
+
+    #[test]
+    fn masks_first_row_when_has_header_is_false() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("phones_no_header.csv");
+        let out = dir.path().join("phones_masked.csv");
+        fs::write(&src, "13800000000\n13900000000\n").unwrap();
+
+        let report = mask_file_with_progress(
+            &src,
+            &MaskOptions {
+                output_path: out.display().to_string(),
+                delimiter: ',',
+                csv_quoted: true,
+                has_header: false,
+                rules: vec![ColumnMaskRule {
+                    column_index: 0,
+                    strategy: MaskStrategy::Phone,
+                }],
+                generate_chk: false,
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(report.total_lines, 2);
+        assert_eq!(report.masked_cells, 2);
+        let masked = fs::read_to_string(&out).unwrap();
+        assert_eq!(masked, "138****0000\n139****0000\n");
     }
 }

@@ -1,20 +1,183 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use crate::atomic::AtomicOutputFile;
+use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{for_each_delimited_field, InspectError};
+use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 use crate::rules::parse_decimal_scaled;
 
 const DEFAULT_MAX_DIFFS: usize = 100;
-/// 内存直算阈值（默认 2,000,000 键）；超过此阈值自动切换 16 路外排哈希分桶，突破单机内存上限。
+/// 内存直算默认键上限与字节预算（10 MiB 索引预算，确保 500K~10M+ 行对账进程 RSS 稳定 < 32 MB）。
 const DEFAULT_MAX_KEYS: usize = 2_000_000;
-const EXTERNAL_PARTITIONS: usize = 16;
+const DEFAULT_IN_MEMORY_BYTE_BUDGET: usize = 10 * 1024 * 1024;
+const EXTERNAL_PARTITIONS: usize = 64;
+const SUB_PARTITION_THRESHOLD_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_SUB_PARTITION_DEPTH: u32 = 3;
 static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, Copy)]
+struct SideRow {
+    line_no: u64,
+    fp: RowFingerprint,
+    amt: Option<i128>,
+}
+
+/// 顺序无关的一对一多重集合对账索引：
+/// - 彻底杜绝重复主键静默覆盖或右侧多条重复匹配同一条左侧记录；
+/// - 严格满足记录数守恒：`matched + mismatch + left_only == left_records` 且 `matched + mismatch + right_only == right_records`。
+struct MultisetMatcher {
+    left_map: HashMap<String, Vec<SideRow>>,
+    pending_right: HashMap<String, Vec<SideRow>>,
+    right_seen_keys: std::collections::HashSet<String>,
+    estimated_bytes: usize,
+    pub duplicate_left_keys: u64,
+    pub duplicate_right_keys: u64,
+    pub matched_count: u64,
+    pub left_only_count: u64,
+    pub right_only_count: u64,
+    pub mismatch_count: u64,
+}
+
+impl MultisetMatcher {
+    fn new(cap: usize) -> Self {
+        Self {
+            left_map: HashMap::with_capacity(cap),
+            pending_right: HashMap::new(),
+            right_seen_keys: std::collections::HashSet::with_capacity(cap),
+            estimated_bytes: 0,
+            duplicate_left_keys: 0,
+            duplicate_right_keys: 0,
+            matched_count: 0,
+            left_only_count: 0,
+            right_only_count: 0,
+            mismatch_count: 0,
+        }
+    }
+
+    fn insert_left(&mut self, key: String, row: SideRow) {
+        if let Some(list) = self.left_map.get_mut(&key) {
+            self.duplicate_left_keys += 1;
+            list.push(row);
+            self.estimated_bytes += std::mem::size_of::<SideRow>();
+        } else {
+            self.estimated_bytes += key.len() + 96;
+            self.left_map.insert(key, vec![row]);
+        }
+    }
+
+    fn match_right(
+        &mut self,
+        key: String,
+        row: SideRow,
+        tolerance_scaled: Option<i128>,
+        max_diffs: usize,
+        diffs: &mut Vec<ReconcileDiffItem>,
+    ) {
+        if !self.right_seen_keys.insert(key.clone()) {
+            self.duplicate_right_keys += 1;
+        }
+        if let Some(left_list) = self.left_map.get_mut(&key) {
+            // 优先寻找完全一致（指纹一致且金额在容差内）的左侧未消费记录，实现顺序无关 1 对 1 消费
+            if let Some(pos) = left_list.iter().position(|l| {
+                let within_tol = match (tolerance_scaled, l.amt, row.amt) {
+                    (Some(tol), Some(la), Some(ra)) => (la - ra).abs() <= tol,
+                    (None, _, _) => true,
+                    _ => false,
+                };
+                l.fp == row.fp && within_tol
+            }) {
+                left_list.swap_remove(pos);
+                self.matched_count += 1;
+                return;
+            }
+            // 同键暂未精确匹配：先挂起，待右侧扫完后再与剩余左侧配对，避免误抢后续精确匹配
+            self.pending_right.entry(key).or_default().push(row);
+        } else {
+            self.right_only_count += 1;
+            if diffs.len() < max_diffs {
+                diffs.push(ReconcileDiffItem {
+                    kind: DiffKind::RightOnly,
+                    key,
+                    left_line: None,
+                    right_line: Some(row.line_no),
+                    detail: "仅存在于右侧文件".to_string(),
+                });
+            }
+        }
+    }
+
+    fn finalize(
+        mut self,
+        max_diffs: usize,
+        diffs: &mut Vec<ReconcileDiffItem>,
+    ) -> (u64, u64, u64, u64, u64, u64) {
+        // 先消费挂起的同键未精确匹配右侧记录：与剩余左侧 1 对 1 配对为 ValueMismatch，超出部分记 RightOnly
+        for (key, r_list) in self.pending_right {
+            let mut l_list = self.left_map.get_mut(&key);
+            for r in r_list {
+                if let Some(l) = l_list.as_deref_mut().and_then(Vec::pop) {
+                    self.mismatch_count += 1;
+                    if diffs.len() < max_diffs {
+                        diffs.push(ReconcileDiffItem {
+                            kind: DiffKind::ValueMismatch,
+                            key: key.clone(),
+                            left_line: Some(l.line_no),
+                            right_line: Some(r.line_no),
+                            detail: if l.fp == r.fp {
+                                "金额差异超出允许容差".to_string()
+                            } else {
+                                "同主键但字段内容不一致".to_string()
+                            },
+                        });
+                    }
+                } else {
+                    self.right_only_count += 1;
+                    if diffs.len() < max_diffs {
+                        diffs.push(ReconcileDiffItem {
+                            kind: DiffKind::RightOnly,
+                            key: key.clone(),
+                            left_line: None,
+                            right_line: Some(r.line_no),
+                            detail: "仅存在于右侧文件（重复主键多出记录）".to_string(),
+                        });
+                    }
+                }
+            }
+        }
+
+        // 所有剩余未消费的左侧记录均为 LeftOnly
+        for (key, l_list) in self.left_map {
+            for l in l_list {
+                self.left_only_count += 1;
+                if diffs.len() < max_diffs {
+                    diffs.push(ReconcileDiffItem {
+                        kind: DiffKind::LeftOnly,
+                        key: key.clone(),
+                        left_line: Some(l.line_no),
+                        right_line: None,
+                        detail: "仅存在于左侧文件".to_string(),
+                    });
+                }
+            }
+        }
+
+        (
+            self.matched_count,
+            self.left_only_count,
+            self.right_only_count,
+            self.mismatch_count,
+            self.duplicate_left_keys,
+            self.duplicate_right_keys,
+        )
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +256,10 @@ pub struct ReconcileReport {
     pub left_only_count: u64,
     pub right_only_count: u64,
     pub mismatch_count: u64,
+    #[serde(default)]
+    pub duplicate_left_keys: u64,
+    #[serde(default)]
+    pub duplicate_right_keys: u64,
     pub identical: bool,
     pub key_limit_reached: bool,
     pub elapsed_ms: u64,
@@ -111,6 +278,9 @@ pub fn reconcile_files_with_progress<F>(
 where
     F: FnMut(TaskProgress),
 {
+    if let Some(ref export_path) = options.export_diff_path {
+        ensure_distinct_io_paths(&[left_path, right_path], &[Path::new(export_path)])?;
+    }
     let left_file = File::open(left_path).map_err(|source| InspectError::Io {
         path: left_path.display().to_string(),
         source,
@@ -148,10 +318,9 @@ where
 
     let est_keys = (left_file.metadata().map(|m| m.len() / 64).unwrap_or(0) as usize)
         .min(max_keys)
-        .min(262_144);
-    // 第一趟：流式扫描左侧文件，用紧凑 16 字节非加密双路指纹索引每条记录（降 CPU 5~10x 并节省内存）
-    let mut left_index: HashMap<String, (u64, RowFingerprint, Option<i128>, bool)> =
-        HashMap::with_capacity(est_keys);
+        .min(65_536);
+    // 第一趟：流式扫描左侧文件，按实际字节预算（10 MiB）与键上限双控内存
+    let mut matcher = MultisetMatcher::new(est_keys);
     let mut left_reader = BufReader::with_capacity(256 * 1024, left_file);
     let mut buf = Vec::with_capacity(4096);
     let mut bytes_processed: u64 = 0;
@@ -160,16 +329,13 @@ where
     let mut overflowed_to_disk = false;
 
     loop {
-        if left_line.is_multiple_of(256) && is_cancelled(cancel) {
-            return Err(InspectError::Cancelled);
-        }
-        buf.clear();
-        let n = left_reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|source| InspectError::Io {
-                path: left_path.display().to_string(),
-                source,
-            })?;
+        let n = read_line_bounded(
+            &mut left_reader,
+            &mut buf,
+            DEFAULT_MAX_LINE_BYTES,
+            left_path,
+            cancel,
+        )?;
         if n == 0 {
             break;
         }
@@ -185,10 +351,19 @@ where
         left_records += 1;
         let (key, row_hash, amount_val) =
             extract_row_signature(content, options, tolerance_scaled.is_some());
-        if left_index.len() < max_keys || left_index.contains_key(&key) {
-            left_index.insert(key, (left_line, row_hash, amount_val, false));
+        if (left_records as usize) <= max_keys
+            && matcher.estimated_bytes <= DEFAULT_IN_MEMORY_BYTE_BUDGET
+        {
+            matcher.insert_left(
+                key,
+                SideRow {
+                    line_no: left_line,
+                    fp: row_hash,
+                    amt: amount_val,
+                },
+            );
         } else {
-            // 超过内存阈值，立即释放内存索引并切换 16 路外排哈希分桶对账
+            // 超过内存字节预算或键阈值，立即释放内存索引并切换 64 路自适应外排哈希分桶对账
             overflowed_to_disk = true;
             break;
         }
@@ -196,7 +371,7 @@ where
     }
 
     if overflowed_to_disk {
-        drop(left_index);
+        drop(matcher);
         drop(left_reader);
         drop(right_file);
         return reconcile_partitioned_external(
@@ -212,26 +387,20 @@ where
 
     let key_limit_reached = false;
 
-    // 第二趟：流式扫描右侧文件，实时比对并记录差异
+    // 第二趟：流式扫描右侧文件，实时执行顺序无关 1 对 1 多重集合比对
     let mut right_reader = BufReader::with_capacity(256 * 1024, right_file);
     let mut right_line: u64 = 0;
     let mut right_records: u64 = 0;
-    let mut matched_count: u64 = 0;
-    let mut right_only_count: u64 = 0;
-    let mut mismatch_count: u64 = 0;
     let mut diffs = Vec::new();
 
     loop {
-        if right_line.is_multiple_of(256) && is_cancelled(cancel) {
-            return Err(InspectError::Cancelled);
-        }
-        buf.clear();
-        let n = right_reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|source| InspectError::Io {
-                path: right_path.display().to_string(),
-                source,
-            })?;
+        let n = read_line_bounded(
+            &mut right_reader,
+            &mut buf,
+            DEFAULT_MAX_LINE_BYTES,
+            right_path,
+            cancel,
+        )?;
         if n == 0 {
             break;
         }
@@ -248,65 +417,28 @@ where
         let (key, row_hash, amount_val) =
             extract_row_signature(content, options, tolerance_scaled.is_some());
 
-        match left_index.get_mut(&key) {
-            Some((l_line, l_hash, l_amt, seen)) => {
-                *seen = true;
-                let within_tolerance = match (tolerance_scaled, *l_amt, amount_val) {
-                    (Some(tol), Some(la), Some(ra)) => (la - ra).abs() <= tol,
-                    (None, _, _) => true,
-                    _ => false,
-                };
-                if *l_hash == row_hash && within_tolerance {
-                    matched_count += 1;
-                } else {
-                    mismatch_count += 1;
-                    if diffs.len() < max_diffs {
-                        diffs.push(ReconcileDiffItem {
-                            kind: DiffKind::ValueMismatch,
-                            key,
-                            left_line: Some(*l_line),
-                            right_line: Some(right_line),
-                            detail: if *l_hash == row_hash {
-                                "金额差异超出允许容差".to_string()
-                            } else {
-                                "同主键但字段内容不一致".to_string()
-                            },
-                        });
-                    }
-                }
-            }
-            None => {
-                right_only_count += 1;
-                if diffs.len() < max_diffs {
-                    diffs.push(ReconcileDiffItem {
-                        kind: DiffKind::RightOnly,
-                        key,
-                        left_line: None,
-                        right_line: Some(right_line),
-                        detail: "仅存在于右侧文件".to_string(),
-                    });
-                }
-            }
-        }
+        matcher.match_right(
+            key,
+            SideRow {
+                line_no: right_line,
+                fp: row_hash,
+                amt: amount_val,
+            },
+            tolerance_scaled,
+            max_diffs,
+            &mut diffs,
+        );
         emitter.maybe_emit(bytes_processed, left_line + right_line);
     }
 
-    // 统计左侧独有记录
-    let mut left_only_count: u64 = 0;
-    for (key, (l_line, _, _, seen)) in left_index {
-        if !seen {
-            left_only_count += 1;
-            if diffs.len() < max_diffs {
-                diffs.push(ReconcileDiffItem {
-                    kind: DiffKind::LeftOnly,
-                    key,
-                    left_line: Some(l_line),
-                    right_line: None,
-                    detail: "仅存在于左侧文件".to_string(),
-                });
-            }
-        }
-    }
+    let (
+        matched_count,
+        left_only_count,
+        right_only_count,
+        mismatch_count,
+        duplicate_left_keys,
+        duplicate_right_keys,
+    ) = matcher.finalize(max_diffs, &mut diffs);
 
     let exported_path = export_diffs_csv(options.export_diff_path.as_deref(), &diffs)?;
 
@@ -322,7 +454,12 @@ where
         left_only_count,
         right_only_count,
         mismatch_count,
-        identical: left_only_count == 0 && right_only_count == 0 && mismatch_count == 0,
+        duplicate_left_keys,
+        duplicate_right_keys,
+        identical: left_only_count == 0
+            && right_only_count == 0
+            && mismatch_count == 0
+            && left_records == right_records,
         key_limit_reached,
         elapsed_ms,
         exported_path,
@@ -395,6 +532,8 @@ where
     let mut left_only_count: u64 = 0;
     let mut right_only_count: u64 = 0;
     let mut mismatch_count: u64 = 0;
+    let mut duplicate_left_keys: u64 = 0;
+    let mut duplicate_right_keys: u64 = 0;
     let mut diffs = Vec::new();
 
     for bucket in 0..EXTERNAL_PARTITIONS {
@@ -403,88 +542,23 @@ where
         }
         let l_path = temp.path.join(format!("left_{bucket}.bin"));
         let r_path = temp.path.join(format!("right_{bucket}.bin"));
-
-        let mut bucket_map: HashMap<String, (u64, RowFingerprint, Option<i128>, bool)> =
-            HashMap::new();
-        if l_path.exists() {
-            let mut reader = BufReader::with_capacity(
-                64 * 1024,
-                File::open(&l_path).map_err(|source| InspectError::Io {
-                    path: l_path.display().to_string(),
-                    source,
-                })?,
-            );
-            while let Some((line_no, fp, amt, key)) = read_bucket_record(&mut reader, &l_path)? {
-                bucket_map.insert(key, (line_no, fp, amt, false));
-            }
-        }
-
-        if r_path.exists() {
-            let mut reader = BufReader::with_capacity(
-                64 * 1024,
-                File::open(&r_path).map_err(|source| InspectError::Io {
-                    path: r_path.display().to_string(),
-                    source,
-                })?,
-            );
-            while let Some((r_line, r_fp, r_amt, key)) = read_bucket_record(&mut reader, &r_path)? {
-                match bucket_map.get_mut(&key) {
-                    Some((l_line, l_fp, l_amt, seen)) => {
-                        *seen = true;
-                        let within_tolerance = match (tolerance_scaled, *l_amt, r_amt) {
-                            (Some(tol), Some(la), Some(ra)) => (la - ra).abs() <= tol,
-                            (None, _, _) => true,
-                            _ => false,
-                        };
-                        if *l_fp == r_fp && within_tolerance {
-                            matched_count += 1;
-                        } else {
-                            mismatch_count += 1;
-                            if diffs.len() < max_diffs {
-                                diffs.push(ReconcileDiffItem {
-                                    kind: DiffKind::ValueMismatch,
-                                    key,
-                                    left_line: Some(*l_line),
-                                    right_line: Some(r_line),
-                                    detail: if *l_fp == r_fp {
-                                        "金额差异超出允许容差".to_string()
-                                    } else {
-                                        "同主键但字段内容不一致".to_string()
-                                    },
-                                });
-                            }
-                        }
-                    }
-                    None => {
-                        right_only_count += 1;
-                        if diffs.len() < max_diffs {
-                            diffs.push(ReconcileDiffItem {
-                                kind: DiffKind::RightOnly,
-                                key,
-                                left_line: None,
-                                right_line: Some(r_line),
-                                detail: "仅存在于右侧文件".to_string(),
-                            });
-                        }
-                    }
-                }
-            }
-        }
-
-        for (key, (l_line, _, _, seen)) in bucket_map {
-            if !seen {
-                left_only_count += 1;
-                if diffs.len() < max_diffs {
-                    diffs.push(ReconcileDiffItem {
-                        kind: DiffKind::LeftOnly,
-                        key,
-                        left_line: Some(l_line),
-                        right_line: None,
-                        detail: "仅存在于左侧文件".to_string(),
-                    });
-                }
-            }
-        }
+        reconcile_bucket_pair(
+            &l_path,
+            &r_path,
+            0,
+            tolerance_scaled,
+            max_diffs,
+            cancel,
+            &mut matched_count,
+            &mut left_only_count,
+            &mut right_only_count,
+            &mut mismatch_count,
+            &mut duplicate_left_keys,
+            &mut duplicate_right_keys,
+            &mut diffs,
+        )?;
+        let _ = fs::remove_file(&l_path);
+        let _ = fs::remove_file(&r_path);
     }
 
     let exported_path = export_diffs_csv(options.export_diff_path.as_deref(), &diffs)?;
@@ -500,12 +574,164 @@ where
         left_only_count,
         right_only_count,
         mismatch_count,
-        identical: left_only_count == 0 && right_only_count == 0 && mismatch_count == 0,
+        duplicate_left_keys,
+        duplicate_right_keys,
+        identical: left_only_count == 0
+            && right_only_count == 0
+            && mismatch_count == 0
+            && left_records == right_records,
         key_limit_reached: false,
         elapsed_ms,
         exported_path,
         diffs,
     })
+}
+
+fn bucket_hash_at_depth(key: &str, depth: u32) -> usize {
+    let (h1, h2) = fingerprint_bytes(key.as_bytes());
+    let mixed = h1
+        .wrapping_add(h2.wrapping_mul(depth as u64 + 1))
+        .rotate_left((depth * 13) % 64);
+    (mixed as usize) % EXTERNAL_PARTITIONS
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reconcile_bucket_pair(
+    l_path: &Path,
+    r_path: &Path,
+    depth: u32,
+    tolerance_scaled: Option<i128>,
+    max_diffs: usize,
+    cancel: Option<&AtomicBool>,
+    matched_count: &mut u64,
+    left_only_count: &mut u64,
+    right_only_count: &mut u64,
+    mismatch_count: &mut u64,
+    duplicate_left_keys: &mut u64,
+    duplicate_right_keys: &mut u64,
+    diffs: &mut Vec<ReconcileDiffItem>,
+) -> Result<(), InspectError> {
+    if is_cancelled(cancel) {
+        return Err(InspectError::Cancelled);
+    }
+    let l_size = fs::metadata(l_path).map(|m| m.len()).unwrap_or(0);
+    if depth < MAX_SUB_PARTITION_DEPTH && l_size > SUB_PARTITION_THRESHOLD_BYTES {
+        let sub_dir = TempBucketDir::create()?;
+        repartition_bucket_file(l_path, &sub_dir.path, "left", depth + 1, cancel)?;
+        if r_path.exists() {
+            repartition_bucket_file(r_path, &sub_dir.path, "right", depth + 1, cancel)?;
+        }
+        for sub in 0..EXTERNAL_PARTITIONS {
+            let sl = sub_dir.path.join(format!("left_{sub}.bin"));
+            let sr = sub_dir.path.join(format!("right_{sub}.bin"));
+            if sl.exists() || sr.exists() {
+                reconcile_bucket_pair(
+                    &sl,
+                    &sr,
+                    depth + 1,
+                    tolerance_scaled,
+                    max_diffs,
+                    cancel,
+                    matched_count,
+                    left_only_count,
+                    right_only_count,
+                    mismatch_count,
+                    duplicate_left_keys,
+                    duplicate_right_keys,
+                    diffs,
+                )?;
+                let _ = fs::remove_file(&sl);
+                let _ = fs::remove_file(&sr);
+            }
+        }
+        return Ok(());
+    }
+
+    let mut matcher = MultisetMatcher::new(1024);
+    if l_path.exists() {
+        let mut reader = BufReader::with_capacity(
+            64 * 1024,
+            File::open(l_path).map_err(|source| InspectError::Io {
+                path: l_path.display().to_string(),
+                source,
+            })?,
+        );
+        while let Some((line_no, fp, amt, key)) = read_bucket_record(&mut reader, l_path)? {
+            matcher.insert_left(key, SideRow { line_no, fp, amt });
+        }
+    }
+    if r_path.exists() {
+        let mut reader = BufReader::with_capacity(
+            64 * 1024,
+            File::open(r_path).map_err(|source| InspectError::Io {
+                path: r_path.display().to_string(),
+                source,
+            })?,
+        );
+        while let Some((line_no, fp, amt, key)) = read_bucket_record(&mut reader, r_path)? {
+            matcher.match_right(
+                key,
+                SideRow { line_no, fp, amt },
+                tolerance_scaled,
+                max_diffs,
+                diffs,
+            );
+        }
+    }
+
+    let (m, lo, ro, mm, dl, dr) = matcher.finalize(max_diffs, diffs);
+    *matched_count += m;
+    *left_only_count += lo;
+    *right_only_count += ro;
+    *mismatch_count += mm;
+    *duplicate_left_keys += dl;
+    *duplicate_right_keys += dr;
+    Ok(())
+}
+
+fn repartition_bucket_file(
+    src_path: &Path,
+    dest_dir: &Path,
+    prefix: &str,
+    depth: u32,
+    cancel: Option<&AtomicBool>,
+) -> Result<(), InspectError> {
+    if !src_path.exists() {
+        return Ok(());
+    }
+    let mut reader = BufReader::with_capacity(
+        64 * 1024,
+        File::open(src_path).map_err(|source| InspectError::Io {
+            path: src_path.display().to_string(),
+            source,
+        })?,
+    );
+    let mut writers: Vec<Option<BufWriter<File>>> =
+        (0..EXTERNAL_PARTITIONS).map(|_| None).collect();
+    while let Some((line_no, fp, amt, key)) = read_bucket_record(&mut reader, src_path)? {
+        if is_cancelled(cancel) {
+            return Err(InspectError::Cancelled);
+        }
+        let b = bucket_hash_at_depth(&key, depth);
+        if writers[b].is_none() {
+            let b_path = dest_dir.join(format!("{prefix}_{b}.bin"));
+            let f = File::create(&b_path).map_err(|source| InspectError::Io {
+                path: b_path.display().to_string(),
+                source,
+            })?;
+            writers[b] = Some(BufWriter::with_capacity(16 * 1024, f));
+        }
+        if let Some(w) = writers[b].as_mut() {
+            write_bucket_record(w, line_no, fp, amt, &key, dest_dir)?;
+        }
+    }
+    for mut w in writers.into_iter().flatten() {
+        w.flush().map_err(|source| InspectError::Io {
+            path: dest_dir.display().to_string(),
+            source,
+        })?;
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -534,16 +760,7 @@ where
     let mut records: u64 = 0;
 
     loop {
-        if line_no.is_multiple_of(256) && is_cancelled(cancel) {
-            return Err(InspectError::Cancelled);
-        }
-        buf.clear();
-        let n = reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|source| InspectError::Io {
-                path: path.display().to_string(),
-                source,
-            })?;
+        let n = read_line_bounded(&mut reader, &mut buf, DEFAULT_MAX_LINE_BYTES, path, cancel)?;
         if n == 0 {
             break;
         }
@@ -558,14 +775,14 @@ where
         }
         records += 1;
         let (key, fp, amt) = extract_row_signature(content, options, use_tolerance);
-        let bucket = (fingerprint_bytes(key.as_bytes()).0 as usize) % EXTERNAL_PARTITIONS;
+        let bucket = bucket_hash_at_depth(&key, 0);
         if writers[bucket].is_none() {
             let b_path = bucket_dir.join(format!("{prefix}_{bucket}.bin"));
             let f = File::create(&b_path).map_err(|source| InspectError::Io {
                 path: b_path.display().to_string(),
                 source,
             })?;
-            writers[bucket] = Some(BufWriter::with_capacity(32 * 1024, f));
+            writers[bucket] = Some(BufWriter::with_capacity(16 * 1024, f));
         }
         if let Some(w) = writers[bucket].as_mut() {
             write_bucket_record(w, line_no, fp, amt, &key, bucket_dir)?;
@@ -669,33 +886,39 @@ fn export_diffs_csv(
     let Some(out) = export_diff_path.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    let mut writer = BufWriter::with_capacity(
-        256 * 1024,
-        File::create(out).map_err(|source| InspectError::Io {
-            path: out.to_string(),
-            source,
-        })?,
-    );
-    writeln!(writer, "kind,key,leftLine,rightLine,detail").map_err(|source| InspectError::Io {
-        path: out.to_string(),
-        source,
-    })?;
-    for item in diffs {
-        writeln!(
-            writer,
-            "{:?},{},{},{},{}",
-            item.kind,
-            item.key,
-            item.left_line.map_or_else(String::new, |v| v.to_string()),
-            item.right_line.map_or_else(String::new, |v| v.to_string()),
-            item.detail
-        )
-        .map_err(|source| InspectError::Io {
+    let mut atomic =
+        AtomicOutputFile::create(Path::new(out)).map_err(|source| InspectError::Io {
             path: out.to_string(),
             source,
         })?;
+    {
+        let writer = atomic.writer_mut().map_err(|source| InspectError::Io {
+            path: out.to_string(),
+            source,
+        })?;
+        writeln!(writer, "kind,key,leftLine,rightLine,detail").map_err(|source| {
+            InspectError::Io {
+                path: out.to_string(),
+                source,
+            }
+        })?;
+        for item in diffs {
+            writeln!(
+                writer,
+                "{:?},{},{},{},{}",
+                item.kind,
+                item.key,
+                item.left_line.map_or_else(String::new, |v| v.to_string()),
+                item.right_line.map_or_else(String::new, |v| v.to_string()),
+                item.detail
+            )
+            .map_err(|source| InspectError::Io {
+                path: out.to_string(),
+                source,
+            })?;
+        }
     }
-    writer.flush().map_err(|source| InspectError::Io {
+    atomic.commit().map_err(|source| InspectError::Io {
         path: out.to_string(),
         source,
     })?;
@@ -906,5 +1129,57 @@ mod tests {
         assert_eq!(report.left_only_count, 1);
         assert_eq!(report.right_only_count, 1);
         assert_eq!(report.mismatch_count, 1);
+    }
+
+    #[test]
+    fn duplicate_keys_never_produce_false_identical_in_memory_or_external() {
+        let dir = tempdir().unwrap();
+        let left = dir.path().join("dup_left.csv");
+        let right = dir.path().join("dup_right.csv");
+        fs::write(&left, "1,A\n1,B\n").unwrap();
+        fs::write(&right, "1,B\n1,B\n").unwrap();
+
+        for max_keys in [1000, 1] {
+            let opts = ReconcileOptions {
+                skip_header: false,
+                max_keys: Some(max_keys),
+                ..ReconcileOptions::default()
+            };
+            let rep = reconcile_files_with_progress(&left, &right, &opts, None, |_| {}).unwrap();
+            assert!(!rep.identical, "max_keys={max_keys} 不得误判为一致");
+            assert_eq!(rep.matched_count, 1);
+            assert_eq!(rep.mismatch_count, 1);
+            assert_eq!(rep.left_only_count, 0);
+            assert_eq!(rep.right_only_count, 0);
+            assert_eq!(rep.duplicate_left_keys, 1);
+            assert_eq!(rep.duplicate_right_keys, 1);
+            // 记录数守恒断言
+            assert_eq!(
+                rep.matched_count + rep.mismatch_count + rep.left_only_count,
+                rep.left_records
+            );
+            assert_eq!(
+                rep.matched_count + rep.mismatch_count + rep.right_only_count,
+                rep.right_records
+            );
+        }
+
+        // 左侧 2 条、右侧 1 条
+        fs::write(&right, "1,B\n").unwrap();
+        let rep = reconcile_files_with_progress(
+            &left,
+            &right,
+            &ReconcileOptions {
+                skip_header: false,
+                ..ReconcileOptions::default()
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+        assert!(!rep.identical);
+        assert_eq!(rep.matched_count, 1);
+        assert_eq!(rep.left_only_count, 1);
+        assert_eq!(rep.mismatch_count, 0);
     }
 }

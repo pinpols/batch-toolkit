@@ -289,6 +289,8 @@ export interface ReconcileReport {
   leftOnlyCount: number
   rightOnlyCount: number
   mismatchCount: number
+  duplicateLeftKeys?: number
+  duplicateRightKeys?: number
   identical: boolean
   keyLimitReached: boolean
   elapsedMs: number

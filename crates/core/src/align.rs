@@ -13,9 +13,11 @@ use std::time::Instant;
 
 use encoding_rs::GB18030;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::atomic::AtomicOutputFile;
 use crate::inspect::{split_delimited_fields, write_delimited_field, InspectError, LineIssue};
+use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 
 const IO_BUF_CAPACITY: usize = 256 * 1024;
@@ -320,6 +322,7 @@ where
             "expected_columns 必须大于 0".to_string(),
         ));
     }
+    ensure_distinct_io_paths(&[source_path], &[output_path])?;
 
     let started = Instant::now();
     let total_bytes = fs::metadata(source_path)
@@ -539,6 +542,9 @@ where
             "定长字段定义不能为空且每列宽度必须大于 0".to_string(),
         ));
     }
+    if let Some(out) = output_path {
+        ensure_distinct_io_paths(&[source_path], &[out])?;
+    }
 
     let started = Instant::now();
     let expected_line_bytes: usize = options.fields.iter().map(|f| f.width).sum();
@@ -717,6 +723,7 @@ where
             "字段宽度定义不能为空且每列宽度必须大于 0".to_string(),
         ));
     }
+    ensure_distinct_io_paths(&[source_path], &[output_path])?;
 
     let started = Instant::now();
     let total_bytes = fs::metadata(source_path)
@@ -893,23 +900,36 @@ where
     })
 }
 
-fn sanitize_group_key(key: &str) -> String {
-    let trimmed = key.trim();
+/// 将原始业务分组值转换为安全且永不碰撞的文件名片段：
+/// - 纯 ASCII 字母数字且长度 <= 40 直接使用；
+/// - 含中文、特殊字符或超长值时附加原始值的 8 位 SHA-256 摘要，彻底杜绝「北京」「上海」碰撞。
+fn build_collision_free_stem(raw_key: &str) -> String {
+    let trimmed = raw_key.trim();
     if trimmed.is_empty() {
         return "_EMPTY_".to_string();
     }
-    let mut out = String::with_capacity(trimmed.len().min(48));
-    for ch in trimmed.chars().take(48) {
+    let is_pure_ascii = trimmed.len() <= 40
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if is_pure_ascii {
+        return trimmed.to_string();
+    }
+    let mut prefix = String::with_capacity(24);
+    for ch in trimmed.chars().take(24) {
         if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
-            out.push(ch);
-        } else {
-            out.push('_');
+            prefix.push(ch);
         }
     }
-    if out.is_empty() {
-        "_EMPTY_".to_string()
+    let digest = Sha256::digest(trimmed.as_bytes());
+    let short_hash = format!(
+        "{:02x}{:02x}{:02x}{:02x}",
+        digest[0], digest[1], digest[2], digest[3]
+    );
+    if prefix.is_empty() {
+        format!("g_{short_hash}")
     } else {
-        out
+        format!("{prefix}_{short_hash}")
     }
 }
 
@@ -993,23 +1013,33 @@ where
         let raw_key = fields
             .get(options.column_index - 1)
             .map(String::as_str)
-            .unwrap_or("");
-        let safe_key = sanitize_group_key(raw_key);
+            .unwrap_or("")
+            .trim();
+        let group_key = if raw_key.is_empty() {
+            "_EMPTY_".to_string()
+        } else {
+            raw_key.to_string()
+        };
 
-        let is_new_group = !group_meta.contains_key(&safe_key);
-        let target_path = if let Some((existing_path, _)) = group_meta.get(&safe_key) {
+        let is_new_group = !group_meta.contains_key(&group_key);
+        let target_path = if let Some((existing_path, _)) = group_meta.get(&group_key) {
             existing_path.clone()
         } else {
-            let p = output_dir.join(format!("{}{}.{}", options.file_prefix, safe_key, ext));
-            group_meta.insert(safe_key.clone(), (p.clone(), 0));
+            let safe_stem = build_collision_free_stem(&group_key);
+            let p = output_dir.join(format!("{}{}.{}", options.file_prefix, safe_stem, ext));
+            ensure_distinct_io_paths(&[source_path], &[&p])?;
+            group_meta.insert(group_key.clone(), (p.clone(), 0));
             p
         };
 
-        if !writers.contains_key(&safe_key) {
+        if !writers.contains_key(&group_key) {
             if writers.len() >= max_open {
                 if let Some(evict_key) = lru.pop_front() {
                     if let Some(mut w) = writers.remove(&evict_key) {
-                        let _ = w.flush();
+                        w.flush().map_err(|source| InspectError::Io {
+                            path: output_dir.display().to_string(),
+                            source,
+                        })?;
                     }
                 }
             }
@@ -1034,11 +1064,11 @@ where
                         })?;
                 }
             }
-            writers.insert(safe_key.clone(), bw);
-            lru.push_back(safe_key.clone());
+            writers.insert(group_key.clone(), bw);
+            lru.push_back(group_key.clone());
         }
 
-        if let Some(bw) = writers.get_mut(&safe_key) {
+        if let Some(bw) = writers.get_mut(&group_key) {
             bw.write_all(content)
                 .and_then(|()| bw.write_all(b"\n"))
                 .map_err(|source| InspectError::Io {
@@ -1046,15 +1076,21 @@ where
                     source,
                 })?;
         }
-        if let Some((_, count)) = group_meta.get_mut(&safe_key) {
+        if let Some((_, count)) = group_meta.get_mut(&group_key) {
             *count += 1;
         }
 
         emitter.maybe_emit(processed_bytes, total_data_lines);
     }
 
-    for (_, mut bw) in writers {
-        let _ = bw.flush();
+    for (key, mut bw) in writers {
+        bw.flush().map_err(|source| InspectError::Io {
+            path: group_meta
+                .get(&key)
+                .map(|(p, _)| p.display().to_string())
+                .unwrap_or_else(|| output_dir.display().to_string()),
+            source,
+        })?;
     }
 
     let mut groups: Vec<ColumnSplitGroup> = group_meta
@@ -1226,5 +1262,41 @@ mod tests {
             fs::read_to_string(out_dir.join("org_BJ.csv")).unwrap(),
             "org,id\nBJ,1\nBJ,3\n"
         );
+    }
+
+    #[test]
+    fn splits_chinese_column_values_without_collision() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("cities.csv");
+        let out_dir = dir.path().join("by_city");
+        fs::write(&src, "id,city\n1,北京\n2,上海\n3,北京\n").unwrap();
+
+        let report = split_by_column_with_progress(
+            &src,
+            &out_dir,
+            &ColumnSplitOptions {
+                delimiter: ',',
+                column_index: 2,
+                csv_quoted: false,
+                has_header: true,
+                file_prefix: "part_".to_string(),
+                max_open_files: 8,
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(report.group_count, 2);
+        let bj = report.groups.iter().find(|g| g.key == "北京").unwrap();
+        let sh = report.groups.iter().find(|g| g.key == "上海").unwrap();
+        assert_ne!(bj.path, sh.path);
+        assert_eq!(bj.lines, 2);
+        assert_eq!(sh.lines, 1);
+        assert_eq!(
+            fs::read_to_string(&bj.path).unwrap(),
+            "id,city\n1,北京\n3,北京\n"
+        );
+        assert_eq!(fs::read_to_string(&sh.path).unwrap(), "id,city\n2,上海\n");
     }
 }

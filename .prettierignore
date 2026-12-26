@@ -6,3 +6,4 @@ src-tauri/gen/
 package-lock.json
 Cargo.lock
 *.min.js
+.serena/
