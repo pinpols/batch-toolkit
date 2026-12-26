@@ -46,7 +46,12 @@ import {
   takeInitialLaunchFile,
   takeInterruptedTasks,
 } from '@/lib/ipc'
-import { getDiagnosticSummary, listenMenuAction, logFrontendEvent } from '@/lib/ipcOps'
+import {
+  getDiagnosticSummary,
+  listenDeepLink,
+  listenMenuAction,
+  logFrontendEvent,
+} from '@/lib/ipcOps'
 import type {
   DeepLinkPayload,
   FileSniffResult,
@@ -103,6 +108,7 @@ const notice = ref<WorkbenchNotice | null>(null)
 let noticeTimer: number | null = null
 let unlistenDrop: (() => void) | null = null
 let unlistenMenu: (() => void) | null = null
+let unlistenDeepLink: (() => void) | null = null
 
 const detectedDelimiter = computed(() => sniff.value?.suggestedDelimiter ?? ',')
 
@@ -316,12 +322,17 @@ onMounted(async () => {
     'toggle-sidebar': () => (sidebarOpen.value = !sidebarOpen.value),
     'toggle-theme': () => setThemeMode(isDark.value ? 'light' : 'dark'),
   })
+  unlistenDeepLink = await listenDeepLink((payload) => {
+    pendingDeepLink.value = payload
+    platformOpen.value = true
+  })
 })
 
 onUnmounted(() => {
   clearNoticeTimer()
   unlistenDrop?.()
   unlistenMenu?.()
+  unlistenDeepLink?.()
 })
 </script>
 

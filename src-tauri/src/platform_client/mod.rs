@@ -1,3 +1,4 @@
+pub mod credentials;
 mod transfer;
 
 pub use transfer::convert_template_to_schema;
@@ -26,6 +27,14 @@ pub struct PlatformSessionStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PlatformTenantSummary {
+    pub tenant_id: String,
+    pub tenant_name: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlatformFileTemplateSummary {
     pub id: i64,
     pub tenant_id: String,
@@ -37,6 +46,16 @@ pub struct PlatformFileTemplateSummary {
     pub header_rows: i32,
     pub field_mappings: Option<String>,
     pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformFileTemplatePage {
+    pub items: Vec<PlatformFileTemplateSummary>,
+    pub total: u64,
+    pub page_no: u32,
+    pub page_size: u32,
+    pub has_more: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -235,13 +254,28 @@ impl PlatformClientState {
         ))
     }
 
-    pub fn list_file_templates(&self) -> Result<Vec<PlatformFileTemplateSummary>, String> {
+    pub fn list_file_templates(
+        &self,
+        keyword: Option<&str>,
+        page_no: u32,
+        page_size: u32,
+    ) -> Result<PlatformFileTemplatePage, String> {
         let (base_url, tenant_id, client) = self.snapshot_session()?;
         let url = format!("{base_url}/api/console/file-templates");
-        let mut query: Vec<(&str, &str)> = vec![("page", "1"), ("size", "100")];
-        // 系统管理员 tenantId=system 时不按 system 过滤，允许查看业务租户模板
-        if !tenant_id.is_empty() && tenant_id != "system" {
+        let safe_page = page_no.max(1);
+        let safe_size = page_size.clamp(1, 100);
+        let page_str = safe_page.to_string();
+        let size_str = safe_size.to_string();
+        let mut query: Vec<(&str, &str)> = vec![
+            ("pageNo", page_str.as_str()),
+            ("pageSize", size_str.as_str()),
+        ];
+        if !tenant_id.is_empty() {
             query.push(("tenantId", tenant_id.as_str()));
+        }
+        let kw = keyword.map(str::trim).unwrap_or_default();
+        if !kw.is_empty() {
+            query.push(("keyword", kw));
         }
         let resp = client
             .get(&url)
@@ -317,7 +351,31 @@ impl PlatformClientState {
                     .map(ToOwned::to_owned),
             });
         }
-        Ok(list)
+        let total = data
+            .get("total")
+            .and_then(Value::as_u64)
+            .unwrap_or(list.len() as u64);
+        let resp_page_no = data
+            .get("pageNo")
+            .and_then(Value::as_u64)
+            .map(|v| v as u32)
+            .unwrap_or(safe_page);
+        let resp_page_size = data
+            .get("pageSize")
+            .and_then(Value::as_u64)
+            .map(|v| v as u32)
+            .unwrap_or(safe_size);
+        let has_more = data
+            .get("hasMore")
+            .and_then(Value::as_bool)
+            .unwrap_or((u64::from(resp_page_no) * u64::from(resp_page_size)) < total);
+        Ok(PlatformFileTemplatePage {
+            items: list,
+            total,
+            page_no: resp_page_no,
+            page_size: resp_page_size,
+            has_more,
+        })
     }
 
     pub fn list_upload_targets(
@@ -326,7 +384,7 @@ impl PlatformClientState {
         let (base_url, tenant_id, client) = self.snapshot_session()?;
         let targets_url = format!("{base_url}/api/console/files/manual-upload-targets");
         let mut target_query: Vec<(&str, &str)> = Vec::new();
-        if !tenant_id.is_empty() && tenant_id != "system" {
+        if !tenant_id.is_empty() {
             target_query.push(("tenantId", tenant_id.as_str()));
         }
         let t_resp = client
@@ -352,8 +410,8 @@ impl PlatformClientState {
         }
 
         let channels_url = format!("{base_url}/api/console/file-channels");
-        let mut channel_query: Vec<(&str, &str)> = vec![("page", "1"), ("size", "100")];
-        if !tenant_id.is_empty() && tenant_id != "system" {
+        let mut channel_query: Vec<(&str, &str)> = vec![("pageNo", "1"), ("pageSize", "100")];
+        if !tenant_id.is_empty() {
             channel_query.push(("tenantId", tenant_id.as_str()));
         }
         let c_resp = client
@@ -395,6 +453,91 @@ impl PlatformClientState {
             }
         }
         Ok((targets, channels))
+    }
+
+    pub fn list_tenants(&self) -> Result<Vec<PlatformTenantSummary>, String> {
+        let (base_url, _, client) = self.snapshot_session()?;
+        let url = format!("{base_url}/api/console/tenants");
+        let resp = client
+            .get(&url)
+            .query(&[("pageNo", "1"), ("pageSize", "100")])
+            .send()
+            .map_err(|e| format!("拉取租户列表失败: {e}"))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().unwrap_or_default();
+            return Err(extract_api_error(
+                &text,
+                &format!("拉取租户列表失败（HTTP {status}）"),
+            ));
+        }
+        let body: Value = resp.json().map_err(|e| format!("解析租户响应失败: {e}"))?;
+        let data = unwrap_data(&body)?;
+        let items = data
+            .get("records")
+            .or_else(|| data.get("items"))
+            .or_else(|| data.get("content"))
+            .and_then(Value::as_array)
+            .or_else(|| data.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut list = Vec::with_capacity(items.len());
+        for item in items {
+            let tid = item
+                .get("tenantId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if tid.is_empty() {
+                continue;
+            }
+            let name = item
+                .get("tenantName")
+                .and_then(Value::as_str)
+                .unwrap_or(&tid)
+                .to_string();
+            let status = item
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("ACTIVE")
+                .to_string();
+            list.push(PlatformTenantSummary {
+                tenant_id: tid,
+                tenant_name: name,
+                status,
+            });
+        }
+        Ok(list)
+    }
+
+    pub fn switch_tenant(&self, target_tenant_id: &str) -> Result<PlatformSessionStatus, String> {
+        let next_tid = target_tenant_id.trim();
+        if next_tid.is_empty() {
+            return Err("目标租户不能为空".to_string());
+        }
+        let mut guard = self
+            .session
+            .lock()
+            .map_err(|_| "会话状态锁异常".to_string())?;
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| "当前未连接平台，无法切换租户".to_string())?;
+        let can_switch = session
+            .authorities
+            .iter()
+            .any(|r| r == "ROLE_ADMIN" || r == "ROLE_AUDITOR");
+        if !can_switch {
+            return Err("仅平台超管或平台审计角色支持跨租户切换".to_string());
+        }
+        session.tenant_id = next_tid.to_string();
+        Ok(PlatformSessionStatus {
+            connected: true,
+            base_url: Some(session.base_url.clone()),
+            username: Some(session.username.clone()),
+            tenant_id: Some(session.tenant_id.clone()),
+            authorities: session.authorities.clone(),
+        })
     }
 }
 
