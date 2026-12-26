@@ -36,7 +36,7 @@
 
 ### 3.1 架构与生态边界
 
-- **零后端耦合**：严禁引入网络请求客户端、数据库连接或在线登录依赖；OttoK 必须可在完全断网的物理隔离环境中运行。
+- **离线优先 + 可选平台联动（Offline-First）**：`crates/core` 与 `crates/cli`（`ottok`）**严禁引入任何网络请求或数据库连接依赖**，确保在完全断网的物理隔离环境中 100% 可用；桌面端 `src-tauri` 仅在用户主动开启「连接 OtterFlow 平台」后，才通过独立模块 `platform_client.rs` 按需直连 `batch-platform`（拉取 `FileTemplate` 契约、流式分片直投、下载失败错误行），未连接时 0 网络请求，会话 Cookie 仅驻留内存。
 - **单一核心源（Single Core）**：所有文件 IO、流式扫描、摘要计算、分片/合并、转码、对账、脱敏、造数算法**只能写在 `crates/core`**；`crates/cli`（`ottok`）与 `src-tauri` 只允许作为薄适配层（参数解析、进度桥接、错误转字符串）。
 - **`.chk` 协议强约束**：对齐 `batch-platform` 的 `file-sidecar-manifest-v1` / `dispatch-sidecar-manifest-v1`——强制 `SHA-256`（拒绝 `MD5` 作为完整性证据）、严禁 `fileName` 包含 `..` / `/` / `\` 路径穿越。
 
