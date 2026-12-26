@@ -34,6 +34,13 @@ import type {
   NormalizeReport,
   OttokRecipe,
   OttokSchemaContract,
+  PlatformChannelSummary,
+  PlatformErrorDownloadReport,
+  PlatformFileTemplateSummary,
+  PlatformSessionStatus,
+  PlatformUploadReport,
+  PlatformUploadRequest,
+  PlatformUploadTarget,
   ProfileOptions,
   RecipeRunReport,
   ReconcileOptions,
@@ -509,6 +516,63 @@ export async function takeInterruptedTasks(): Promise<InterruptedTask[]> {
   } catch {
     return []
   }
+}
+
+export async function getPlatformStatus(): Promise<PlatformSessionStatus> {
+  try {
+    return await invoke<PlatformSessionStatus>('cmd_platform_status')
+  } catch {
+    return { connected: false, baseUrl: null, username: null, tenantId: null, authorities: [] }
+  }
+}
+
+export async function platformLogin(
+  baseUrl: string,
+  username: string,
+  password: string,
+): Promise<PlatformSessionStatus> {
+  return invoke<PlatformSessionStatus>('cmd_platform_login', { baseUrl, username, password })
+}
+
+export async function platformLogout(): Promise<PlatformSessionStatus> {
+  return invoke<PlatformSessionStatus>('cmd_platform_logout')
+}
+
+export async function platformListTemplates(): Promise<PlatformFileTemplateSummary[]> {
+  return invoke<PlatformFileTemplateSummary[]>('cmd_platform_list_templates')
+}
+
+export async function platformTemplateToSchema(
+  template: PlatformFileTemplateSummary,
+): Promise<OttokSchemaContract> {
+  return invoke<OttokSchemaContract>('cmd_platform_template_to_schema', { template })
+}
+
+export async function platformListUploadTargets(): Promise<
+  [PlatformUploadTarget[], PlatformChannelSummary[]]
+> {
+  return invoke<[PlatformUploadTarget[], PlatformChannelSummary[]]>(
+    'cmd_platform_list_upload_targets',
+  )
+}
+
+export async function platformUploadChunked(
+  taskId: string,
+  request: PlatformUploadRequest,
+  onProgress?: ProgressHandler,
+): Promise<PlatformUploadReport> {
+  return invoke<PlatformUploadReport>('cmd_platform_upload_chunked', {
+    taskId,
+    request,
+    onProgress: makeProgressChannel(onProgress),
+  })
+}
+
+export async function platformDownloadErrors(
+  fileId: number,
+  savePath: string,
+): Promise<PlatformErrorDownloadReport> {
+  return invoke<PlatformErrorDownloadReport>('cmd_platform_download_errors', { fileId, savePath })
 }
 
 export async function syncWindowTheme(mode: 'system' | 'light' | 'dark'): Promise<void> {

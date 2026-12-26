@@ -1,5 +1,6 @@
 mod cli_installer;
 mod history;
+mod platform_client;
 mod task_guard;
 
 use std::collections::HashMap;
@@ -32,6 +33,11 @@ use cli_installer::{
     CliInstallStatus,
 };
 use history::{InterruptedTask, LocalHistoryStore, TaskHistoryRecord};
+use platform_client::{
+    convert_template_to_schema, PlatformChannelSummary, PlatformClientState,
+    PlatformErrorDownloadReport, PlatformFileTemplateSummary, PlatformSessionStatus,
+    PlatformUploadReport, PlatformUploadRequest, PlatformUploadTarget,
+};
 use task_guard::TaskRegistry;
 use tauri::ipc::Channel;
 use tauri::State;
@@ -621,6 +627,89 @@ impl InitialLaunchFile {
 }
 
 #[tauri::command]
+fn cmd_platform_status(state: State<'_, PlatformClientState>) -> PlatformSessionStatus {
+    state.status()
+}
+
+#[tauri::command]
+async fn cmd_platform_login(
+    base_url: String,
+    username: String,
+    password: String,
+    state: State<'_, PlatformClientState>,
+) -> Result<PlatformSessionStatus, String> {
+    let client = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || client.login(&base_url, &username, &password))
+        .await
+        .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_platform_logout(
+    state: State<'_, PlatformClientState>,
+) -> Result<PlatformSessionStatus, String> {
+    let client = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || client.logout())
+        .await
+        .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_platform_list_templates(
+    state: State<'_, PlatformClientState>,
+) -> Result<Vec<PlatformFileTemplateSummary>, String> {
+    let client = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || client.list_file_templates())
+        .await
+        .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+fn cmd_platform_template_to_schema(template: PlatformFileTemplateSummary) -> OttokSchemaContract {
+    convert_template_to_schema(&template)
+}
+
+#[tauri::command]
+async fn cmd_platform_list_upload_targets(
+    state: State<'_, PlatformClientState>,
+) -> Result<(Vec<PlatformUploadTarget>, Vec<PlatformChannelSummary>), String> {
+    let client = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || client.list_upload_targets())
+        .await
+        .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_platform_upload_chunked(
+    task_id: String,
+    request: PlatformUploadRequest,
+    on_progress: Channel<TaskProgress>,
+    registry: State<'_, TaskRegistry>,
+    platform: State<'_, PlatformClientState>,
+) -> Result<PlatformUploadReport, String> {
+    let client = platform.inner().clone();
+    registry
+        .run_guarded(&task_id, &[], move |cancel| {
+            client.upload_file_chunked(&request, cancel, |p| {
+                let _ = on_progress.send(p);
+            })
+        })
+        .await
+}
+
+#[tauri::command]
+async fn cmd_platform_download_errors(
+    file_id: i64,
+    save_path: String,
+    platform: State<'_, PlatformClientState>,
+) -> Result<PlatformErrorDownloadReport, String> {
+    let client = platform.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || client.download_file_errors(file_id, &save_path))
+        .await
+        .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
 fn cmd_list_task_history(
     limit: Option<usize>,
     store: State<'_, LocalHistoryStore>,
@@ -737,6 +826,7 @@ pub fn run() {
         .manage(SparseIndexCache::default())
         .manage(InitialLaunchFile::from_env_args())
         .manage(LocalHistoryStore::default())
+        .manage(PlatformClientState::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             cmd_sniff_file,
@@ -772,6 +862,14 @@ pub fn run() {
             cmd_cli_install_status,
             cmd_install_cli,
             cmd_uninstall_cli,
+            cmd_platform_status,
+            cmd_platform_login,
+            cmd_platform_logout,
+            cmd_platform_list_templates,
+            cmd_platform_template_to_schema,
+            cmd_platform_list_upload_targets,
+            cmd_platform_upload_chunked,
+            cmd_platform_download_errors,
             cmd_list_task_history,
             cmd_append_task_history,
             cmd_clear_task_history,

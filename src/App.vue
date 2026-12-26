@@ -7,6 +7,7 @@ import EmptyWorkbenchState from '@/components/EmptyWorkbenchState.vue'
 import ExplorePanel from '@/components/ExplorePanel.vue'
 import InspectPanel from '@/components/InspectPanel.vue'
 import MaskMockPanel from '@/components/MaskMockPanel.vue'
+import PlatformLinkModal from '@/components/PlatformLinkModal.vue'
 import QuickTipsModal from '@/components/QuickTipsModal.vue'
 import RecipePanel from '@/components/RecipePanel.vue'
 import ReconcilePanel from '@/components/ReconcilePanel.vue'
@@ -25,6 +26,7 @@ import { extractOutputPath, MODULE_ORDER, useWorkbenchPrefs } from '@/composable
 import {
   appendTaskHistory,
   cancelTask,
+  getPlatformStatus,
   listenFileDrop,
   pickLocalFile,
   revealInFolder,
@@ -36,6 +38,7 @@ import {
 import type {
   FileSniffResult,
   InterruptedTask,
+  PlatformSessionStatus,
   TaskProgress,
   WorkbenchModule,
 } from '@/types/toolkit'
@@ -59,8 +62,16 @@ const { activeModule, sidebarOpen, recentFiles, recordRecentFile, clearRecentFil
 // 惰性挂载 + 保活已访问面板：切页不销毁组件，后台任务可继续运行且不丢结果
 const visitedModules = ref<Set<WorkbenchModule>>(new Set([activeModule.value]))
 const paletteOpen = ref(false)
+const platformOpen = ref(false)
 const historyOpen = ref(false)
 const tipsOpen = ref(false)
+const platformStatus = ref<PlatformSessionStatus>({
+  connected: false,
+  baseUrl: null,
+  username: null,
+  tenantId: null,
+  authorities: [],
+})
 const filePath = ref('')
 const sniff = ref<FileSniffResult | null>(null)
 const isDragging = ref(false)
@@ -232,6 +243,10 @@ function handleGlobalKeydown(event: KeyboardEvent) {
     target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT'
 
   if (event.key === 'Escape') {
+    if (platformOpen.value) {
+      platformOpen.value = false
+      return
+    }
     if (historyOpen.value) {
       historyOpen.value = false
       return
@@ -277,10 +292,12 @@ onErrorCaptured((err) => {
 
 onMounted(async () => {
   window.addEventListener('keydown', handleGlobalKeydown)
-  const [initialFile, recovered] = await Promise.all([
+  const [initialFile, recovered, pStatus] = await Promise.all([
     takeInitialLaunchFile(),
     takeInterruptedTasks(),
+    getPlatformStatus(),
   ])
+  platformStatus.value = pStatus
   if (initialFile) {
     void applyFilePath(initialFile)
   }
@@ -317,16 +334,39 @@ onUnmounted(() => {
       :sniff="sniff"
       :busy="false"
       :recent-files="recentFiles"
+      :platform-connected="platformStatus.connected"
+      :platform-user-label="
+        platformStatus.username ? `${platformStatus.username}@${platformStatus.tenantId}` : ''
+      "
       @toggle-sidebar="sidebarOpen = !sidebarOpen"
       @pick-file="handlePickFile"
       @select-recent="applyFilePath"
       @clear-recent="clearRecentFiles"
       @clear-file="clearFile"
       @open-palette="paletteOpen = true"
+      @open-platform="platformOpen = true"
       @open-history="historyOpen = true"
       @open-tips="tipsOpen = true"
       @reveal-file="handleRevealPath"
       @notify="handleNotify"
+    />
+
+    <PlatformLinkModal
+      :open="platformOpen"
+      :status="platformStatus"
+      :current-file-path="filePath"
+      @close="platformOpen = false"
+      @status-change="platformStatus = $event"
+      @open-local-file="
+        (path) => {
+          void applyFilePath(path)
+          activeModule = 'explore'
+        }
+      "
+      @task-start="(id, label) => handleTaskStart('sidecar', id, label)"
+      @task-progress="(p) => handleTaskProgress('sidecar', p)"
+      @task-end="handleTaskEnd('sidecar')"
+      @notify="(k, m) => handleNotify(k, m, 'sidecar')"
     />
 
     <TaskHistoryModal

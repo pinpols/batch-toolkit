@@ -3,6 +3,8 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import {
   Check,
   ClipboardList,
+  Cloud,
+  CloudOff,
   Copy,
   ExternalLink,
   FolderOpen,
@@ -23,6 +25,8 @@ const props = defineProps<{
   sniff: FileSniffResult | null
   busy: boolean
   recentFiles: string[]
+  platformConnected?: boolean
+  platformUserLabel?: string
 }>()
 
 const emit = defineEmits<{
@@ -32,6 +36,7 @@ const emit = defineEmits<{
   clearRecent: []
   clearFile: []
   openPalette: []
+  openPlatform: []
   openHistory: []
   openTips: []
   revealFile: [path: string]
@@ -236,6 +241,26 @@ onUnmounted(() => {
             <X class="h-3 w-3" />
           </button>
         </div>
+
+        <button
+          type="button"
+          class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
+          :class="
+            platformConnected
+              ? 'border-[var(--success)]/40 bg-[var(--success)]/12 text-[var(--success)]'
+              : 'border-[var(--border)] bg-[var(--card)]/70 text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]'
+          "
+          :title="
+            platformConnected
+              ? `已连接 OtterFlow 平台 (${platformUserLabel || ''})`
+              : '纯离线模式 · 点击可选择连接 OtterFlow 平台'
+          "
+          @click="emit('openPlatform')"
+        >
+          <Cloud v-if="platformConnected" class="h-3 w-3" />
+          <CloudOff v-else class="h-3 w-3" />
+          <span>{{ platformConnected ? '已连平台' : '离线' }}</span>
+        </button>
 
         <button
           type="button"
