@@ -6,6 +6,7 @@ import FormatConvertTab from '@/components/FormatConvertTab.vue'
 import TransformAlignTab from '@/components/TransformAlignTab.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiTabs from '@/components/ui/UiTabs.vue'
 import { deriveSiblingPath, formatBytes } from '@/lib/format'
 import {
   cleanFile,
@@ -243,32 +244,18 @@ async function runMerge() {
   <div class="flex flex-col gap-4">
     <!-- 4 段胶囊子页签：一屏直达，消除长页面滚动 -->
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <div
-        class="inline-flex flex-wrap items-center gap-1 rounded-lg bg-[var(--muted)] p-0.5 text-xs"
-      >
-        <button
-          v-for="t in [
-            { id: 'clean', label: '基础清洗与转码' },
-            { id: 'split', label: '拆分与合并' },
-            { id: 'align', label: '列对齐与定长' },
-            { id: 'format', label: 'JSON 与 .bin 互转' },
-          ] as const"
-          :key="t.id"
-          type="button"
-          class="min-h-7 cursor-pointer rounded-md px-3 py-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50"
-          :class="
-            activeSubTab === t.id
-              ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-xs'
-              : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-          "
-          @click="activeSubTab = t.id"
-        >
-          {{ t.label }}
-        </button>
-      </div>
+      <UiTabs
+        v-model="activeSubTab"
+        :items="[
+          { id: 'clean', label: '基础清洗与转码' },
+          { id: 'split', label: '拆分与合并' },
+          { id: 'align', label: '列对齐与定长' },
+          { id: 'format', label: 'JSON 与 .bin 互转' },
+        ]"
+      />
     </div>
 
-    <div v-show="activeSubTab === 'clean'" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <div v-show="activeSubTab === 'clean'" class="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
       <section
         class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
       >
@@ -352,7 +339,7 @@ async function runMerge() {
       </section>
     </div>
 
-    <div v-show="activeSubTab === 'split'" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <div v-show="activeSubTab === 'split'" class="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
       <section
         class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
       >
@@ -449,7 +436,7 @@ async function runMerge() {
       </section>
     </div>
 
-    <div v-show="activeSubTab === 'clean'" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <div v-show="activeSubTab === 'clean'" class="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
       <section
         class="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
       >

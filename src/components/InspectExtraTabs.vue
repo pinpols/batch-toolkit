@@ -478,7 +478,7 @@ async function exportDirMarkdown() {
       </div>
 
       <div v-if="dirReport" class="flex flex-col gap-3">
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div class="grid grid-cols-2 gap-3 @2xl:grid-cols-4">
           <div class="ot-tile">
             <div class="text-[11px] text-[var(--muted-foreground)]">文件总数</div>
             <div class="mt-1 font-mono text-base font-semibold tabular">

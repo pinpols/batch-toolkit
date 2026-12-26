@@ -6,6 +6,7 @@ import CronToolsCard from '@/components/CronToolsCard.vue'
 import RecipeFlowPreview from '@/components/RecipeFlowPreview.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiTabs from '@/components/ui/UiTabs.vue'
 import { formatDuration } from '@/lib/format'
 import {
   createTaskId,
@@ -238,32 +239,20 @@ async function executeRecipe() {
 
 <template>
   <div class="flex flex-col gap-4">
-    <div class="inline-flex w-fit items-center gap-1 rounded-lg bg-[var(--muted)] p-0.5 text-xs">
-      <button
-        v-for="t in [
-          { id: 'recipe', label: '自动流程' },
-          { id: 'cron', label: '定时推演' },
-        ] as const"
-        :key="t.id"
-        type="button"
-        class="cursor-pointer rounded-md px-3 py-1 transition"
-        :class="
-          activeSubTab === t.id
-            ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-xs'
-            : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-        "
-        @click="activeSubTab = t.id"
-      >
-        {{ t.label }}
-      </button>
-    </div>
+    <UiTabs
+      v-model="activeSubTab"
+      :items="[
+        { id: 'recipe', label: '自动流程' },
+        { id: 'cron', label: '定时推演' },
+      ]"
+    />
 
     <CronToolsCard v-if="activeSubTab === 'cron'" />
 
     <template v-else>
-      <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+      <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5">
         <div
-          class="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]/60 pb-3"
+          class="mb-2.5 flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)]/60 pb-2.5"
         >
           <div class="min-w-0">
             <div class="flex items-center gap-2">
@@ -276,7 +265,7 @@ async function executeRecipe() {
               把转码、清理、脱敏、拆分、压缩和生成 .chk 串成一条流程，保存后可反复使用
             </p>
           </div>
-          <div class="flex flex-wrap gap-2">
+          <div class="flex flex-wrap gap-1.5">
             <UiButton size="sm" @click="importRecipeFile">
               <FolderOpen class="h-3.5 w-3.5" /> 导入流程
             </UiButton>
@@ -286,7 +275,7 @@ async function executeRecipe() {
             <UiButton
               variant="primary"
               size="sm"
-              class="w-28 shrink-0 whitespace-nowrap"
+              class="w-24 shrink-0 whitespace-nowrap"
               :disabled="busy || !filePath || steps.length === 0"
               @click="executeRecipe"
             >
@@ -295,12 +284,12 @@ async function executeRecipe() {
           </div>
         </div>
 
-        <div class="mb-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div class="mb-2.5 grid grid-cols-1 gap-2 @2xl:grid-cols-3">
           <button
             v-for="p in PRESET_CARDS"
             :key="p.id"
             type="button"
-            class="flex cursor-pointer flex-col items-start rounded-lg border px-3 py-2 text-left transition"
+            class="flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition"
             :class="
               activePreset === p.id
                 ? 'border-[var(--primary)]/50 bg-[var(--primary)]/10 text-[var(--foreground)]'
@@ -313,28 +302,26 @@ async function executeRecipe() {
           </button>
         </div>
 
-        <div class="mb-3">
-          <label class="flex flex-col gap-1 text-xs text-[var(--muted-foreground)]">
-            <span>流程名称</span>
-            <input v-model="recipeName" class="ot-input w-full" placeholder="输入流程名称" />
-          </label>
-        </div>
+        <label class="mb-2.5 flex items-center gap-2.5 text-xs text-[var(--muted-foreground)]">
+          <span class="shrink-0">流程名称</span>
+          <input v-model="recipeName" class="ot-input h-7 flex-1" placeholder="输入流程名称" />
+        </label>
 
         <RecipeFlowPreview
           v-if="steps.length > 0"
-          class="mb-3"
+          class="mb-2.5"
           :steps="steps"
           :step-labels="STEP_LABELS"
           :report="report"
         />
 
-        <div class="flex flex-col gap-2">
+        <div class="flex flex-col gap-1.5">
           <div
             v-for="(step, idx) in steps"
             :key="`${step.kind}-${idx}`"
-            class="ot-tile flex items-center justify-between gap-3"
+            class="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)]/75 bg-[var(--canvas)]/55 px-2.5 py-1.5"
           >
-            <div class="flex items-center gap-2.5 text-xs">
+            <div class="flex items-center gap-2 text-xs">
               <span
                 class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--primary)]/15 font-mono text-[11px] font-semibold text-[var(--primary)]"
               >
@@ -345,7 +332,7 @@ async function executeRecipe() {
             </div>
             <button
               type="button"
-              class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--destructive)]"
+              class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--destructive)]"
               title="移除步骤"
               @click="removeStep(idx)"
             >
@@ -355,9 +342,9 @@ async function executeRecipe() {
         </div>
 
         <div
-          class="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[var(--border)]/50 pt-3 text-xs"
+          class="mt-2.5 flex flex-wrap items-center gap-2 border-t border-[var(--border)]/50 pt-2.5 text-xs"
         >
-          <select v-model="newStepKind" class="ot-select min-w-56">
+          <select v-model="newStepKind" class="ot-select h-7 min-w-56">
             <option value="TRANSCODE">{{ STEP_LABELS.TRANSCODE }}</option>
             <option value="NORMALIZE">{{ STEP_LABELS.NORMALIZE }}</option>
             <option value="CLEAN">{{ STEP_LABELS.CLEAN }}</option>
