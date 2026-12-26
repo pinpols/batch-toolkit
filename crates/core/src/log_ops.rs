@@ -18,7 +18,7 @@ use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 
 const IO_BUF_CAPACITY: usize = 256 * 1024;
 const MAX_EVENT_SNIPPET_CHARS: usize = 1200;
-const MAX_STACK_LINES_PER_EVENT: usize = 200;
+const MAX_STACK_LINES_PER_EVENT: usize = 500;
 
 /// 日志级别枚举。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

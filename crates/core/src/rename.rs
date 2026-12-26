@@ -178,6 +178,17 @@ fn validate_safe_single_name(name: &str) -> Option<String> {
     None
 }
 
+fn conflict_key(path: &Path) -> String {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        path.to_string_lossy().to_lowercase()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        path.to_string_lossy().into_owned()
+    }
+}
+
 /// 生成批量重命名 Dry-Run 预览，完整检测批内重名冲突与已存在目标文件冲突。
 pub fn preview_batch_rename(
     dir: &Path,
@@ -220,8 +231,8 @@ pub fn preview_batch_rename(
         options.date_label.trim().to_string()
     };
 
-    let source_set: HashSet<PathBuf> = files.iter().cloned().collect();
-    let mut target_counts: HashMap<PathBuf, usize> = HashMap::new();
+    let source_set: HashSet<String> = files.iter().map(|p| conflict_key(p)).collect();
+    let mut target_counts: HashMap<String, usize> = HashMap::new();
     let mut raw_plans: Vec<(PathBuf, PathBuf, String, String, Option<String>)> =
         Vec::with_capacity(files.len());
 
@@ -280,7 +291,7 @@ pub fn preview_batch_rename(
             .map(|p| p.join(&new_name))
             .unwrap_or_else(|| PathBuf::from(&new_name));
 
-        *target_counts.entry(new_path.clone()).or_insert(0) += 1;
+        *target_counts.entry(conflict_key(&new_path)).or_insert(0) += 1;
         raw_plans.push((path.clone(), new_path, old_name, new_name, invalid_reason));
     }
 
@@ -290,11 +301,12 @@ pub fn preview_batch_rename(
 
     for (old_path, new_path, old_name, new_name, invalid_reason) in raw_plans {
         let changed = old_path != new_path;
+        let new_key = conflict_key(&new_path);
         let conflict = if let Some(reason) = invalid_reason {
             Some(reason)
-        } else if target_counts.get(&new_path).copied().unwrap_or(0) > 1 {
+        } else if target_counts.get(&new_key).copied().unwrap_or(0) > 1 {
             Some("批内存在多个文件映射到相同目标文件名".to_string())
-        } else if changed && new_path.exists() && !source_set.contains(&new_path) {
+        } else if changed && new_path.exists() && !source_set.contains(&new_key) {
             Some("目标路径已存在其他文件".to_string())
         } else {
             None
@@ -398,10 +410,16 @@ fn run_two_phase_rename(
             .parent()
             .map(|p| p.join(&tmp_name))
             .unwrap_or_else(|| PathBuf::from(&tmp_name));
-        fs::rename(from, &tmp_path).map_err(|source| InspectError::Io {
-            path: from.display().to_string(),
-            source,
-        })?;
+        if let Err(source) = fs::rename(from, &tmp_path) {
+            // 阶段 1 中途失败时，将已暂存的临时文件全部安全回滚至原路径
+            for (orig, staged_tmp, _) in staged.into_iter().rev() {
+                let _ = fs::rename(&staged_tmp, &orig);
+            }
+            return Err(InspectError::Io {
+                path: from.display().to_string(),
+                source,
+            });
+        }
         staged.push((from.clone(), tmp_path, to.clone()));
     }
 

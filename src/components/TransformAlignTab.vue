@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Columns3, Plus, Split, Trash2, Wrench } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
@@ -62,6 +62,25 @@ const splitColIndex = ref(1)
 const splitColHasHeader = ref(true)
 const splitColPrefix = ref('group_')
 const splitColReport = ref<ColumnSplitReport | null>(null)
+
+watch(
+  () => props.filePath,
+  () => {
+    alignReport.value = null
+    fixedReport.value = null
+    fixedConvertReport.value = null
+    splitColReport.value = null
+  },
+)
+
+function sanitizedFixedFields(): FixedFieldSpec[] {
+  return fixedFields.value.map((f) => ({
+    ...f,
+    name: f.name.trim() || 'col',
+    width: Math.max(1, Math.floor(f.width || 1)),
+    padChar: f.padChar && f.padChar.length > 0 ? f.padChar.charAt(0) : ' ',
+  }))
+}
 
 function addFixedField() {
   fixedFields.value.push({
@@ -126,7 +145,7 @@ async function runFixedWidth(withOutput: boolean) {
       props.filePath,
       out,
       {
-        fields: fixedFields.value,
+        fields: sanitizedFixedFields(),
         encoding: fixedEncoding.value,
         truncateOverflow: fixedTruncate.value,
         maxIssues: 30,
@@ -159,7 +178,7 @@ async function runFixedConvert() {
       out,
       {
         direction: fixedConvertDir.value,
-        fields: fixedFields.value,
+        fields: sanitizedFixedFields(),
         delimiter: props.delimiter || ',',
         encoding: fixedEncoding.value,
         csvQuoted: true,

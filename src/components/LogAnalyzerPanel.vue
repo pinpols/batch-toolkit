@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Activity, Clock, Copy, Filter, Play, Scissors, ScrollText } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
@@ -48,6 +48,18 @@ const traceIgnoreCase = ref(false)
 const traceLevels = ref<LogLevel[]>([])
 const traceMaxEvents = ref(0)
 const traceReport = ref<LogTraceExtractReport | null>(null)
+
+watch(
+  () => props.filePath,
+  () => {
+    report.value = null
+    expandedFp.value = null
+    sliceStart.value = ''
+    sliceEnd.value = ''
+    sliceReport.value = null
+    traceReport.value = null
+  },
+)
 
 const maxMinuteErrors = computed(() => {
   if (!report.value || report.value.minuteBuckets.length === 0) return 1
