@@ -333,6 +333,7 @@ pub fn run() {
             app_log::cmd_log_frontend_event,
             app_log::cmd_get_diagnostic_summary,
             app_log::cmd_check_app_update,
+            app_log::cmd_cleanup_local_data,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run OttoK");

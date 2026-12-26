@@ -99,14 +99,15 @@ fn is_dir_in_env_path(target_dir: &Path) -> bool {
             }
         }
     }
-    // 兼容刚写入 ~/.zshrc 尚未重开终端的情况
+    // 兼容刚写入 ~/.zshrc 或 ~/.bashrc 尚未重开终端的情况
     #[cfg(not(target_os = "windows"))]
     {
         if let Ok(home) = env::var("HOME") {
-            let zshrc = PathBuf::from(home).join(".zshrc");
-            if let Ok(content) = fs::read_to_string(zshrc) {
-                if content.contains(PROFILE_START_MARKER) {
-                    return true;
+            for profile in unix_shell_profiles(&home) {
+                if let Ok(content) = fs::read_to_string(profile) {
+                    if content.contains(PROFILE_START_MARKER) {
+                        return true;
+                    }
                 }
             }
         }
@@ -178,43 +179,81 @@ pub fn uninstall_cli_from_path() -> Result<CliInstallResult, String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn configure_user_path(target_dir: &Path) -> Result<bool, String> {
-    let home = env::var("HOME").map_err(|_| "无法获取用户 HOME 目录".to_string())?;
-    let profile = PathBuf::from(&home).join(".zshrc");
-    let existing = fs::read_to_string(&profile).unwrap_or_default();
-    if existing.contains(PROFILE_START_MARKER) {
-        return Ok(false);
-    }
-    let block = format!(
-        "\n{PROFILE_START_MARKER}\nexport PATH=\"{}:$PATH\"\n{PROFILE_END_MARKER}\n",
-        target_dir.display()
-    );
-    let mut updated = existing;
-    updated.push_str(&block);
-    fs::write(&profile, updated).map_err(|e| format!("更新 ~/.zshrc 失败: {e}"))?;
-    Ok(true)
+fn unix_shell_profiles(home: &str) -> Vec<PathBuf> {
+    let base = PathBuf::from(home);
+    vec![
+        base.join(".zshrc"),
+        base.join(".bashrc"),
+        base.join(".bash_profile"),
+        base.join(".profile"),
+    ]
 }
 
 #[cfg(not(target_os = "windows"))]
-fn remove_user_path(_target_dir: &Path) -> Result<bool, String> {
-    let home = env::var("HOME").map_err(|_| "无法获取用户 HOME 目录".to_string())?;
-    let profile = PathBuf::from(&home).join(".zshrc");
-    let Ok(existing) = fs::read_to_string(&profile) else {
-        return Ok(false);
-    };
-    let (Some(start), Some(end)) = (
-        existing.find(PROFILE_START_MARKER),
-        existing.find(PROFILE_END_MARKER),
-    ) else {
-        return Ok(false);
-    };
+fn strip_marker_block(existing: &str) -> Option<String> {
+    let (start, end) = (
+        existing.find(PROFILE_START_MARKER)?,
+        existing.find(PROFILE_END_MARKER)?,
+    );
+    if end < start {
+        return None;
+    }
     let end_idx = end + PROFILE_END_MARKER.len();
     let mut cleaned = String::with_capacity(existing.len());
     cleaned.push_str(existing[..start].trim_end());
     cleaned.push('\n');
     cleaned.push_str(existing[end_idx..].trim_start_matches('\n'));
-    fs::write(&profile, cleaned).map_err(|e| format!("清理 ~/.zshrc 失败: {e}"))?;
-    Ok(true)
+    Some(cleaned)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn configure_user_path(target_dir: &Path) -> Result<bool, String> {
+    let home = env::var("HOME").map_err(|_| "无法获取用户 HOME 目录".to_string())?;
+    let profiles = unix_shell_profiles(&home);
+    let mut targets: Vec<PathBuf> = profiles.iter().filter(|p| p.is_file()).cloned().collect();
+    if targets.is_empty() {
+        let default_rc = if cfg!(target_os = "macos") {
+            ".zshrc"
+        } else {
+            ".bashrc"
+        };
+        targets.push(PathBuf::from(&home).join(default_rc));
+    }
+
+    let block = format!(
+        "\n{PROFILE_START_MARKER}\nexport PATH=\"{}:$PATH\"\n{PROFILE_END_MARKER}\n",
+        target_dir.display()
+    );
+    let mut any_updated = false;
+    for profile in targets {
+        let existing = fs::read_to_string(&profile).unwrap_or_default();
+        if existing.contains(PROFILE_START_MARKER) {
+            continue;
+        }
+        let mut updated = existing;
+        updated.push_str(&block);
+        fs::write(&profile, updated)
+            .map_err(|e| format!("更新 {} 失败: {e}", profile.display()))?;
+        any_updated = true;
+    }
+    Ok(any_updated)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn remove_user_path(_target_dir: &Path) -> Result<bool, String> {
+    let home = env::var("HOME").map_err(|_| "无法获取用户 HOME 目录".to_string())?;
+    let mut any_updated = false;
+    for profile in unix_shell_profiles(&home) {
+        let Ok(existing) = fs::read_to_string(&profile) else {
+            continue;
+        };
+        if let Some(cleaned) = strip_marker_block(&existing) {
+            fs::write(&profile, cleaned)
+                .map_err(|e| format!("清理 {} 失败: {e}", profile.display()))?;
+            any_updated = true;
+        }
+    }
+    Ok(any_updated)
 }
 
 #[cfg(target_os = "windows")]

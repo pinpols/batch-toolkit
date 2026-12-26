@@ -308,3 +308,12 @@ export interface AppUpdateCheckResult {
   releaseUrl: string
   notes: string
 }
+
+export interface LocalDataCleanupReport {
+  dataDir: string
+  logDir: string
+  removedFiles: string[]
+  cliUninstalled: boolean
+  platform: string
+  message: string
+}

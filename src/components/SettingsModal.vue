@@ -20,8 +20,8 @@ import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { useTheme } from '@/composables/useTheme'
 import { getCliInstallStatus, installCli, revealInFolder, uninstallCli } from '@/lib/ipc'
-import { checkAppUpdate, getDiagnosticSummary } from '@/lib/ipcOps'
-import type { AppUpdateCheckResult, DiagnosticSummary } from '@/types/ops'
+import { checkAppUpdate, cleanupLocalData, getDiagnosticSummary } from '@/lib/ipcOps'
+import type { AppUpdateCheckResult, DiagnosticSummary, LocalDataCleanupReport } from '@/types/ops'
 import type { CliInstallStatus } from '@/types/toolkit'
 
 const props = defineProps<{
@@ -42,6 +42,11 @@ const updateResult = ref<AppUpdateCheckResult | null>(null)
 const updateError = ref<string | null>(null)
 const diagSummary = ref<DiagnosticSummary | null>(null)
 const diagCopied = ref(false)
+const cleanupConfirmOpen = ref(false)
+const cleanupAlsoCli = ref(true)
+const cleanupBusy = ref(false)
+const cleanupResult = ref<LocalDataCleanupReport | null>(null)
+const cleanupError = ref<string | null>(null)
 
 async function refreshCliStatus() {
   try {
@@ -117,11 +122,37 @@ async function handleOpenLogDir() {
   }
 }
 
+async function handleConfirmCleanup() {
+  if (cleanupBusy.value) return
+  cleanupBusy.value = true
+  cleanupError.value = null
+  cleanupResult.value = null
+  try {
+    const report = await cleanupLocalData(cleanupAlsoCli.value)
+    // 同步清理前端本地偏好（主题、最近文件、快捷键提示等），不触碰任何业务数据文件
+    try {
+      window.localStorage.clear()
+    } catch {
+      // 忽略受限存储环境
+    }
+    cleanupResult.value = report
+    cleanupConfirmOpen.value = false
+    diagSummary.value = null
+    await refreshCliStatus()
+  } catch (e) {
+    cleanupError.value = String(e)
+  } finally {
+    cleanupBusy.value = false
+  }
+}
+
 watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
       cliFeedback.value = null
+      cleanupConfirmOpen.value = false
+      cleanupError.value = null
       void refreshCliStatus()
     }
   },
@@ -298,6 +329,72 @@ watch(
               class="rounded-md bg-[var(--destructive)]/10 px-2.5 py-1.5 text-[11px] text-[var(--destructive)]"
             >
               {{ updateError }}
+            </div>
+          </div>
+
+          <!-- 4. 卸载前本地数据清理 -->
+          <div class="ot-tile flex flex-col gap-2 border-[var(--destructive)]/25">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-medium text-[var(--foreground)]"> 卸载前清理本地数据 </span>
+              <UiButton
+                v-if="!cleanupConfirmOpen"
+                variant="secondary"
+                size="sm"
+                :disabled="cleanupBusy"
+                @click="cleanupConfirmOpen = true"
+              >
+                <Trash2 class="h-3.5 w-3.5 text-[var(--destructive)]" /> 清理全部本地数据
+              </UiButton>
+            </div>
+            <p class="text-[11px] text-[var(--muted-foreground)]">
+              一键清空 OttoK
+              自有的滚动日志、任务历史、崩溃恢复点、重命名撤销日志与界面偏好（绝不触碰任何业务数据文件），便于干净卸载。
+            </p>
+            <label
+              class="inline-flex h-7 cursor-pointer items-center gap-1.5 text-[11px] text-[var(--muted-foreground)]"
+            >
+              <input v-model="cleanupAlsoCli" type="checkbox" class="accent-[var(--primary)]" />
+              <span>同时卸载 ottok 命令行并清理用户 Shell / PATH 配置</span>
+            </label>
+
+            <div
+              v-if="cleanupConfirmOpen"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--destructive)]/35 bg-[var(--destructive)]/8 px-2.5 py-2 text-[11px]"
+            >
+              <span class="text-[var(--foreground)]">
+                确认清空本机 OttoK 配置与日志？此操作不可撤销。
+              </span>
+              <div class="flex items-center gap-1.5">
+                <UiButton
+                  variant="ghost"
+                  size="sm"
+                  :disabled="cleanupBusy"
+                  @click="cleanupConfirmOpen = false"
+                >
+                  取消
+                </UiButton>
+                <UiButton
+                  variant="destructive"
+                  size="sm"
+                  :disabled="cleanupBusy"
+                  @click="handleConfirmCleanup"
+                >
+                  <Trash2 class="h-3.5 w-3.5" /> {{ cleanupBusy ? '清理中…' : '确认清理' }}
+                </UiButton>
+              </div>
+            </div>
+
+            <div
+              v-if="cleanupResult"
+              class="rounded-md bg-[var(--success)]/12 px-2.5 py-1.5 text-[11px] text-[var(--success)]"
+            >
+              {{ cleanupResult.message }}
+            </div>
+            <div
+              v-if="cleanupError"
+              class="rounded-md bg-[var(--destructive)]/10 px-2.5 py-1.5 text-[11px] text-[var(--destructive)]"
+            >
+              {{ cleanupError }}
             </div>
           </div>
         </div>
