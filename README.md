@@ -3,6 +3,7 @@
 **OttoK**（仓库 `batch-toolkit`，CLI 命令 `ottok`）是纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + Vue 3 + Vite + TypeScript + Tailwind CSS v4 + shadcn-vue**），隶属 **OtterFlow** 产品家族，与 [`batch-platform`](https://github.com/pinpols/batch-platform) / [`batch-console`](https://github.com/pinpols/batch-console) 完全解耦，通过独立 GitHub Releases 分发。
 
 [![CI Gate](https://img.shields.io/github/actions/workflow/status/pinpols/batch-toolkit/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI%20Gate)](https://github.com/pinpols/batch-toolkit/actions/workflows/ci.yml)
+[![CodeQL](https://img.shields.io/github/actions/workflow/status/pinpols/batch-toolkit/codeql.yml?branch=main&style=flat-square&logo=github&logoColor=white&label=CodeQL)](https://github.com/pinpols/batch-toolkit/actions/workflows/codeql.yml)
 [![Release](https://img.shields.io/github/actions/workflow/status/pinpols/batch-toolkit/release.yml?style=flat-square&logo=github&logoColor=white&label=Release)](https://github.com/pinpols/batch-toolkit/actions/workflows/release.yml)
 <br />
 [![License](https://img.shields.io/badge/license-Apache--2.0-3b82f6?style=flat-square)](LICENSE)
@@ -161,6 +162,6 @@ VITE_BATCH_TOOLKIT_DOWNLOAD_URL=https://github.com/pinpols/batch-toolkit/release
 
 ## 版本演进与许可
 
-版本变更记录见 [CHANGELOG.md](CHANGELOG.md)；提交变更前请参阅 [AGENTS.md](AGENTS.md)。
+参与开发前请参阅 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [AGENTS.md](AGENTS.md)；版本变更记录见 [CHANGELOG.md](CHANGELOG.md)；安全漏洞请通过 [.github/SECURITY.md](.github/SECURITY.md) 私下报告。
 
 本项目基于 [Apache-2.0](LICENSE) 协议开源，第三方声明见 [NOTICE](NOTICE)。

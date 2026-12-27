@@ -1,0 +1,5 @@
+# Default code owners for batch-toolkit (OttoK)
+* @pinpols
+/.github/ @pinpols
+/crates/ @pinpols
+/src-tauri/ @pinpols
