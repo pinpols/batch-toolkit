@@ -4,6 +4,16 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **CI 安全与治理门禁补齐**：新增 CodeQL（`javascript-typescript` + `actions`）、PR 级 `dependency-review`（拦截高危漏洞与 GPL/AGPL/SSPL 传染协议）、`cargo-audit`、`pr-title-lint`（Conventional Commits）、`changelog-check`（强制更新 `CHANGELOG.md`）与发版 SLSA Build Provenance 溯源证明。
+- **社区与契约基线**：补齐 `.github/SECURITY.md`、`.github/CODEOWNERS`、`.github/PULL_REQUEST_TEMPLATE.md`、`CONTRIBUTING.md`，以及 `crates/core/tests/sidecar_contract.rs` 跨仓 `.chk` 契约黄金测试。
+
+### Changed
+
+- **CI 权限与并发收口**：`ci.yml` 显式声明 `permissions: contents: read`、全 job `timeout-minutes` 与 PR-only `cancel-in-progress`，并关闭检出凭据持久化。
+- **自动合并与分支保护**：`main` 分支 Ruleset 升级为强制 PR + Squash + 状态检查保护，并配置仅限仓库所有者触发的自动合并与合并后自动删分支。
+
 ### Fixed
 
 - **多文件原子输出事务与路径守卫安全加固（Q15 / Q16 / Q21 / Q24）**：
