@@ -1,0 +1,40 @@
+name: Owner Auto-Merge
+
+# 仅对仓库所有者（pinpols）提交的同仓非草稿 PR 自动登记 GitHub 原生 auto-merge：
+# - 必须等待 Ruleset 要求的状态检查全绿后由 GitHub 自动 Squash 合并
+# - 合并后自动删除远端分支（配合仓库 delete_branch_on_merge=true 与 --delete-branch）
+# - 外部贡献者、Fork PR 与机器人 PR 均不会触发
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: owner-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  enable-auto-merge:
+    name: PR checks / owner auto-merge
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Enable squash auto-merge with branch deletion
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh pr merge --auto --squash --delete-branch "${PR_NUMBER}" --repo "${REPO}"
