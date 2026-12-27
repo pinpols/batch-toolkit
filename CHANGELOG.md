@@ -4,6 +4,10 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **依赖安全升级**：通过 `package.json` `overrides` 将传递依赖 `minimatch`（>=11.0.8）与 `glob`（>=14.0.6）升级至修复版本，清零 npm Dependabot #1/#3/#4 告警。
+
 ### Changed
 
 - **测试防退化红线**：在 `AGENTS.md` 明确禁止为测试假绿而破坏或削弱业务逻辑与交互设计。
