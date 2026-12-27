@@ -1,13 +1,58 @@
 # <img src="assets/app-icon.png" alt="OttoK" width="32" height="32" align="absmiddle" /> OttoK (`batch-toolkit`)
 
-**OttoK**（仓库 `batch-toolkit`，CLI 命令 `ottok`）是纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + Vue 3 + Vite + TypeScript + Tailwind CSS v4 + shadcn-vue**），隶属 **OtterFlow** 产品家族（AI / 吉祥物 **Otto**），与 `batch-platform` / `batch-console` 完全解耦，通过独立 GitHub Releases 分发。
+**OttoK**（仓库 `batch-toolkit`，CLI 命令 `ottok`）是纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + Vue 3 + Vite + TypeScript + Tailwind CSS v4 + shadcn-vue**），隶属 **OtterFlow** 产品家族，与 [`batch-platform`](https://github.com/pinpols/batch-platform) / [`batch-console`](https://github.com/pinpols/batch-console) 完全解耦，通过独立 GitHub Releases 分发。
 
-- Agent 开发指南与红线：[AGENTS.md](./AGENTS.md)
-- 产品需求规格（PRD）：[docs/PRD.md](./docs/PRD.md)
-- 业务蓝图与三阶段路线图：[docs/ROADMAP.md](./docs/ROADMAP.md)
-- Rust 编码规范：[docs/RUST_STANDARDS.md](./docs/RUST_STANDARDS.md)
-- UI 交互与设计语言规范：[docs/UI_DESIGN_STANDARDS.md](./docs/UI_DESIGN_STANDARDS.md)
-- 工程规范与集成指南：[docs/ENGINEERING.md](./docs/ENGINEERING.md)
+[![CI Gate](https://img.shields.io/github/actions/workflow/status/pinpols/batch-toolkit/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI%20Gate)](https://github.com/pinpols/batch-toolkit/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/actions/workflow/status/pinpols/batch-toolkit/release.yml?style=flat-square&logo=github&logoColor=white&label=Release)](https://github.com/pinpols/batch-toolkit/actions/workflows/release.yml)
+<br />
+[![License](https://img.shields.io/badge/license-Apache--2.0-3b82f6?style=flat-square)](LICENSE)
+![Stack](https://img.shields.io/badge/Rust-Tauri%202%20%2B%20Vue%203-f97316?style=flat-square)
+![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-555?style=flat-square)
+![Offline](https://img.shields.io/badge/runtime-100%25%20offline-2ea44f?style=flat-square)
+
+[核心能力](#核心能力) · [安装与首次打开](#安装与首次打开指南免语言运行时) · [安全与离线承诺](#安全与离线承诺) · [目录结构](#目录结构) · [本地开发](#本地开发与构建) · [文档导航](#文档导航) · [OtterFlow 平台](https://github.com/pinpols/batch-platform)
+
+---
+
+## 核心能力
+
+OttoK 将批处理运维与研发高频的大文件预检、伴随清单验签、清洗分合、脱敏对账与日志排障收敛进一个**纯 Rust 流式核心 + 桌面端 + 单文件 CLI**，支持 GB 级大文件恒定内存处理。
+
+### 1. 嗅探、巡检与数据画像
+
+| CLI 命令                                           | 能力说明                                                                       |
+| -------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `ottok sniff`                                      | 毫秒级嗅探文件头部：分隔符、定长结构、UTF-8 BOM、换行符与配对 `.chk`           |
+| `ottok inspect` / `inspect-dir`                    | 单文件或目录级流式巡检（字节数、行数、SHA-256、非法 UTF-8、列数/定长异常）     |
+| `ottok validate-rules` / `validate-schema`         | 轻量列规则、精确十进制金额/笔数核对，以及 `.ottok-schema.json` 契约校验        |
+| `ottok profile` / `jsonl-inspect` / `gzip-inspect` | 单趟列级数据画像（空值率、分布、Top-K）、JSONL 结构校验与 `.gz` 零临时文件直检 |
+| `ottok log-analyze`                                | 运维大日志单遍流式诊断：分钟级 ERROR 尖峰与多行异常栈 Top-N 聚合               |
+
+### 2. `.chk` 伴随清单与离线对账
+
+| CLI 命令                              | 能力说明                                                                    |
+| ------------------------------------- | --------------------------------------------------------------------------- |
+| `ottok chk-gen`                       | 生成对齐 `batch-platform` `file-sidecar-manifest-v1` 协议的 `.chk` 校验清单 |
+| `ottok chk-verify` / `chk-verify-dir` | 单文件或目录级批量核验数据文件与伴随 `.chk` 一致性（模拟到达组 `ALL_OF`）   |
+| `ottok reconcile`                     | 双文件流式离线对账，支持按主键列或整行哈希比对差异                          |
+
+### 3. 检索、清洗、转码、分合与造数
+
+| CLI 命令                                       | 能力说明                                                                                 |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `ottok preview` / `search`                     | 流式预览任意行范围或 `--tail` 末尾行；按关键词或指定列检索并可选导出命中行               |
+| `ottok clean` / `normalize` / `align`          | 一键坏行剥离、去 BOM 与统一换行符（LF/CRLF）、分隔符列数对齐修复                         |
+| `ottok fixed-check` / `fixed-convert`          | 定长文件 UTF-8/GBK 精确字节宽检测对齐，以及定长 ↔ 分隔符流式互转                         |
+| `ottok detect-encoding` / `transcode` / `gzip` | 字符集探测、GB18030/GBK/UTF-16/Windows-1252 → UTF-8 流式转码与 `.gz` 压缩解压            |
+| `ottok split` / `split-column` / `merge`       | 按行数/字节数/列值分组拆分（可选保留表头并自动生成 `.chk`）及按序合并                    |
+| `ottok mask` / `mock` / `run-recipe`           | 按列规则离线脱敏、仿真大文件造数（含坏行注入），以及 `.ottok-recipe.json` 多步流水线编排 |
+
+## 安全与离线承诺
+
+- **100% 纯离线、零后端依赖**：桌面端与 CLI 全程本机运行，不连接外部服务，不上传任何业务数据或文件元数据。
+- **恒定内存流式引擎**：大文件巡检、检索、清洗、转码与对账均采用流式分块读取，避免整文件加载导致内存溢出。
+- **原子写入与路径围栏**：写盘操作统一走原子落盘与路径边界校验，降低中途失败导致目标文件损坏或越界覆盖的风险。
+- **与平台协议对齐但零耦合**：原生兼容 `batch-platform` 的 `file-sidecar-manifest-v1` `.chk` 清单格式，独立构建与发版。
 
 ## 安装与首次打开指南（免语言运行时）
 
@@ -54,11 +99,12 @@ $cliDir = if (Test-Path "D:\") { "D:\OttoK\cli" } else { "C:\OttoK\cli" }
 batch-toolkit/
 ├── Cargo.toml                 # Rust Workspace（core + cli + src-tauri）
 ├── crates/
-│   ├── core/                  # 纯 Rust 流式引擎：SHA-256、行数、UTF-8 坏行、分隔符/定长校验、.chk 生成与验签、流式预览
+│   ├── core/                  # 纯 Rust 流式引擎：巡检、.chk、检索、清洗、转码、分合、对账、脱敏、造数、日志诊断
 │   └── cli/                   # 独立命令行工具 ottok（crate: batch-toolkit-cli）
-├── src/                       # 极简 Vue 3 + Vite 桌面端界面
+├── src/                       # Vue 3 + Vite + Tailwind CSS v4 + shadcn-vue 桌面端界面
 ├── src-tauri/                 # Tauri 2 原生壳（调用 batch-toolkit-core）
 └── .github/workflows/
+    ├── ci.yml                 # Rust / 前端 / 工程规范持续集成门禁
     └── release.yml            # tag (v*) 触发多平台安装包 + CLI 发布到 GitHub Releases
 ```
 
@@ -68,6 +114,7 @@ batch-toolkit/
 
 ```bash
 cargo test -p batch-toolkit-core -p batch-toolkit-cli
+cargo run -p batch-toolkit-cli -- sniff ./sample.csv
 cargo run -p batch-toolkit-cli -- inspect ./sample.csv --delimiter ,
 cargo run -p batch-toolkit-cli -- chk-gen ./sample.csv
 cargo run -p batch-toolkit-cli -- chk-verify ./sample.csv
@@ -95,12 +142,25 @@ npm run tauri build
 
 ## 前端下载入口集成（零耦合）
 
-在 `batch-console` 中配置可选环境变量即可展示下载入口，不与本仓库代码耦合：
+在 [`batch-console`](https://github.com/pinpols/batch-console) 中配置可选环境变量即可展示下载入口，不与本仓库代码耦合：
 
 ```bash
 VITE_BATCH_TOOLKIT_DOWNLOAD_URL=https://github.com/pinpols/batch-toolkit/releases/latest
 ```
 
-## 开源协议
+## 文档导航
+
+| 文档                                             | 说明                             |
+| ------------------------------------------------ | -------------------------------- |
+| [产品需求规格 (PRD)](docs/PRD.md)                | 离线工具箱定位、场景与功能规格   |
+| [业务蓝图与路线图](docs/ROADMAP.md)              | 三阶段演进规划与里程碑           |
+| [Rust 编码规范](docs/RUST_STANDARDS.md)          | 流式处理、错误处理与安全边界规范 |
+| [UI 设计与交互规范](docs/UI_DESIGN_STANDARDS.md) | 桌面端视觉语言与交互范式         |
+| [工程规范与集成指南](docs/ENGINEERING.md)        | CI 门禁、构建与零耦合集成规范    |
+| [AGENTS.md](AGENTS.md)                           | 开发约定与工程红线               |
+
+## 版本演进与许可
+
+版本变更记录见 [CHANGELOG.md](CHANGELOG.md)；提交变更前请参阅 [AGENTS.md](AGENTS.md)。
 
 本项目基于 [Apache-2.0](LICENSE) 协议开源，第三方声明见 [NOTICE](NOTICE)。
