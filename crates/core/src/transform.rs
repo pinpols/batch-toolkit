@@ -10,7 +10,7 @@ use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{count_delimited_fields, FileInspectOptions, InspectError};
 use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
-use crate::sidecar::{generate_chk_file, SidecarError};
+use crate::sidecar::{stage_chk_for_staged_file, ChkGenerateOptions, SidecarError};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -507,26 +507,20 @@ where
         });
     }
 
-    // 若需为每个分片生成 .chk，先统一校验全部「分片 + 派生 .chk」之间及与源文件无冲突，再提交事务
+    // 若需为每个分片生成 .chk，先基于暂存数据文件生成暂存 .chk，再与全部分片纳入同一 OutputTransaction 提交
     if options.generate_chk {
-        let mut all_targets: Vec<PathBuf> = Vec::with_capacity(shards.len() * 2);
-        for s in &shards {
-            all_targets.push(PathBuf::from(&s.path));
-            all_targets.push(PathBuf::from(format!("{}.chk", s.path)));
+        let mut staged_chks: Vec<StagedFile> = Vec::with_capacity(staged_files.len());
+        for (staged_shard, shard_info) in staged_files.iter().zip(shards.iter_mut()) {
+            let (staged_chk, _) =
+                stage_chk_for_staged_file(staged_shard, &ChkGenerateOptions::default(), cancel)?;
+            shard_info.chk_path = Some(staged_chk.target_path().display().to_string());
+            staged_chks.push(staged_chk);
         }
-        let target_refs: Vec<&Path> = all_targets.iter().map(PathBuf::as_path).collect();
-        ensure_distinct_io_paths(&[path], &target_refs).map_err(SidecarError::Inspect)?;
+        staged_files.extend(staged_chks);
     }
 
-    // 所有分片均已写毕且全部通过路径冲突检查后，再执行多文件原子事务提交（失败自动保留已有历史分片）
+    // 所有分片及伴随 .chk 均已暂存完毕，统一执行多文件原子事务提交（任一失败自动完整回滚历史文件）
     OutputTransaction::commit(&[path], staged_files).map_err(SidecarError::Inspect)?;
-
-    if options.generate_chk {
-        for shard in &mut shards {
-            let (p, _) = generate_chk_file(Path::new(&shard.path), None)?;
-            shard.chk_path = Some(p.display().to_string());
-        }
-    }
 
     emitter.finish(bytes_read, total_lines);
     let (elapsed_ms, _) = emitter.elapsed_and_throughput(bytes_read);
@@ -629,17 +623,24 @@ where
         }
     }
 
-    atomic_out.commit().map_err(|source| SidecarError::Io {
-        path: options.output_path.clone(),
-        source,
-    })?;
-
+    let staged_out = atomic_out
+        .finish_staged()
+        .map_err(|source| SidecarError::Io {
+            path: options.output_path.clone(),
+            source,
+        })?;
+    let mut tx_files = vec![staged_out];
     let chk_path = if options.generate_chk {
-        let (p, _) = generate_chk_file(out_path, None)?;
-        Some(p.display().to_string())
+        let (staged_chk, _) =
+            stage_chk_for_staged_file(&tx_files[0], &ChkGenerateOptions::default(), cancel)?;
+        let p = staged_chk.target_path().display().to_string();
+        tx_files.push(staged_chk);
+        Some(p)
     } else {
         None
     };
+    let input_refs: Vec<&Path> = options.input_paths.iter().map(Path::new).collect();
+    OutputTransaction::commit(&input_refs, tx_files).map_err(SidecarError::Inspect)?;
 
     emitter.finish(bytes_read, total_lines);
     let (elapsed_ms, _) = emitter.elapsed_and_throughput(bytes_read);
@@ -748,7 +749,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn split_rejects_shard_path_colliding_with_source_via_hardlink() {
         let dir = tempdir().unwrap();
@@ -778,7 +778,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn split_failure_on_second_shard_preserves_existing_first_shard() {
         let dir = tempdir().unwrap();
@@ -812,5 +811,50 @@ mod tests {
                 "HISTORICAL_SHARD_1\n"
             );
         }
+    }
+
+    #[test]
+    fn split_chk_failure_preserves_historical_shards_atomically() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("raw.csv");
+        fs::write(&src, "id,amt\n1,10\n2,20\n3,30\n").unwrap();
+
+        let shard_dir = dir.path().join("out");
+        fs::create_dir_all(&shard_dir).unwrap();
+        let existing_p1 = shard_dir.join("raw.part0001.csv");
+        fs::write(&existing_p1, "HISTORICAL_SHARD_1\n").unwrap();
+
+        // 在第 1 个分片的 .chk 路径上预先放置同名非空目录，制造 .chk 目标冲突
+        let chk_dir = shard_dir.join("raw.part0001.csv.chk");
+        fs::create_dir_all(&chk_dir).unwrap();
+        let user_file = chk_dir.join("keep.txt");
+        fs::write(&user_file, "IMPORTANT_USER_DATA").unwrap();
+
+        let err = split_file_with_progress(
+            &src,
+            &SplitOptions {
+                output_dir: shard_dir.display().to_string(),
+                max_lines: Some(2),
+                max_bytes: None,
+                preserve_header: false,
+                generate_chk: true,
+            },
+            None,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("目录"));
+        // 原历史分片与同名目录内的用户文件必须 100% 完好无损
+        assert_eq!(
+            fs::read_to_string(&existing_p1).unwrap(),
+            "HISTORICAL_SHARD_1\n"
+        );
+        assert!(chk_dir.is_dir());
+        assert_eq!(
+            fs::read_to_string(&user_file).unwrap(),
+            "IMPORTANT_USER_DATA"
+        );
+        // 第 2 个分片也不得被提前落位
+        assert!(!shard_dir.join("raw.part0002.csv").exists());
     }
 }

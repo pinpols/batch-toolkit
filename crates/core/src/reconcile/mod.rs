@@ -20,11 +20,11 @@ use partition::{export_diffs_csv, reconcile_partitioned_external};
 type RowFingerprint = (u64, u64);
 
 const DEFAULT_MAX_DIFFS: usize = 100;
-/// 内存直算默认键上限与字节预算（10 MiB 索引预算，确保 500K~10M+ 行对账进程 RSS 稳定 < 32 MB）。
+/// 内存直算默认键上限与字节预算（6 MiB 索引预算，确保 500K~10M+ 行及高基数热点主键对账进程 RSS 稳定 < 32 MB）。
 const DEFAULT_MAX_KEYS: usize = 2_000_000;
-const DEFAULT_IN_MEMORY_BYTE_BUDGET: usize = 10 * 1024 * 1024;
+const DEFAULT_IN_MEMORY_BYTE_BUDGET: usize = 6 * 1024 * 1024;
 const EXTERNAL_PARTITIONS: usize = 64;
-const SUB_PARTITION_THRESHOLD_BYTES: u64 = 4 * 1024 * 1024;
+const SUB_PARTITION_THRESHOLD_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_SUB_PARTITION_DEPTH: u32 = 3;
 static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -652,5 +652,119 @@ mod tests {
         assert_eq!(rep_b.matched_count, 2);
         assert_eq!(rep_a.mismatch_count, 0);
         assert_eq!(rep_b.mismatch_count, 0);
+    }
+
+    #[test]
+    fn duplicate_rows_emit_distinct_real_physical_line_numbers() {
+        let dir = tempdir().unwrap();
+        let left = dir.path().join("dup_l.csv");
+        let right = dir.path().join("dup_r.csv");
+        // 表头在第 1 行；三条重复记录分别位于物理行 2、3、4
+        fs::write(&left, "id,val\n1,A\n1,A\n1,A\n").unwrap();
+        fs::write(&right, "id,val\n1,A\n").unwrap();
+
+        let rep = reconcile_files_with_progress(
+            &left,
+            &right,
+            &ReconcileOptions {
+                max_diffs: Some(10),
+                ..ReconcileOptions::default()
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(rep.matched_count, 1);
+        assert_eq!(rep.left_only_count, 2);
+        assert_eq!(rep.diffs.len(), 2);
+        let lines: Vec<u64> = rep.diffs.iter().filter_map(|d| d.left_line).collect();
+        // 行 2 被右侧消费，剩余未匹配差异必须指向不同的真实物理行 3 和 4
+        assert_eq!(lines, vec![3, 4]);
+    }
+
+    #[test]
+    fn duplicate_rows_beyond_sample_cap_aggregate_instead_of_repeating_line() {
+        let dir = tempdir().unwrap();
+        let left = dir.path().join("dup70_l.csv");
+        let right = dir.path().join("dup68_r.csv");
+        let mut l_str = String::from("id,val\n");
+        let mut r_str = String::from("id,val\n");
+        for _ in 0..70 {
+            l_str.push_str("1,A\n");
+        }
+        for _ in 0..68 {
+            r_str.push_str("1,A\n");
+        }
+        fs::write(&left, l_str).unwrap();
+        fs::write(&right, r_str).unwrap();
+
+        let rep = reconcile_files_with_progress(
+            &left,
+            &right,
+            &ReconcileOptions {
+                max_diffs: Some(10),
+                ..ReconcileOptions::default()
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(rep.matched_count, 68);
+        assert_eq!(rep.left_only_count, 2);
+        // 超过 64 行采样上限后必须输出 1 条聚合差异，禁止重复输出两条相同的 leftLine=71
+        assert_eq!(rep.diffs.len(), 1);
+        assert_eq!(rep.diffs[0].left_line, Some(71));
+        assert!(
+            rep.diffs[0].detail.contains("聚合 2 条"),
+            "detail should indicate aggregation: {}",
+            rep.diffs[0].detail
+        );
+    }
+
+    #[test]
+    fn high_cardinality_hot_key_uses_value_partition_with_exact_counts() {
+        let dir = tempdir().unwrap();
+        let left = dir.path().join("hot_l.csv");
+        let right = dir.path().join("hot_r.csv");
+
+        // 构造单热点主键下 6000 条不同值记录（3000 相同 + 2000 值差异 + 1000 左多），强制走外排分桶
+        let mut l_content = String::from("id,val\n");
+        let mut r_content = String::from("id,val\n");
+        for i in 0..3000 {
+            l_content.push_str(&format!("HOT,SAME_{i:06}\n"));
+            r_content.push_str(&format!("HOT,SAME_{i:06}\n"));
+        }
+        for i in 0..2000 {
+            l_content.push_str(&format!("HOT,L_ONLY_{i:06}\n"));
+            r_content.push_str(&format!("HOT,R_ONLY_{i:06}\n"));
+        }
+        for i in 0..1000 {
+            l_content.push_str(&format!("HOT,EXTRA_L_{i:06}\n"));
+        }
+        fs::write(&left, &l_content).unwrap();
+        fs::write(&right, &r_content).unwrap();
+
+        let rep = reconcile_files_with_progress(
+            &left,
+            &right,
+            &ReconcileOptions {
+                max_keys: Some(64),
+                max_diffs: Some(20),
+                ..ReconcileOptions::default()
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(rep.matched_count, 3000);
+        assert_eq!(rep.mismatch_count, 2000);
+        assert_eq!(rep.left_only_count, 1000);
+        assert_eq!(rep.right_only_count, 0);
+        assert_eq!(rep.duplicate_left_keys, 5999);
+        assert_eq!(rep.duplicate_right_keys, 4999);
+        assert_eq!(rep.diffs.len(), 20);
     }
 }

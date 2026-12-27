@@ -12,18 +12,13 @@ import {
   resolvePlatformRoleAccess,
   usePlatformCredentials,
 } from '@/composables/usePlatformCredentials'
-import { formatBytes } from '@/lib/format'
-import {
-  createTaskId,
-  pickSavePath,
-  platformDownloadErrors,
-  platformListUploadTargets,
-  platformLogout,
-  platformTemplateToSchema,
-  platformUploadChunked,
-  writeTextFile,
-} from '@/lib/ipc'
+import { platformListUploadTargets, platformLogout } from '@/lib/ipc'
 import { platformListTemplates, platformListTenants, platformSwitchTenant } from '@/lib/ipcOps'
+import {
+  exportPlatformTemplateSchema,
+  runPlatformChunkUpload,
+  runPlatformErrorDownload,
+} from '@/lib/platformActions'
 import type {
   DeepLinkPayload,
   PlatformChannelSummary,
@@ -106,6 +101,24 @@ let searchTimer: ReturnType<typeof setTimeout> | null = null
 const targets = ref<PlatformUploadTarget[]>([])
 const channels = ref<PlatformChannelSummary[]>([])
 const loadingRemote = ref(false)
+let remoteReqSeq = 0
+
+function clearTenantScopedData() {
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
+  templates.value = []
+  templateTotal.value = 0
+  templatePageNo.value = 1
+  templateHasMore.value = false
+  targets.value = []
+  channels.value = []
+  channelCode.value = ''
+  resumeFileId.value = ''
+  errorFileId.value = ''
+  inlineFeedback.value = null
+}
 
 const channelCode = ref('')
 const resumeFileId = ref('')
@@ -150,7 +163,9 @@ async function handleVerifyMfa() {
   submitting.value = true
   try {
     const outcome = await submitMfa()
-    applyAuthenticatedOutcome(outcome.session, outcome.mustChangePassword)
+    if (outcome) {
+      applyAuthenticatedOutcome(outcome.session, outcome.mustChangePassword)
+    }
   } catch (e) {
     inlineFeedback.value = { kind: 'error', text: e instanceof Error ? e.message : String(e) }
   } finally {
@@ -160,17 +175,13 @@ async function handleVerifyMfa() {
 
 async function handleLogout() {
   inlineFeedback.value = null
+  remoteReqSeq += 1
   submitting.value = true
   try {
     const next = await platformLogout()
     tenants.value = []
-    templates.value = []
-    templateTotal.value = 0
-    templatePageNo.value = 1
-    templateHasMore.value = false
+    clearTenantScopedData()
     templateKeyword.value = ''
-    targets.value = []
-    channels.value = []
     emit('statusChange', next)
     emit('notify', 'info', '已断开平台连接，恢复纯离线模式')
     void hydrateSavedPassword()
@@ -187,8 +198,9 @@ async function handleSwitchTenant(targetTenantId: string) {
   inlineFeedback.value = null
   try {
     const next = await platformSwitchTenant(targetTenantId)
-    channelCode.value = ''
-    templatePageNo.value = 1
+    // 切换租户后立即清空旧租户缓存数据，避免刷新失败或异步乱序时残留展示旧租户内容
+    remoteReqSeq += 1
+    clearTenantScopedData()
     templateKeyword.value = ''
     emit('statusChange', next)
     await refreshRemoteData(next, false)
@@ -201,20 +213,35 @@ async function handleSwitchTenant(targetTenantId: string) {
 
 async function fetchTemplatePage(pageNo = 1) {
   if (!props.status.connected || !canViewTemplates.value) return
+  const reqSeq = ++remoteReqSeq
+  const expectedTenant = props.status.tenantId ?? null
+  const expectedUser = props.status.username ?? null
   loadingRemote.value = true
   if (inlineFeedback.value?.kind === 'error') {
     inlineFeedback.value = null
   }
   try {
     const page = await platformListTemplates(templateKeyword.value, pageNo, TEMPLATE_PAGE_SIZE)
+    if (
+      reqSeq !== remoteReqSeq ||
+      !props.status.connected ||
+      (props.status.tenantId ?? null) !== expectedTenant ||
+      (props.status.username ?? null) !== expectedUser
+    ) {
+      return
+    }
     templates.value = page.items
     templateTotal.value = page.total
     templatePageNo.value = page.pageNo
     templateHasMore.value = page.hasMore
   } catch (e) {
-    inlineFeedback.value = { kind: 'error', text: String(e) }
+    if (reqSeq === remoteReqSeq) {
+      inlineFeedback.value = { kind: 'error', text: String(e) }
+    }
   } finally {
-    loadingRemote.value = false
+    if (reqSeq === remoteReqSeq) {
+      loadingRemote.value = false
+    }
   }
 }
 
@@ -238,6 +265,7 @@ onBeforeUnmount(() => {
 async function refreshRemoteData(overrideStatus?: PlatformSessionStatus, loadTenants = true) {
   let current = overrideStatus ?? props.status
   if (!current.connected) return
+  const reqSeq = ++remoteReqSeq
   const auths = new Set(current.authorities ?? [])
   const allowSwitch = auths.has('ROLE_ADMIN') || auths.has('ROLE_AUDITOR')
   loadingRemote.value = true
@@ -247,6 +275,7 @@ async function refreshRemoteData(overrideStatus?: PlatformSessionStatus, loadTen
   try {
     if (allowSwitch && loadTenants) {
       const tenantList = await platformListTenants()
+      if (reqSeq !== remoteReqSeq) return
       tenants.value = tenantList
       // 平台超管/审计首次登录后自动切到第一个启用中的业务租户，避免停留在空 system 作用域
       if (!current.tenantId || current.tenantId === 'system') {
@@ -255,6 +284,7 @@ async function refreshRemoteData(overrideStatus?: PlatformSessionStatus, loadTen
           tenantList.find((t) => t.tenantId !== 'system')
         if (firstBiz) {
           current = await platformSwitchTenant(firstBiz.tenantId)
+          if (reqSeq !== remoteReqSeq) return
           emit('statusChange', current)
         }
       }
@@ -277,6 +307,7 @@ async function refreshRemoteData(overrideStatus?: PlatformSessionStatus, loadTen
         ? platformListUploadTargets()
         : Promise.resolve([[], []] as [PlatformUploadTarget[], PlatformChannelSummary[]]),
     ])
+    if (reqSeq !== remoteReqSeq) return
     templates.value = tplPage.items
     templateTotal.value = tplPage.total
     templatePageNo.value = tplPage.pageNo
@@ -287,20 +318,21 @@ async function refreshRemoteData(overrideStatus?: PlatformSessionStatus, loadTen
       channelCode.value = uploadMeta[1][0].channelCode
     }
   } catch (e) {
-    inlineFeedback.value = { kind: 'error', text: String(e) }
+    if (reqSeq === remoteReqSeq) {
+      inlineFeedback.value = { kind: 'error', text: String(e) }
+    }
   } finally {
-    loadingRemote.value = false
+    if (reqSeq === remoteReqSeq) {
+      loadingRemote.value = false
+    }
   }
 }
 
 async function handleExportTemplateSchema(tpl: PlatformFileTemplateSummary) {
   inlineFeedback.value = null
   try {
-    const schema = await platformTemplateToSchema(tpl)
-    const savePath = await pickSavePath(`${tpl.templateCode.toLowerCase()}.ottok-schema.json`)
-    if (!savePath) return
-    await writeTextFile(savePath, JSON.stringify(schema, null, 2))
-    inlineFeedback.value = { kind: 'info', text: `已保存平台契约模板：${savePath}` }
+    const msg = await exportPlatformTemplateSchema(tpl)
+    if (msg) inlineFeedback.value = { kind: 'info', text: msg }
   } catch (e) {
     inlineFeedback.value = { kind: 'error', text: String(e) }
   }
@@ -308,62 +340,35 @@ async function handleExportTemplateSchema(tpl: PlatformFileTemplateSummary) {
 
 async function handleStartChunkUpload() {
   inlineFeedback.value = null
-  if (!props.currentFilePath) {
-    inlineFeedback.value = { kind: 'error', text: '请先在工作台打开要上传的本地文件' }
-    return
-  }
-  if (!channelCode.value.trim()) {
-    inlineFeedback.value = { kind: 'error', text: '请选择或填写平台通道编码（channelCode）' }
-    return
-  }
-  const resumeId = resumeFileId.value.trim() ? Number(resumeFileId.value.trim()) : null
-  if (resumeId !== null && (!Number.isInteger(resumeId) || resumeId <= 0)) {
-    inlineFeedback.value = { kind: 'error', text: '续传 fileId 必须为正整数' }
-    return
-  }
-  const taskId = createTaskId('platform-upload')
-  emit('taskStart', taskId, `平台分片直投（${channelCode.value.trim()}）`)
-  emit('close')
-  try {
-    const report = await platformUploadChunked(
-      taskId,
-      {
-        filePath: props.currentFilePath,
-        channelCode: channelCode.value.trim(),
-        confirmArrival: confirmArrival.value,
-        resumeFileId: resumeId,
-      },
-      (p) => emit('taskProgress', p),
-    )
-    emit(
-      'notify',
-      'info',
-      `直投完成（fileId=${report.fileId}，共 ${report.totalChunks} 片，续传跳过 ${report.skippedChunks} 片，${formatBytes(report.totalBytes)}）`,
-    )
-  } catch (e) {
-    emit('notify', 'error', String(e))
-  } finally {
-    emit('taskEnd')
+  const validationError = await runPlatformChunkUpload({
+    currentFilePath: props.currentFilePath,
+    channelCode: channelCode.value,
+    resumeFileId: resumeFileId.value,
+    confirmArrival: confirmArrival.value,
+    onStart: (taskId, label) => {
+      emit('taskStart', taskId, label)
+      emit('close')
+    },
+    onProgress: (p) => emit('taskProgress', p),
+    onNotify: (kind, message) => emit('notify', kind, message),
+    onEnd: () => emit('taskEnd'),
+  })
+  if (validationError) {
+    inlineFeedback.value = { kind: 'error', text: validationError }
   }
 }
 
 async function handleDownloadErrors() {
   inlineFeedback.value = null
-  const id = Number(errorFileId.value.trim())
-  if (!Number.isInteger(id) || id <= 0) {
-    inlineFeedback.value = { kind: 'error', text: '请输入有效的平台文件 ID（正整数）' }
-    return
-  }
-  const savePath = await pickSavePath(`file-${id}-errors.csv`)
-  if (!savePath) return
   submitting.value = true
   try {
-    const res = await platformDownloadErrors(id, savePath)
-    emit('notify', 'info', `已拉取错误行（${formatBytes(res.bytesWritten)}）：${res.savedPath}`)
+    const res = await runPlatformErrorDownload(errorFileId.value)
+    if (!res) return
+    emit('notify', 'info', res.message)
     emit('openLocalFile', res.savedPath)
     emit('close')
   } catch (e) {
-    inlineFeedback.value = { kind: 'error', text: String(e) }
+    inlineFeedback.value = { kind: 'error', text: e instanceof Error ? e.message : String(e) }
   } finally {
     submitting.value = false
   }
@@ -373,7 +378,12 @@ watch(
   () => props.deepLink,
   (link) => {
     if (!link) return
-    if (link.server) baseUrl.value = link.server
+    if (link.server && link.server.trim() !== baseUrl.value.trim()) {
+      baseUrl.value = link.server.trim()
+      if (props.open && !props.status.connected) {
+        void hydrateSavedPassword()
+      }
+    }
     if (link.channelCode) channelCode.value = link.channelCode
     if (link.fileId) errorFileId.value = String(link.fileId)
     if (link.action === 'upload') activeTab.value = 'upload'

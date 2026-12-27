@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
 import { platformLogin } from '@/lib/ipc'
 import {
@@ -93,6 +93,8 @@ export function usePlatformCredentials() {
   const mfaCode = ref('')
   const trustDevice = ref(true)
   const pendingSecrets = ref<{ url: string; user: string; pwd: string } | null>(null)
+  let hydrateSeq = 0
+  let authEpoch = 0
 
   function persistRememberChoice() {
     saveStorage(REMEMBER_STORAGE_KEY, rememberPassword.value ? 'true' : 'false')
@@ -105,21 +107,57 @@ export function usePlatformCredentials() {
     pendingSecrets.value = null
   }
 
+  // 平台地址或账号发生变更时，立即清除旧密码、已保存标记与 MFA 临时态，并使在途异步回填与登录/MFA 请求全部失效
+  watch(
+    () => [baseUrl.value.trim(), username.value.trim()] as const,
+    ([nextUrl, nextUser], [prevUrl, prevUser]) => {
+      if (nextUrl === prevUrl && nextUser === prevUser) return
+      hydrateSeq += 1
+      authEpoch += 1
+      password.value = ''
+      hasSavedPassword.value = false
+      resetMfaState()
+    },
+  )
+
+  // 取消勾选“记住密码”时立即作废在途钥匙串回填请求，防止旧异步结果反手写回输入框
+  watch(rememberPassword, (enabled) => {
+    if (!enabled) {
+      hydrateSeq += 1
+      hasSavedPassword.value = false
+    }
+  })
+
   async function cancelMfa() {
+    authEpoch += 1
     resetMfaState()
     await platformCancelMfa()
   }
 
   async function hydrateSavedPassword() {
-    if (!rememberPassword.value || !baseUrl.value.trim() || !username.value.trim()) {
+    const reqSeq = ++hydrateSeq
+    const reqUrl = baseUrl.value.trim()
+    const reqUser = username.value.trim()
+    if (!rememberPassword.value || !reqUrl || !reqUser) {
+      password.value = ''
       hasSavedPassword.value = false
       return
     }
-    const saved = await platformLoadSavedPassword(baseUrl.value.trim(), username.value.trim())
+    const saved = await platformLoadSavedPassword(reqUrl, reqUser)
+    // 忽略过期/乱序响应：仅当序号、记住密码开关与当前地址/账号完全一致时才回填
+    if (
+      reqSeq !== hydrateSeq ||
+      !rememberPassword.value ||
+      baseUrl.value.trim() !== reqUrl ||
+      username.value.trim() !== reqUser
+    ) {
+      return
+    }
     if (saved) {
       password.value = saved
       hasSavedPassword.value = true
     } else {
+      password.value = ''
       hasSavedPassword.value = false
     }
   }
@@ -154,7 +192,12 @@ export function usePlatformCredentials() {
     if (!url || !user || !pwd) {
       throw new Error('请完整填写平台地址、账号与密码')
     }
+    const reqEpoch = ++authEpoch
     const res: PlatformLoginResult = await platformLogin(url, user, pwd)
+    // 登录期间若用户已切换平台地址或账号，直接丢弃过期响应，禁止污染 MFA 或会话状态
+    if (reqEpoch !== authEpoch || baseUrl.value.trim() !== url || username.value.trim() !== user) {
+      return null
+    }
     if (res.authStatus === 'MFA_REQUIRED' && res.challengeId) {
       mfaChallengeId.value = res.challengeId
       mfaUsername.value = res.username || user
@@ -171,15 +214,20 @@ export function usePlatformCredentials() {
     return { session: res.session, mustChangePassword: res.mustChangePassword }
   }
 
-  async function submitMfa(): Promise<LoginOutcome> {
-    if (!mfaChallengeId.value) {
+  async function submitMfa(): Promise<LoginOutcome | null> {
+    const challengeId = mfaChallengeId.value
+    if (!challengeId) {
       throw new Error('二步验证会话已失效，请重新登录')
     }
     const code = mfaCode.value.trim()
     if (code.length < 6 || code.length > 32) {
       throw new Error('请输入 6 位动态验证码或一次性恢复码')
     }
-    const res = await platformVerifyMfa(mfaChallengeId.value, code, trustDevice.value)
+    const reqEpoch = ++authEpoch
+    const res = await platformVerifyMfa(challengeId, code, trustDevice.value)
+    if (reqEpoch !== authEpoch || mfaChallengeId.value !== challengeId) {
+      return null
+    }
     if (!res.session) {
       throw new Error('二步验证通过但未获取到会话信息，请重试')
     }

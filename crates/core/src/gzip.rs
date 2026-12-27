@@ -9,12 +9,12 @@ use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::atomic::AtomicOutputFile;
+use crate::atomic::{AtomicOutputFile, OutputTransaction};
 use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{split_delimited_fields, InspectError, LineIssue};
 use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
-use crate::sidecar::{generate_chk_file_with_progress, ChkGenerateOptions};
+use crate::sidecar::{stage_chk_for_staged_file, ChkGenerateOptions};
 
 const IO_BUF_SIZE: usize = 256 * 1024;
 
@@ -265,29 +265,30 @@ where
         emitter.maybe_emit(read_total, 0);
     }
     let _ = encoder.finish().map_err(|e| map_io(output_path, e))?;
-    atomic_out.commit().map_err(|e| map_io(output_path, e))?;
-    let (elapsed_ms, _) = emitter.elapsed_and_throughput(input_bytes);
-    emitter.finish(input_bytes, 0);
-
-    let output_bytes = std::fs::metadata(output_path)
+    let staged_out = atomic_out
+        .finish_staged()
+        .map_err(|e| map_io(output_path, e))?;
+    let output_bytes = std::fs::metadata(staged_out.tmp_path())
         .map_err(|e| map_io(output_path, e))?
         .len();
-    let output_sha256 = sha256_file(output_path)?;
+    let output_sha256 = sha256_file(staged_out.tmp_path())?;
+    let mut tx_files = vec![staged_out];
     let chk_path = if gen_chk {
-        let (p, _) = generate_chk_file_with_progress(
-            output_path,
-            &ChkGenerateOptions::default(),
-            cancel,
-            |_| {},
-        )
-        .map_err(|e| InspectError::Io {
-            path: output_path.display().to_string(),
-            source: std::io::Error::other(e.to_string()),
-        })?;
-        Some(p.to_string_lossy().to_string())
+        let (staged_chk, _) =
+            stage_chk_for_staged_file(&tx_files[0], &ChkGenerateOptions::default(), cancel)
+                .map_err(|e| InspectError::Io {
+                    path: output_path.display().to_string(),
+                    source: std::io::Error::other(e.to_string()),
+                })?;
+        let p = staged_chk.target_path().to_string_lossy().to_string();
+        tx_files.push(staged_chk);
+        Some(p)
     } else {
         None
     };
+    OutputTransaction::commit(&[input_path], tx_files)?;
+    let (elapsed_ms, _) = emitter.elapsed_and_throughput(input_bytes);
+    emitter.finish(input_bytes, 0);
 
     Ok(GzipTransformReport {
         input_path: input_path.to_string_lossy().to_string(),
@@ -349,26 +350,27 @@ where
         output_bytes += n as u64;
         emitter.maybe_emit(output_bytes.min(input_bytes), 0);
     }
-    atomic_out.commit().map_err(|e| map_io(output_path, e))?;
-    let (elapsed_ms, _) = emitter.elapsed_and_throughput(input_bytes);
-    emitter.finish(input_bytes, 0);
-
+    let staged_out = atomic_out
+        .finish_staged()
+        .map_err(|e| map_io(output_path, e))?;
     let output_sha256 = format!("{:x}", hasher.finalize());
+    let mut tx_files = vec![staged_out];
     let chk_path = if gen_chk {
-        let (p, _) = generate_chk_file_with_progress(
-            output_path,
-            &ChkGenerateOptions::default(),
-            cancel,
-            |_| {},
-        )
-        .map_err(|e| InspectError::Io {
-            path: output_path.display().to_string(),
-            source: std::io::Error::other(e.to_string()),
-        })?;
-        Some(p.to_string_lossy().to_string())
+        let (staged_chk, _) =
+            stage_chk_for_staged_file(&tx_files[0], &ChkGenerateOptions::default(), cancel)
+                .map_err(|e| InspectError::Io {
+                    path: output_path.display().to_string(),
+                    source: std::io::Error::other(e.to_string()),
+                })?;
+        let p = staged_chk.target_path().to_string_lossy().to_string();
+        tx_files.push(staged_chk);
+        Some(p)
     } else {
         None
     };
+    OutputTransaction::commit(&[input_path], tx_files)?;
+    let (elapsed_ms, _) = emitter.elapsed_and_throughput(input_bytes);
+    emitter.finish(input_bytes, 0);
 
     Ok(GzipTransformReport {
         input_path: input_path.to_string_lossy().to_string(),

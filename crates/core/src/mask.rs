@@ -6,12 +6,12 @@ use std::sync::atomic::AtomicBool;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::atomic::AtomicOutputFile;
+use crate::atomic::{AtomicOutputFile, OutputTransaction};
 use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
 use crate::inspect::{for_each_delimited_field, write_delimited_field, InspectError};
 use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
-use crate::sidecar::{generate_chk_file, SidecarError};
+use crate::sidecar::{stage_chk_for_staged_file, ChkGenerateOptions, SidecarError};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -170,17 +170,23 @@ where
         emitter.maybe_emit(bytes_read, total_lines);
     }
 
-    atomic_out.commit().map_err(|source| SidecarError::Io {
-        path: options.output_path.clone(),
-        source,
-    })?;
-
+    let staged_out = atomic_out
+        .finish_staged()
+        .map_err(|source| SidecarError::Io {
+            path: options.output_path.clone(),
+            source,
+        })?;
+    let mut tx_files = vec![staged_out];
     let chk_path = if options.generate_chk {
-        let (p, _) = generate_chk_file(out_path, None)?;
-        Some(p.display().to_string())
+        let (staged_chk, _) =
+            stage_chk_for_staged_file(&tx_files[0], &ChkGenerateOptions::default(), cancel)?;
+        let p = staged_chk.target_path().display().to_string();
+        tx_files.push(staged_chk);
+        Some(p)
     } else {
         None
     };
+    OutputTransaction::commit(&[path], tx_files).map_err(SidecarError::Inspect)?;
 
     emitter.finish(bytes_read, total_lines);
     let (elapsed_ms, _) = emitter.elapsed_and_throughput(bytes_read);

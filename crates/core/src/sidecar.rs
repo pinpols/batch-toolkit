@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::atomic::AtomicOutputFile;
+use crate::atomic::{AtomicOutputFile, StagedFile};
 use crate::inspect::{inspect_file_with_progress, FileInspectOptions, InspectError};
 use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, TaskProgress};
@@ -253,6 +253,89 @@ where
         source,
     })?;
     Ok((target, manifest))
+}
+
+/// 基于尚未提交的暂存数据文件计算 SHA-256 与行数，并生成待事务统一提交的暂存 `.chk` 文件。
+/// 清单内 `fileName` 使用最终目标文件名（而非临时文件名），与数据文件同属一个 `OutputTransaction`。
+pub fn stage_chk_for_staged_file(
+    staged_data: &StagedFile,
+    options: &ChkGenerateOptions,
+    cancel: Option<&AtomicBool>,
+) -> Result<(StagedFile, ChkManifest), SidecarError> {
+    let final_data_path = staged_data.target_path();
+    let chk_target = options
+        .output_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default_chk_path(final_data_path));
+
+    ensure_distinct_io_paths(&[final_data_path], &[&chk_target])?;
+
+    let final_file_name = final_data_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| {
+            SidecarError::InvalidFormat(format!(
+                "无法解析目标文件名: {}",
+                final_data_path.display()
+            ))
+        })?
+        .to_string();
+    validate_safe_file_name(&final_file_name)?;
+
+    let (report, _) = inspect_file_with_progress(
+        staged_data.tmp_path(),
+        &FileInspectOptions::default(),
+        cancel,
+        |_| {},
+    )?;
+
+    let schema_version = options
+        .schema_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(SCHEMA_VERSION_INBOUND)
+        .to_string();
+
+    let manifest = ChkManifest {
+        schema_version,
+        file_name: final_file_name,
+        size_bytes: report.byte_size,
+        checksum_type: CHECKSUM_TYPE_SHA256.to_string(),
+        checksum_value: report.sha256,
+        checksum_scope: CHECKSUM_SCOPE_RAW_OBJECT.to_string(),
+        biz_date: clean_opt(&options.biz_date),
+        batch_no: clean_opt(&options.batch_no),
+        record_count: options.record_count.or(Some(report.line_count)),
+        tenant_id: clean_opt(&options.tenant_id),
+        file_group_code: clean_opt(&options.file_group_code),
+        generated_at: clean_opt(&options.generated_at).or_else(|| Some(current_utc_iso8601())),
+    };
+
+    let json = serde_json::to_string_pretty(&manifest)
+        .map_err(|e| SidecarError::InvalidFormat(e.to_string()))?;
+    let mut atomic = AtomicOutputFile::create(&chk_target).map_err(|source| SidecarError::Io {
+        path: chk_target.display().to_string(),
+        source,
+    })?;
+    let writer = atomic.writer_mut().map_err(|source| SidecarError::Io {
+        path: chk_target.display().to_string(),
+        source,
+    })?;
+    writer
+        .write_all(format!("{json}\n").as_bytes())
+        .map_err(|source| SidecarError::Io {
+            path: chk_target.display().to_string(),
+            source,
+        })?;
+    let staged_chk = atomic.finish_staged().map_err(|source| SidecarError::Io {
+        path: chk_target.display().to_string(),
+        source,
+    })?;
+    Ok((staged_chk, manifest))
 }
 
 /// 核验数据文件与其 `.chk` 伴随文件是否完全一致。

@@ -24,6 +24,7 @@ impl AtomicOutputFile {
     }
 
     pub fn with_capacity(target_path: &Path, capacity: usize) -> io::Result<Self> {
+        ensure_target_is_replaceable_file_io(target_path)?;
         if let Some(parent) = target_path.parent() {
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)?;
@@ -69,8 +70,9 @@ impl AtomicOutputFile {
         })
     }
 
-    /// 刷盘并原子替换目标路径（Windows 下若目标已存在会先安全替换）。
+    /// 刷盘并原子替换目标路径（拒绝覆盖目录/特殊文件；Windows 下先安全备份再替换）。
     pub fn commit(mut self) -> io::Result<()> {
+        ensure_target_is_replaceable_file_io(&self.target_path)?;
         if let Some(mut writer) = self.writer.take() {
             writer.flush()?;
             // 显式关闭文件句柄，确保 Windows 下 rename 不会因句柄占用失败
@@ -170,10 +172,25 @@ impl OutputTransaction {
         let target_refs: Vec<&Path> = staged.iter().map(|s| s.target_path.as_path()).collect();
         ensure_distinct_io_paths(inputs, &target_refs)?;
 
-        // 阶段 A：对所有已存在的旧目标文件做同目录备份，确保失败时可 100% 恢复历史内容
+        // 预检：在触碰任何磁盘目标前，严禁目标路径为已有目录或特殊文件（FIFO/socket/设备等）
+        for item in &staged {
+            ensure_target_is_replaceable_file(&item.target_path)?;
+        }
+
+        // 阶段 A：仅对已存在的普通目标文件做同目录备份，确保失败时可 100% 恢复历史内容
         let mut backups: Vec<(PathBuf, PathBuf)> = Vec::new();
         for item in &staged {
-            if item.target_path.exists() {
+            if let Ok(meta) = fs::symlink_metadata(&item.target_path) {
+                if !meta.file_type().is_file() {
+                    // 二次防线（防止并发 TOCTOU 替换成目录/特殊文件）
+                    for (orig, prev_bak) in backups.into_iter().rev() {
+                        let _ = fs::rename(&prev_bak, &orig);
+                    }
+                    return Err(InspectError::InvalidOption(format!(
+                        "拒绝覆盖非普通文件目标：{}",
+                        item.target_path.display()
+                    )));
+                }
                 let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
                 let name = item
                     .target_path
@@ -223,12 +240,72 @@ impl OutputTransaction {
             committed_targets.push(item.target_path.clone());
         }
 
-        // 阶段 C：全部落位成功，安全清理旧备份
+        // 阶段 C：全部落位成功，安全清理旧备份；若备份清理失败则显式上报可恢复路径
+        let mut leftover_backups: Vec<String> = Vec::new();
         for (_, bak_path) in backups {
-            let _ = fs::remove_file(&bak_path);
+            if let Err(err) = fs::remove_file(&bak_path) {
+                if err.kind() != io::ErrorKind::NotFound {
+                    leftover_backups.push(format!("{} ({err})", bak_path.display()));
+                }
+            }
+        }
+        if !leftover_backups.is_empty() {
+            return Err(InspectError::InvalidOption(format!(
+                "输出已提交，但旧备份文件清理失败，请手动检查或清理：{}",
+                leftover_backups.join("；")
+            )));
         }
         Ok(())
     }
+}
+
+/// 校验输出目标路径不存在或为可安全替换的普通文件；拒绝覆盖目录、指向目录的符号链接及特殊文件。
+pub fn ensure_target_is_replaceable_file(target_path: &Path) -> Result<(), InspectError> {
+    match fs::symlink_metadata(target_path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(InspectError::Io {
+            path: target_path.display().to_string(),
+            source,
+        }),
+        Ok(meta) => {
+            let ft = meta.file_type();
+            if ft.is_dir() {
+                return Err(InspectError::InvalidOption(format!(
+                    "输出目标路径为已有目录，拒绝覆盖：{}",
+                    target_path.display()
+                )));
+            }
+            if ft.is_symlink() {
+                // 禁止覆盖指向目录或非普通文件的符号链接
+                if let Ok(resolved) = fs::metadata(target_path) {
+                    if resolved.is_dir() || !resolved.file_type().is_file() {
+                        return Err(InspectError::InvalidOption(format!(
+                            "输出目标路径为指向目录或特殊文件的符号链接，拒绝覆盖：{}",
+                            target_path.display()
+                        )));
+                    }
+                }
+                return Err(InspectError::InvalidOption(format!(
+                    "输出目标路径为符号链接，拒绝直接覆盖：{}",
+                    target_path.display()
+                )));
+            }
+            if !ft.is_file() {
+                return Err(InspectError::InvalidOption(format!(
+                    "输出目标路径为特殊文件（非普通文件），拒绝覆盖：{}",
+                    target_path.display()
+                )));
+            }
+            Ok(())
+        }
+    }
+}
+
+fn ensure_target_is_replaceable_file_io(target_path: &Path) -> io::Result<()> {
+    ensure_target_is_replaceable_file(target_path).map_err(|err| match err {
+        InspectError::Io { source, .. } => source,
+        other => io::Error::new(io::ErrorKind::InvalidInput, other.to_string()),
+    })
 }
 
 fn rollback_commit(committed_targets: &[PathBuf], backups: Vec<(PathBuf, PathBuf)>) {
@@ -257,6 +334,42 @@ mod tests {
 
         assert!(!tmp.exists());
         assert_eq!(fs::read_to_string(&target).unwrap(), "id,val\n1,ok\n");
+    }
+
+    #[test]
+    fn transaction_refuses_to_overwrite_existing_directory_and_preserves_contents() {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("in.csv");
+        fs::write(&input, "a\n1\n").unwrap();
+
+        let ok_target = dir.path().join("part1.csv");
+        fs::write(&ok_target, "OLD_PART1\n").unwrap();
+
+        let blocking_dir = dir.path().join("part2.csv");
+        fs::create_dir_all(&blocking_dir).unwrap();
+        let inner = blocking_dir.join("important.txt");
+        fs::write(&inner, "DO_NOT_MOVE").unwrap();
+
+        let tmp1 = dir.path().join(".tmp_part1");
+        let tmp2 = dir.path().join(".tmp_part2");
+        fs::write(&tmp1, "NEW_PART1\n").unwrap();
+        fs::write(&tmp2, "NEW_PART2\n").unwrap();
+
+        let err = OutputTransaction::commit(
+            &[&input],
+            vec![
+                StagedFile::from_existing_temp(tmp1.clone(), ok_target.clone()),
+                StagedFile::from_existing_temp(tmp2.clone(), blocking_dir.clone()),
+            ],
+        )
+        .unwrap_err();
+
+        assert!(err.to_string().contains("目录"));
+        assert!(blocking_dir.is_dir());
+        assert_eq!(fs::read_to_string(&inner).unwrap(), "DO_NOT_MOVE");
+        assert_eq!(fs::read_to_string(&ok_target).unwrap(), "OLD_PART1\n");
+        assert!(!tmp1.exists());
+        assert!(!tmp2.exists());
     }
 
     #[test]

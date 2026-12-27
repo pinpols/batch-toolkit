@@ -2,6 +2,21 @@
 
 All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **多文件原子输出事务与路径守卫安全加固（Q15 / Q16 / Q21 / Q24）**：
+  - `AtomicOutputFile` 与 `OutputTransaction` 拒绝覆盖已有目录、符号链接与特殊文件，备份清理失败显式返回可恢复路径；
+  - 将分片、合并、脱敏、gzip 压缩/解压、转码与造数的数据文件及伴随 `.chk` 清单统一纳入同一输出事务提交/回滚；
+  - `ensure_distinct_io_paths` 先预检特殊文件（杜绝 FIFO 命名管道阻塞），Unix 采用零句柄 `(dev, ino)`、Windows 采用 `same-file` 物理文件实体识别。
+- **高基数热点主键流式对账与差异行号治理（Q18 / Q19 / Q22 / Q23）**：
+  - 普通精确模式采用 64 路二级值指纹分区与零嵌套 `AmtBucket::Single`，金额容差模式采用磁盘外部归并排序 + k 路最小堆流式双指针匹配，20 万 vs 20 万热点主键峰值 RSS 均压至 32 MiB 以内；
+  - 重复记录差异输出不重复的真实物理行号，超过 64 条采样上限后输出显式聚合明细，绝不重复填充同一行号。
+- **平台联动凭据与租户切换异步状态隔离（Q17 / Q20 / Q25 / Q26）**：
+  - 统一 `authEpoch` 与 `hydrateSeq` 请求版本控制，切换平台地址/账号或取消记住密码时立即清空旧凭据并丢弃在途过期响应（含 MFA 状态）；
+  - 切换租户与登出时完整清空旧租户模板、分页、上传目标、`resumeFileId`、`errorFileId`、搜索定时器与提示反馈。
+
 ## [0.3.0] - 2026-12-26
 
 ### Added
