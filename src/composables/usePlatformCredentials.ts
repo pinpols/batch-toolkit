@@ -95,7 +95,11 @@ export function usePlatformCredentials() {
   const pendingSecrets = ref<{ url: string; user: string; pwd: string } | null>(null)
 
   function persistRememberChoice() {
-    saveStorage(REMEMBER_STORAGE_KEY, rememberPassword.value ? 'true' : 'false')
+    if (rememberPassword.value) {
+      saveStorage(REMEMBER_STORAGE_KEY, 'true')
+    } else {
+      saveStorage(REMEMBER_STORAGE_KEY, 'false')
+    }
   }
 
   function resetMfaState() {
