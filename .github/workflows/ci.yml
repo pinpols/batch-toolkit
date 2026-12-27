@@ -84,6 +84,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/dependency-review-action@v4
         with:
           fail-on-severity: high
@@ -95,6 +97,48 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+
+  pr-title-lint:
+    name: pr-title-lint
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate Conventional Commit PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$PR_TITLE" | grep -qE '^(feat|fix|refactor|perf|docs|test|ci|build|chore|style|revert)(\([a-zA-Z0-9_./-]+\))?!?: .+'; then
+            echo "::error::PR title must follow Conventional Commits (e.g. 'feat(core): ...' or 'docs: ...'). Got: $PR_TITLE"
+            exit 1
+          fi
+          echo "PR title OK: $PR_TITLE"
+
+  changelog-check:
+    name: changelog-check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Require CHANGELOG.md update in PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          files=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json files --jq '.files[].path')
+          if ! printf '%s\n' "$files" | grep -qx 'CHANGELOG.md'; then
+            echo "::error::Every PR must update CHANGELOG.md under [Unreleased]."
+            exit 1
+          fi
+          echo "CHANGELOG.md updated in PR #$PR_NUMBER."
