@@ -7,11 +7,11 @@ use encoding_rs::{Encoding, GB18030, GBK, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_125
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::atomic::AtomicOutputFile;
+use crate::atomic::{AtomicOutputFile, OutputTransaction};
 use crate::inspect::InspectError;
 use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
-use crate::sidecar::{generate_chk_file_with_progress, ChkGenerateOptions};
+use crate::sidecar::{stage_chk_for_staged_file, ChkGenerateOptions};
 use crate::transform::TargetLineEnding;
 
 const IO_BUF_SIZE: usize = 64 * 1024;
@@ -261,26 +261,27 @@ where
         bytes_written += eol.len() as u64;
     }
 
-    atomic_out.commit().map_err(|e| map_io(&out_path, e))?;
-    let (elapsed_ms, _) = emitter.elapsed_and_throughput(bytes_read);
-    emitter.finish(bytes_read, 0);
-
+    let staged_out = atomic_out
+        .finish_staged()
+        .map_err(|e| map_io(&out_path, e))?;
     let output_sha256 = format!("{:x}", hasher.finalize());
+    let mut tx_files = vec![staged_out];
     let chk_path = if options.generate_chk {
-        let (p, _) = generate_chk_file_with_progress(
-            &out_path,
-            &ChkGenerateOptions::default(),
-            cancel,
-            |_| {},
-        )
-        .map_err(|e| InspectError::Io {
-            path: out_path.display().to_string(),
-            source: std::io::Error::other(e.to_string()),
-        })?;
-        Some(p.to_string_lossy().to_string())
+        let (staged_chk, _) =
+            stage_chk_for_staged_file(&tx_files[0], &ChkGenerateOptions::default(), cancel)
+                .map_err(|e| InspectError::Io {
+                    path: out_path.display().to_string(),
+                    source: std::io::Error::other(e.to_string()),
+                })?;
+        let p = staged_chk.target_path().to_string_lossy().to_string();
+        tx_files.push(staged_chk);
+        Some(p)
     } else {
         None
     };
+    OutputTransaction::commit(&[input_path], tx_files)?;
+    let (elapsed_ms, _) = emitter.elapsed_and_throughput(bytes_read);
+    emitter.finish(bytes_read, 0);
 
     Ok(TranscodeReport {
         input_path: input_path.to_string_lossy().to_string(),

@@ -171,6 +171,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "regex",
+ "same-file",
  "serde",
  "serde_json",
  "sha2 0.10.9",
