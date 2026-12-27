@@ -92,7 +92,8 @@ export function usePlatformCredentials() {
   const mfaUsername = ref<string | null>(null)
   const mfaCode = ref('')
   const trustDevice = ref(true)
-  const pendingSecrets = ref<{ url: string; user: string; pwd: string } | null>(null)
+  const pendingMfaTarget = ref<{ url: string; user: string } | null>(null)
+  const pendingMfaCredential = ref('')
   let hydrateSeq = 0
   let authEpoch = 0
 
@@ -108,7 +109,8 @@ export function usePlatformCredentials() {
     mfaChallengeId.value = null
     mfaUsername.value = null
     mfaCode.value = ''
-    pendingSecrets.value = null
+    pendingMfaTarget.value = null
+    pendingMfaCredential.value = ''
   }
 
   // 平台地址或账号发生变更时，立即清除旧密码、已保存标记与 MFA 临时态，并使在途异步回填与登录/MFA 请求全部失效
@@ -206,7 +208,8 @@ export function usePlatformCredentials() {
       mfaChallengeId.value = res.challengeId
       mfaUsername.value = res.username || user
       mfaCode.value = ''
-      pendingSecrets.value = { url, user, pwd }
+      pendingMfaTarget.value = { url, user }
+      pendingMfaCredential.value = pwd
       return null
     }
     if (!res.session) {
@@ -235,8 +238,9 @@ export function usePlatformCredentials() {
     if (!res.session) {
       throw new Error('二步验证通过但未获取到会话信息，请重试')
     }
-    if (pendingSecrets.value) {
-      const { url, user, pwd } = pendingSecrets.value
+    if (pendingMfaTarget.value) {
+      const { url, user } = pendingMfaTarget.value
+      const pwd = pendingMfaCredential.value
       await persistAfterLogin(url, user, pwd)
     }
     password.value = ''
