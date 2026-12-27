@@ -97,7 +97,11 @@ export function usePlatformCredentials() {
   let authEpoch = 0
 
   function persistRememberChoice() {
-    saveStorage(REMEMBER_STORAGE_KEY, rememberPassword.value ? 'true' : 'false')
+    if (rememberPassword.value) {
+      saveStorage(REMEMBER_STORAGE_KEY, 'true')
+    } else {
+      saveStorage(REMEMBER_STORAGE_KEY, 'false')
+    }
   }
 
   function resetMfaState() {

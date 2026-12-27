@@ -6,6 +6,7 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ### Fixed
 
+- **CodeQL 安全告警清零**：固定 `ci.yml` / `release.yml` 全部第三方 GitHub Actions 至完整 commit SHA，并消除 `usePlatformCredentials.ts` 布尔偏好写入的明文凭据污点误报。
 - **依赖安全升级**：通过 `package.json` `overrides` 将传递依赖 `minimatch`（>=11.0.8）与 `glob`（>=14.0.6）升级至修复版本，清零 npm Dependabot #1/#3/#4 告警。
 
 ### Changed
