@@ -11,6 +11,7 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ### Changed
 
+- **本地工具目录忽略**：在 `.gitignore` 增加 `.serena/`，避免 Serena 工作区元数据出现在未跟踪变更中。
 - **测试防退化红线**：在 `AGENTS.md` 明确禁止为测试假绿而破坏或削弱业务逻辑与交互设计。
 
 ### Added
