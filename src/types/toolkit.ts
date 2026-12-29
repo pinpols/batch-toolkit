@@ -23,6 +23,15 @@ export type WorkbenchModule =
   | 'logOps'
   | 'rename'
 
+/** 后台任务并发槽位：除 9 个业务模块外，平台分片直投独立占用 'platform' 槽位避免与 sidecar 串号 */
+export type TaskSlot = WorkbenchModule | 'platform'
+
+/** 后台任务显式终态：与界面通知解耦，确保切文件抑制过期提示时历史记录仍保留真实执行状态 */
+export type TaskOutcome =
+  | { status: 'success'; summary?: string; outputPath?: string | null }
+  | { status: 'error'; message: string }
+  | { status: 'cancelled'; message?: string }
+
 export interface TaskProgress {
   bytesProcessed: number
   totalBytes: number

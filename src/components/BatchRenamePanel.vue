@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { AlertTriangle, Check, Eye, FolderOpen, FolderPen, Play, Undo2 } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
@@ -39,33 +39,68 @@ const caseMode = ref<RenameCaseMode>('KEEP')
 const seqStart = ref(1)
 const dateLabel = ref('')
 
-const loading = ref(false)
+const previewLoading = ref(false)
+const mutating = ref(false)
+const loading = computed(() => previewLoading.value || mutating.value)
 const preview = ref<BatchRenamePreviewReport | null>(null)
+const previewSnapshot = ref<{
+  key: string
+  dir: string
+  options: BatchRenameOptions
+} | null>(null)
 const lastJournal = ref<RenameJournalEntry[]>([])
 let previewTimer: number | null = null
+let previewRequestSeq = 0
 
-// 规则变化时自动防抖刷新 Dry-Run 预览，无需反复手动点击
+function buildRenameSnapshotKey(dir: string, options: BatchRenameOptions): string {
+  return JSON.stringify({ dir, options })
+}
+
+function clearPendingPreviewTimer() {
+  if (previewTimer !== null) {
+    window.clearTimeout(previewTimer)
+    previewTimer = null
+  }
+}
+
+function invalidatePreview() {
+  previewRequestSeq += 1
+  previewLoading.value = false
+  preview.value = null
+  previewSnapshot.value = null
+}
+
+const currentRulesKey = computed(() => JSON.stringify(buildOptions()))
+const currentSnapshotKey = computed(() =>
+  targetDir.value ? buildRenameSnapshotKey(targetDir.value, buildOptions()) : '',
+)
+
+const isPreviewValid = computed(() =>
+  Boolean(
+    preview.value &&
+    previewSnapshot.value &&
+    currentSnapshotKey.value &&
+    previewSnapshot.value.key === currentSnapshotKey.value,
+  ),
+)
+
+// 目录切换立即作废旧预览并立刻刷新；仅规则变化时立即作废旧预览并防抖刷新，防止误执行未确认规则
 watch(
-  [
-    extensionsText,
-    recursive,
-    template,
-    find,
-    replace,
-    useRegex,
-    prefix,
-    suffix,
-    caseMode,
-    seqStart,
-    dateLabel,
-  ],
-  () => {
-    if (!targetDir.value) return
-    if (previewTimer !== null) window.clearTimeout(previewTimer)
+  [targetDir, currentRulesKey],
+  ([nextDir], [prevDir] = ['', '']) => {
+    invalidatePreview()
+    clearPendingPreviewTimer()
+    if (!nextDir) return
+    if (nextDir !== prevDir) {
+      void runPreview()
+      return
+    }
     previewTimer = window.setTimeout(() => {
+      previewTimer = null
       void runPreview()
     }, 260)
   },
+  { flush: 'sync' },
 )
 
 onMounted(async () => {
@@ -80,7 +115,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  if (previewTimer !== null) window.clearTimeout(previewTimer)
+  clearPendingPreviewTimer()
+  previewRequestSeq += 1
 })
 
 function buildOptions(): BatchRenameOptions {
@@ -112,7 +148,6 @@ watch(
   (dir) => {
     if (dir && dir !== targetDir.value) {
       targetDir.value = dir
-      void runPreview()
     }
   },
   { immediate: true },
@@ -121,28 +156,61 @@ watch(
 async function chooseDir() {
   const picked = await pickLocalDirectory()
   if (!picked) return
-  targetDir.value = picked
-  await runPreview()
+  if (picked !== targetDir.value) {
+    targetDir.value = picked
+  } else {
+    await runPreview()
+  }
 }
 
 async function runPreview() {
-  if (!targetDir.value) return
-  loading.value = true
+  clearPendingPreviewTimer()
+  const dir = targetDir.value
+  if (!dir) {
+    invalidatePreview()
+    return
+  }
+  const options = buildOptions()
+  const key = buildRenameSnapshotKey(dir, options)
+  const seq = ++previewRequestSeq
+  preview.value = null
+  previewSnapshot.value = null
+  previewLoading.value = true
   try {
-    preview.value = await previewBatchRename(targetDir.value, buildOptions())
+    const res = await previewBatchRename(dir, options)
+    if (seq !== previewRequestSeq || currentSnapshotKey.value !== key) return
+    preview.value = res
+    previewSnapshot.value = { key, dir, options }
   } catch (e) {
+    if (seq !== previewRequestSeq) return
+    preview.value = null
+    previewSnapshot.value = null
     emit('notify', 'error', String(e))
   } finally {
-    loading.value = false
+    if (seq === previewRequestSeq) {
+      previewLoading.value = false
+    }
   }
 }
 
 async function runExecute() {
-  if (!targetDir.value || !preview.value || preview.value.conflictCount > 0) return
-  loading.value = true
+  if (
+    loading.value ||
+    !isPreviewValid.value ||
+    !preview.value ||
+    !previewSnapshot.value ||
+    preview.value.changedFiles === 0 ||
+    preview.value.conflictCount > 0
+  ) {
+    return
+  }
+  clearPendingPreviewTimer()
+  const snapshot = previewSnapshot.value
+  mutating.value = true
   try {
-    const res = await executeBatchRename(targetDir.value, buildOptions())
+    const res = await executeBatchRename(snapshot.dir, snapshot.options)
     lastJournal.value = res.journal
+    invalidatePreview()
     emit(
       'notify',
       'info',
@@ -152,13 +220,13 @@ async function runExecute() {
   } catch (e) {
     emit('notify', 'error', String(e))
   } finally {
-    loading.value = false
+    mutating.value = false
   }
 }
 
 async function runUndo() {
-  if (lastJournal.value.length === 0) return
-  loading.value = true
+  if (mutating.value || lastJournal.value.length === 0) return
+  mutating.value = true
   try {
     const res = await undoBatchRename(lastJournal.value)
     lastJournal.value = []
@@ -169,7 +237,7 @@ async function runUndo() {
   } catch (e) {
     emit('notify', 'error', String(e))
   } finally {
-    loading.value = false
+    mutating.value = false
   }
 }
 </script>
@@ -342,6 +410,7 @@ async function runUndo() {
             :disabled="
               !targetDir ||
               loading ||
+              !isPreviewValid ||
               !preview ||
               preview.changedFiles === 0 ||
               preview.conflictCount > 0
@@ -349,7 +418,7 @@ async function runUndo() {
             @click="runExecute"
           >
             <Play class="h-3.5 w-3.5" />
-            执行重命名（{{ preview?.changedFiles ?? 0 }}）
+            执行重命名（{{ isPreviewValid ? (preview?.changedFiles ?? 0) : 0 }}）
           </UiButton>
         </div>
       </div>
@@ -371,8 +440,8 @@ async function runUndo() {
       </p>
     </section>
 
-    <!-- 预览结果表 -->
-    <section v-if="preview" class="ot-card flex flex-col gap-2.5 p-4">
+    <!-- 预览结果表（仅展示与当前目录和规则快照匹配的已确认预览） -->
+    <section v-if="preview && isPreviewValid" class="ot-card flex flex-col gap-2.5 p-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 text-[12px]">
           <span class="font-semibold">重命名预览</span>

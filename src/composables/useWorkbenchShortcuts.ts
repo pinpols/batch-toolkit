@@ -39,7 +39,10 @@ export function useWorkbenchShortcuts(handlers: WorkbenchShortcutHandlers) {
     const inInput =
       target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT'
 
-    if (event.key === 'Escape') return handlers.onEscape()
+    if (event.key === 'Escape') {
+      if (event.defaultPrevented) return
+      return handlers.onEscape()
+    }
     if (!meta) return
 
     const key = event.key.toLowerCase()
@@ -63,4 +66,19 @@ export function useWorkbenchShortcuts(handlers: WorkbenchShortcutHandlers) {
 
   onMounted(() => window.addEventListener('keydown', handleKeydown))
   onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+}
+
+/** 管理异步注册的桌面端监听注销函数，确保组件提前卸载时立刻释放监听避免泄漏 */
+export function useAsyncUnlisteners() {
+  let disposed = false
+  const unlisteners: Array<() => void> = []
+  const register = (promise: Promise<() => void>) => {
+    void promise.then((fn) => (disposed ? fn() : unlisteners.push(fn)))
+  }
+  const isDisposed = () => disposed
+  onUnmounted(() => {
+    disposed = true
+    while (unlisteners.length > 0) unlisteners.pop()?.()
+  })
+  return { register, isDisposed }
 }

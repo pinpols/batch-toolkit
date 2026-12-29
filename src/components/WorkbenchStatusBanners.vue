@@ -3,12 +3,12 @@ import { AlertCircle, CheckCircle2, ExternalLink, X } from 'lucide-vue-next'
 
 import TaskProgressBar from '@/components/TaskProgressBar.vue'
 import type { RunningTask } from '@/composables/useTaskQueue'
-import type { InterruptedTask, WorkbenchModule } from '@/types/toolkit'
+import type { InterruptedTask, TaskSlot, WorkbenchModule } from '@/types/toolkit'
 
 export interface WorkbenchNotice {
   kind: 'info' | 'error'
   message: string
-  targetModule?: WorkbenchModule
+  targetModule?: TaskSlot
   actionLabel?: string
   revealPath?: string
 }
@@ -18,7 +18,7 @@ defineProps<{
   fatalError: string | null
   runningTasks: RunningTask[]
   activeModule: WorkbenchModule
-  moduleTitles: Record<WorkbenchModule, string>
+  moduleTitles: Record<TaskSlot, string>
   notice: WorkbenchNotice | null
 }>()
 
@@ -26,7 +26,7 @@ const emit = defineEmits<{
   recoverInterrupted: []
   dismissInterrupted: []
   dismissFatal: []
-  jumpModule: [module: WorkbenchModule]
+  jumpModule: [module: TaskSlot]
   cancelTask: [taskId: string]
   revealPath: [path: string]
   dismissNotice: []

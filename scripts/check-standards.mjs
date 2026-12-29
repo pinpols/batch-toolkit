@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 
+import { checkIpcBoundaryAst } from './ipc-boundary-check.mjs'
+
 const ROOT = process.cwd()
 const violations = []
 
@@ -41,33 +43,49 @@ function checkRequiredDocs() {
 }
 
 function checkFrontendStandards() {
-  const files = walkFiles(path.join(ROOT, 'src'), ['.vue', '.ts'])
+  const files = walkFiles(path.join(ROOT, 'src'), [
+    '.vue',
+    '.ts',
+    '.tsx',
+    '.mts',
+    '.js',
+    '.jsx',
+    '.mjs',
+    '.cjs',
+  ])
   const hexColorRe = /#[0-9a-fA-F]{3,8}\b/
   const unsafeDomRe = /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/
+  const vHtmlRe = /\bv-html\b/
 
   for (const file of files) {
-    if (file.endsWith('.test.ts')) continue
+    if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(file)) continue
+    const relPath = rel(file).replaceAll('\\', '/')
     const content = readFileSync(file, 'utf8')
     const lines = content.split('\n')
 
     if (lines.length > 600) {
       violations.push(
-        `[fe:size] ${rel(file)} 共 ${lines.length} 行，超过单文件 600 行上限，请拆分组件或 composable`,
+        `[fe:size] ${relPath} 共 ${lines.length} 行，超过单文件 600 行上限，请拆分组件或 composable`,
       )
     }
 
+    // 基于 TypeScript AST 强校验 IPC 边界（不可通过 standards-allow 豁免，覆盖间接别名与动态导入）
+    violations.push(...checkIpcBoundaryAst(relPath, content))
+
     lines.forEach((line, idx) => {
       const lineNo = idx + 1
+
+      // 安全红线不可通过 standards-allow 绕过
+      if (unsafeDomRe.test(line) || (relPath.endsWith('.vue') && vHtmlRe.test(line))) {
+        violations.push(`[fe:security] ${relPath}:${lineNo} 禁止使用不安全的原生 HTML 注入 API`)
+      }
+
       if (line.includes('standards-allow')) return
 
       if (hexColorRe.test(line)) {
         violations.push(
-          `[fe:tokens] ${rel(file)}:${lineNo} 禁止硬编码十六进制色值，请使用 src/style.css 语义 CSS 变量`,
+          `[fe:tokens] ${relPath}:${lineNo} 禁止硬编码十六进制色值，请使用 src/style.css 语义 CSS 变量`,
         )
-      }
-
-      if (unsafeDomRe.test(line)) {
-        violations.push(`[fe:security] ${rel(file)}:${lineNo} 禁止使用不安全的原生 HTML 注入 API`)
       }
 
       if (
@@ -77,7 +95,7 @@ function checkFrontendStandards() {
         !line.includes('focus:border-')
       ) {
         violations.push(
-          `[fe:a11y] ${rel(file)}:${lineNo} 使用 outline-none 时必须提供可见焦点替代样式（如 focus-visible:ring-2）`,
+          `[fe:a11y] ${relPath}:${lineNo} 使用 outline-none 时必须提供可见焦点替代样式（如 focus-visible:ring-2）`,
         )
       }
     })

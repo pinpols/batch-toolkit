@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
 
-import type { WorkbenchModule } from '@/types/toolkit'
+import type { TaskSlot, WorkbenchModule } from '@/types/toolkit'
 
 const RECENT_STORAGE_KEY = 'ottok.recentFiles'
 const UI_PREFS_STORAGE_KEY = 'ottok.uiPrefs'
@@ -27,6 +27,11 @@ export const MODULE_TITLES: Record<WorkbenchModule, string> = {
   recipe: '流程编排',
   logOps: '大日志分析',
   rename: '批量重命名',
+}
+
+export const TASK_SLOT_TITLES: Record<TaskSlot, string> = {
+  ...MODULE_TITLES,
+  platform: '平台直投',
 }
 
 export const MODULE_GROUPS: Record<WorkbenchModule, string> = {

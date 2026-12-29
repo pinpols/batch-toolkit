@@ -5,7 +5,7 @@ import { ClipboardList, ExternalLink, FolderOpen, Trash2, X } from 'lucide-vue-n
 import UiButton from '@/components/ui/UiButton.vue'
 import { clearTaskHistory, listTaskHistory } from '@/lib/ipc'
 import { openLocalDataDir } from '@/lib/ipcOps'
-import type { TaskHistoryRecord, WorkbenchModule } from '@/types/toolkit'
+import type { TaskHistoryRecord, TaskSlot } from '@/types/toolkit'
 
 const props = defineProps<{
   open: boolean
@@ -13,7 +13,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  openFile: [path: string, module?: WorkbenchModule]
+  openFile: [path: string, module?: TaskSlot]
   revealPath: [path: string]
   notify: [kind: 'info' | 'error', message: string]
 }>()
@@ -28,6 +28,7 @@ const MODULE_LABELS: Record<string, string> = {
   logOps: '日志分析',
   rename: '批量重命名',
   recipe: '流程编排',
+  platform: '平台直投',
 }
 
 const records = ref<TaskHistoryRecord[]>([])
@@ -199,7 +200,7 @@ watch(
                     @click="
                       () => {
                         if (item.inputPath) {
-                          emit('openFile', item.inputPath, item.module as WorkbenchModule)
+                          emit('openFile', item.inputPath, item.module as TaskSlot)
                           emit('close')
                         }
                       }

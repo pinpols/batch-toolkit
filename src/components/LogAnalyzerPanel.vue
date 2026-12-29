@@ -6,22 +6,24 @@ import LogSliceTraceTabs from '@/components/LogSliceTraceTabs.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiTabs from '@/components/ui/UiTabs.vue'
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { deriveSiblingPath, formatBytes } from '@/lib/format'
 import { createTaskId, pickSavePath, writeTextFile } from '@/lib/ipc'
 import { analyzeLogFile } from '@/lib/ipcOps'
 import { formatLogAnalyzeReportMarkdown } from '@/lib/reportExport'
 import type { LogAnalyzeReport, LogMinuteBucket } from '@/types/ops'
-import type { TaskProgress } from '@/types/toolkit'
+import type { TaskOutcome, TaskProgress } from '@/types/toolkit'
 
 const props = defineProps<{
   filePath: string
+  fileVersion?: number
   busy: boolean
 }>()
 
 const emit = defineEmits<{
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   jumpToLine: [lineNumber: number]
   notify: [kind: 'info' | 'error', message: string]
 }>()
@@ -34,10 +36,14 @@ const report = ref<LogAnalyzeReport | null>(null)
 const expandedFp = ref<string | null>(null)
 const sliceStart = ref('')
 const sliceEnd = ref('')
+let analyzeRequestSeq = 0
+let activeReportSeq = 0
 
 watch(
-  () => props.filePath,
+  () => [props.filePath, props.fileVersion ?? 0] as const,
   () => {
+    analyzeRequestSeq += 1
+    activeReportSeq = 0
     report.value = null
     expandedFp.value = null
     sliceStart.value = ''
@@ -74,10 +80,12 @@ async function copySnippet(text: string) {
 
 async function exportLogReportMd() {
   if (!report.value) return
-  const out = await pickSavePath(`${deriveSiblingPath(report.value.path, 'log_report')}.md`)
-  if (!out) return
+  const snapshotReport = report.value
+  const snapshotSeq = activeReportSeq
+  const out = await pickSavePath(`${deriveSiblingPath(snapshotReport.path, 'log_report')}.md`)
+  if (!out || activeReportSeq !== snapshotSeq) return
   try {
-    await writeTextFile(out, formatLogAnalyzeReportMarkdown(report.value))
+    await writeTextFile(out, formatLogAnalyzeReportMarkdown(snapshotReport))
     emit('notify', 'info', `已导出大日志诊断报告：${out}`)
   } catch (e) {
     emit('notify', 'error', String(e))
@@ -85,31 +93,40 @@ async function exportLogReportMd() {
 }
 
 async function runAnalyze() {
-  if (!props.filePath || props.busy) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
   const taskId = createTaskId('log_analyze')
-  emit('taskStart', taskId, '正在流式扫描大日志与聚合异常栈…')
+  const seq = ++analyzeRequestSeq
+  activeReportSeq = 0
+  report.value = null
+  expandedFp.value = null
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在流式扫描大日志与聚合异常栈…', targetPath)
   try {
-    report.value = await analyzeLogFile(
+    const res = await analyzeLogFile(
       taskId,
-      props.filePath,
+      targetPath,
       { topN: topN.value, maxBuckets: 1440 },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    if (report.value.firstTimestamp && !sliceStart.value) {
-      sliceStart.value = report.value.firstTimestamp
+    const msg = `日志诊断完成：${res.totalEvents} 条事件，ERROR ${res.errorEvents}，异常指纹 ${res.topErrors.length} 类`
+    outcome = { status: 'success', summary: msg }
+    if (seq !== analyzeRequestSeq || props.filePath !== targetPath) return
+    report.value = res
+    activeReportSeq = seq
+    if (res.firstTimestamp && !sliceStart.value) {
+      sliceStart.value = res.firstTimestamp
     }
-    if (report.value.lastTimestamp && !sliceEnd.value) {
-      sliceEnd.value = report.value.lastTimestamp
+    if (res.lastTimestamp && !sliceEnd.value) {
+      sliceEnd.value = res.lastTimestamp
     }
-    emit(
-      'notify',
-      'info',
-      `日志诊断完成：${report.value.totalEvents} 条事件，ERROR ${report.value.errorEvents}，异常指纹 ${report.value.topErrors.length} 类`,
-    )
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (seq !== analyzeRequestSeq || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 </script>
@@ -313,12 +330,13 @@ async function runAnalyze() {
       v-if="activeTab !== 'analyze'"
       :tab="activeTab"
       :file-path="filePath"
+      :file-version="fileVersion"
       :busy="busy"
       :prefill-start="sliceStart"
       :prefill-end="sliceEnd"
-      @task-start="(id, label) => emit('taskStart', id, label)"
-      @task-progress="(p) => emit('taskProgress', p)"
-      @task-end="emit('taskEnd')"
+      @task-start="(id, label, p) => emit('taskStart', id, label, p)"
+      @task-progress="(id, p) => emit('taskProgress', id, p)"
+      @task-end="(id, o) => emit('taskEnd', id, o)"
       @notify="(k, m) => emit('notify', k, m)"
     />
   </div>

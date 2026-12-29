@@ -4,6 +4,7 @@ import { ArrowLeftRight, Binary, Braces, Eye, Plus, Trash2 } from 'lucide-vue-ne
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { deriveSiblingPath, formatBytes } from '@/lib/format'
 import { createTaskId, pickSavePath, revealInFolder } from '@/lib/ipc'
 import { convertBinFixed, csvToJson, jsonToCsv, previewHexDump } from '@/lib/ipcOps'
@@ -16,18 +17,19 @@ import type {
   HexDumpReport,
   JsonToCsvReport,
 } from '@/types/ops'
-import type { TaskProgress } from '@/types/toolkit'
+import type { TaskOutcome, TaskProgress } from '@/types/toolkit'
 
 const props = defineProps<{
   filePath: string
+  fileVersion?: number
   delimiter: string
   busy: boolean
 }>()
 
 const emit = defineEmits<{
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -54,15 +56,20 @@ const binReport = ref<BinFixedConvertReport | null>(null)
 const hexOffset = ref(0)
 const hexReport = ref<HexDumpReport | null>(null)
 const hexLoading = ref(false)
+let fileEpoch = 0
+let hexRequestSeq = 0
 
 watch(
-  () => props.filePath,
+  () => [props.filePath, props.fileVersion ?? 0] as const,
   () => {
+    fileEpoch += 1
+    hexRequestSeq += 1
     jsonToCsvReport.value = null
     csvToJsonReport.value = null
     binReport.value = null
     hexReport.value = null
     hexOffset.value = 0
+    hexLoading.value = false
   },
 )
 
@@ -91,15 +98,19 @@ function sanitizedBinFields(): FixedFieldSpec[] {
 }
 
 async function runJsonToCsv() {
-  if (!props.filePath || props.busy) return
-  const out = await pickSavePath(`${deriveSiblingPath(props.filePath, 'from_json')}.csv`)
-  if (!out) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
+  const epoch = fileEpoch
+  const out = await pickSavePath(`${deriveSiblingPath(targetPath, 'from_json')}.csv`)
+  if (!out || props.busy || epoch !== fileEpoch || props.filePath !== targetPath) return
+  jsonToCsvReport.value = null
   const taskId = createTaskId('json2csv')
-  emit('taskStart', taskId, '正在流式转换 JSON/JSONL → CSV…')
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在流式转换 JSON/JSONL → CSV…', targetPath)
   try {
-    jsonToCsvReport.value = await jsonToCsv(
+    const res = await jsonToCsv(
       taskId,
-      props.filePath,
+      targetPath,
       out,
       {
         delimiter: props.delimiter || ',',
@@ -107,31 +118,37 @@ async function runJsonToCsv() {
         writeHeader: jsonWriteHeader.value,
         inferRows: 2000,
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `转换完成（${jsonToCsvReport.value.detectedFormat} → CSV）：写入 ${jsonToCsvReport.value.writtenRows} 行，${jsonToCsvReport.value.columns.length} 列`,
-    )
+    const msg = `转换完成（${res.detectedFormat} → CSV）：写入 ${res.writtenRows} 行，${res.columns.length} 列`
+    outcome = { status: 'success', summary: msg, outputPath: res.outputPath }
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
+    jsonToCsvReport.value = res
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 async function runCsvToJson() {
-  if (!props.filePath || props.busy) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
+  const epoch = fileEpoch
   const ext = csvOutputArray.value ? 'json' : 'jsonl'
-  const out = await pickSavePath(`${deriveSiblingPath(props.filePath, 'from_csv')}.${ext}`)
-  if (!out) return
+  const out = await pickSavePath(`${deriveSiblingPath(targetPath, 'from_csv')}.${ext}`)
+  if (!out || props.busy || epoch !== fileEpoch || props.filePath !== targetPath) return
+  csvToJsonReport.value = null
   const taskId = createTaskId('csv2json')
-  emit('taskStart', taskId, `正在流式转换 CSV → ${ext.toUpperCase()}…`)
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, `正在流式转换 CSV → ${ext.toUpperCase()}…`, targetPath)
   try {
-    csvToJsonReport.value = await csvToJson(
+    const res = await csvToJson(
       taskId,
-      props.filePath,
+      targetPath,
       out,
       {
         delimiter: props.delimiter || ',',
@@ -140,31 +157,37 @@ async function runCsvToJson() {
         outputArray: csvOutputArray.value,
         inferTypes: csvInferTypes.value,
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `转换完成（CSV → ${csvToJsonReport.value.outputFormat}）：写入 ${csvToJsonReport.value.writtenRecords} 条记录`,
-    )
+    const msg = `转换完成（CSV → ${res.outputFormat}）：写入 ${res.writtenRecords} 条记录`
+    outcome = { status: 'success', summary: msg, outputPath: res.outputPath }
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
+    csvToJsonReport.value = res
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 async function runBinConvert() {
-  if (!props.filePath || props.busy) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
+  const epoch = fileEpoch
   const suffix = binDirection.value === 'BIN_TO_DELIMITED' ? 'from_bin.csv' : 'fixed.bin'
-  const out = await pickSavePath(`${deriveSiblingPath(props.filePath, suffix)}`)
-  if (!out) return
+  const out = await pickSavePath(`${deriveSiblingPath(targetPath, suffix)}`)
+  if (!out || props.busy || epoch !== fileEpoch || props.filePath !== targetPath) return
+  binReport.value = null
   const taskId = createTaskId('bin_convert')
-  emit('taskStart', taskId, '正在流式执行无换行 .bin 定长与分隔符互转…')
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在流式执行无换行 .bin 定长与分隔符互转…', targetPath)
   try {
-    binReport.value = await convertBinFixed(
+    const res = await convertBinFixed(
       taskId,
-      props.filePath,
+      targetPath,
       out,
       {
         direction: binDirection.value,
@@ -175,32 +198,41 @@ async function runBinConvert() {
         hasHeader: binHasHeader.value,
         trimPadding: true,
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `互转完成（每条 ${binReport.value.recordByteWidth}B）：处理 ${binReport.value.processedRecords} 条记录${binReport.value.trailingPartialBytes > 0 ? `，尾部余留 ${binReport.value.trailingPartialBytes}B` : ''}`,
-    )
+    const msg = `互转完成（每条 ${res.recordByteWidth}B）：处理 ${res.processedRecords} 条记录${res.trailingPartialBytes > 0 ? `，尾部余留 ${res.trailingPartialBytes}B` : ''}`
+    outcome = { status: 'success', summary: msg, outputPath: res.outputPath }
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
+    binReport.value = res
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 async function runHexPreview(targetOffset?: number) {
-  if (!props.filePath || hexLoading.value) return
+  const targetPath = props.filePath
+  if (!targetPath || hexLoading.value) return
   if (targetOffset !== undefined) {
     hexOffset.value = Math.max(0, targetOffset)
   }
+  const seq = ++hexRequestSeq
   hexLoading.value = true
   try {
-    hexReport.value = await previewHexDump(props.filePath, Math.max(0, hexOffset.value), 256)
+    const res = await previewHexDump(targetPath, Math.max(0, hexOffset.value), 256)
+    if (seq !== hexRequestSeq || props.filePath !== targetPath) return
+    hexReport.value = res
   } catch (e) {
+    if (seq !== hexRequestSeq || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    hexLoading.value = false
+    if (seq === hexRequestSeq) {
+      hexLoading.value = false
+    }
   }
 }
 </script>

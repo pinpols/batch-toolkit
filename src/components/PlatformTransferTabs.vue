@@ -10,6 +10,7 @@ defineProps<{
   channels: PlatformChannelSummary[]
   targets: PlatformUploadTarget[]
   submitting: boolean
+  uploading?: boolean
 }>()
 
 const channelCode = defineModel<string>('channelCode', { required: true })
@@ -74,7 +75,11 @@ const emit = defineEmits<{
     </div>
 
     <div class="flex justify-end">
-      <UiButton variant="primary" :disabled="!currentFilePath" @click="emit('startUpload')">
+      <UiButton
+        variant="primary"
+        :disabled="!currentFilePath || uploading"
+        @click="emit('startUpload')"
+      >
         <UploadCloud class="h-3.5 w-3.5" /> 开始 4 MiB 流式分片直投
       </UiButton>
     </div>

@@ -20,7 +20,7 @@ vi.mock('@/lib/ipcOps', () => ({
   platformVerifyMfa: (...args: unknown[]) => mockVerifyMfa(...args),
 }))
 
-import { usePlatformCredentials } from './usePlatformCredentials'
+import { formatPlatformUserLabel, usePlatformCredentials } from './usePlatformCredentials'
 
 describe('usePlatformCredentials (Q17)', () => {
   beforeEach(() => {
@@ -148,5 +148,14 @@ describe('usePlatformCredentials (Q17)', () => {
     expect(outcome).toBeNull()
     expect(creds.mfaChallengeId.value).toBeNull()
     expect(creds.mfaUsername.value).toBeNull()
+  })
+
+  it('formatPlatformUserLabel 在 tenantId 为空时仅显示用户名，不拼出 admin@null', () => {
+    expect(formatPlatformUserLabel({ username: 'admin', tenantId: null })).toBe('admin')
+    expect(formatPlatformUserLabel({ username: 'admin', tenantId: '' })).toBe('admin')
+    expect(formatPlatformUserLabel({ username: 'admin', tenantId: '   ' })).toBe('admin')
+    expect(formatPlatformUserLabel({ username: 'admin', tenantId: 'ta' })).toBe('admin@ta')
+    expect(formatPlatformUserLabel({ username: 'admin', tenantId: 'ta' }, ' @ ')).toBe('admin @ ta')
+    expect(formatPlatformUserLabel({ username: null, tenantId: 'ta' })).toBe('')
   })
 })

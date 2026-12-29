@@ -53,20 +53,29 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/**/*.{ts,vue}'],
-    ignores: ['src/lib/ipc.ts', 'src/**/*.test.ts'],
+    files: ['src/**/*.{ts,tsx,mts,js,jsx,mjs,cjs,vue}'],
+    ignores: ['src/lib/ipc.ts', 'src/lib/ipcOps.ts', 'src/**/*.test.*'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
+          patterns: [
+            {
+              group: ['@tauri-apps/*'],
+              message:
+                '禁止业务代码直接导入 @tauri-apps/*，请统一经由 src/lib/ipc.ts 或 src/lib/ipcOps.ts 封装调用。',
+            },
+          ],
           paths: [
             {
-              name: '@tauri-apps/api/core',
-              message: '禁止组件直接调用 Tauri invoke，请统一经由 @/lib/ipc 调用。',
+              name: '@/lib/ipc',
+              importNames: ['invoke', 'Channel'],
+              message: '禁止直接导入底层 invoke / Channel，请调用具名 IPC 封装函数。',
             },
             {
-              name: '@tauri-apps/plugin-dialog',
-              message: '禁止组件直接调用 Tauri dialog，请统一经由 @/lib/ipc 调用。',
+              name: '@/lib/ipcOps',
+              importNames: ['invoke', 'Channel'],
+              message: '禁止直接导入底层 invoke / Channel，请调用具名 IPC 封装函数。',
             },
           ],
         },

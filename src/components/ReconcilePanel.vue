@@ -1,34 +1,67 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Download, FolderOpen, GitCompareArrows } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { deriveSiblingPath, formatDuration } from '@/lib/format'
 import { createTaskId, pickLocalFile, pickSavePath, reconcileFiles, writeTextFile } from '@/lib/ipc'
 import { formatReconcileReportMarkdown } from '@/lib/reportExport'
-import type { ReconcileReport, TaskProgress } from '@/types/toolkit'
+import type { ReconcileReport, TaskOutcome, TaskProgress } from '@/types/toolkit'
 
 const props = defineProps<{
   filePath: string
+  fileVersion?: number
   delimiter: string
   busy: boolean
 }>()
 
 const emit = defineEmits<{
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
 const rightPath = ref('')
+const rightFileVersion = ref(0)
 const keyColumn = ref('0')
 const ignoreColumnsRaw = ref('')
 const amountColumnRaw = ref('')
 const amountTolerance = ref('')
 const skipHeader = ref(true)
 const report = ref<ReconcileReport | null>(null)
+const reportSignature = ref<string | null>(null)
+let reconcileRequestSeq = 0
+let activeReportSeq = 0
+
+const currentInputSignature = computed(() =>
+  JSON.stringify({
+    leftVersion: props.fileVersion ?? 0,
+    leftPath: props.filePath,
+    rightVersion: rightFileVersion.value,
+    rightPath: rightPath.value.trim(),
+    delimiter: props.delimiter ? props.delimiter[0] : ',',
+    keyColumn: keyColumn.value.trim(),
+    ignoreColumns: ignoreColumnsRaw.value.trim(),
+    amountColumn: amountColumnRaw.value.trim(),
+    amountTolerance: amountTolerance.value.trim(),
+    skipHeader: skipHeader.value,
+  }),
+)
+
+const isReportCurrent = computed(() =>
+  Boolean(report.value && reportSignature.value === currentInputSignature.value),
+)
+
+// 输入路径、文件版本或任意对账参数变动后立即作废旧报告与在途响应，防止错误导出或过期回写
+watch(currentInputSignature, () => {
+  reconcileRequestSeq += 1
+  activeReportSeq = 0
+  report.value = null
+  reportSignature.value = null
+})
 
 function parseIndexList(raw: string): number[] {
   return raw
@@ -46,13 +79,23 @@ function diffKindLabel(kind: string): string {
 }
 
 async function exportReconcileMd() {
-  if (!report.value) return
+  if (!isReportCurrent.value || !report.value) return
+  const snapshotReport = report.value
+  const snapshotSignature = reportSignature.value
+  const snapshotReportSeq = activeReportSeq
   const out = await pickSavePath(
-    `${deriveSiblingPath(report.value.leftFile, 'reconcile_report')}.md`,
+    `${deriveSiblingPath(snapshotReport.leftFile, 'reconcile_report')}.md`,
   )
   if (!out) return
+  if (
+    activeReportSeq !== snapshotReportSeq ||
+    reportSignature.value !== snapshotSignature ||
+    currentInputSignature.value !== snapshotSignature
+  ) {
+    return
+  }
   try {
-    await writeTextFile(out, formatReconcileReportMarkdown(report.value))
+    await writeTextFile(out, formatReconcileReportMarkdown(snapshotReport))
     emit('notify', 'info', `已导出对账诊断报告：${out}`)
   } catch (e) {
     emit('notify', 'error', String(e))
@@ -61,52 +104,75 @@ async function exportReconcileMd() {
 
 async function pickRightFile() {
   const selected = await pickLocalFile()
-  if (selected) rightPath.value = selected
+  if (selected) {
+    // 同路径重新选择文件也视为新文件版本，立即作废旧对账报告
+    rightPath.value = selected
+    rightFileVersion.value += 1
+  }
 }
 
 async function runReconcile(withExport = false) {
-  if (!props.filePath || !rightPath.value.trim() || props.busy) return
-  let exportDiffPath: string | null = null
-  if (withExport) {
-    exportDiffPath = await pickSavePath('reconcile-diff.csv')
-    if (!exportDiffPath) return
+  const leftFile = props.filePath
+  const rightFile = rightPath.value.trim()
+  if (!leftFile || !rightFile || props.busy) return
+  const signature = currentInputSignature.value
+  const seq = ++reconcileRequestSeq
+  const parsedKeys = parseIndexList(keyColumn.value)
+  const parsedIgnores = parseIndexList(ignoreColumnsRaw.value)
+  const amtCol = amountColumnRaw.value.trim() ? Number(amountColumnRaw.value.trim()) : null
+  const options = {
+    delimiter: props.delimiter ? props.delimiter[0] : ',',
+    csvQuoted: true,
+    keyColumn: parsedKeys.length === 1 ? parsedKeys[0] : null,
+    keyColumns: parsedKeys.length > 1 ? parsedKeys : [],
+    ignoreColumns: parsedIgnores,
+    amountColumn: amtCol !== null && Number.isInteger(amtCol) && amtCol >= 0 ? amtCol : null,
+    amountTolerance: amountTolerance.value.trim() || null,
+    skipHeader: skipHeader.value,
+    maxDiffs: 100,
+    maxKeys: null,
+    exportDiffPath: null as string | null,
   }
+  if (withExport) {
+    const exportDiffPath = await pickSavePath('reconcile-diff.csv')
+    if (
+      !exportDiffPath ||
+      props.busy ||
+      seq !== reconcileRequestSeq ||
+      currentInputSignature.value !== signature
+    ) {
+      return
+    }
+    options.exportDiffPath = exportDiffPath
+  }
+  // 每次正式发起新一轮对账即刻作废上一份报告，避免二次执行失败后仍可导出旧报告
+  activeReportSeq = 0
+  report.value = null
+  reportSignature.value = null
   const taskId = createTaskId('reconcile')
-  emit('taskStart', taskId, '正在流式执行双文件离线对账…')
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在流式执行双文件离线对账…', leftFile)
   try {
-    const parsedKeys = parseIndexList(keyColumn.value)
-    const parsedIgnores = parseIndexList(ignoreColumnsRaw.value)
-    const amtCol = amountColumnRaw.value.trim() ? Number(amountColumnRaw.value.trim()) : null
-    report.value = await reconcileFiles(
-      taskId,
-      props.filePath,
-      rightPath.value.trim(),
-      {
-        delimiter: props.delimiter ? props.delimiter[0] : ',',
-        csvQuoted: true,
-        keyColumn: parsedKeys.length === 1 ? parsedKeys[0] : null,
-        keyColumns: parsedKeys.length > 1 ? parsedKeys : [],
-        ignoreColumns: parsedIgnores,
-        amountColumn: amtCol !== null && Number.isInteger(amtCol) && amtCol >= 0 ? amtCol : null,
-        amountTolerance: amountTolerance.value.trim() || null,
-        skipHeader: skipHeader.value,
-        maxDiffs: 100,
-        maxKeys: null,
-        exportDiffPath,
-      },
-      (p) => emit('taskProgress', p),
+    const res = await reconcileFiles(taskId, leftFile, rightFile, options, (p) =>
+      emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      report.value.identical ? 'info' : 'error',
-      report.value.identical
-        ? `对账完全一致（${report.value.matchedCount.toLocaleString()} 条，耗时 ${formatDuration(report.value.elapsedMs)}）`
-        : `发现差异：左多 ${report.value.leftOnlyCount} / 右多 ${report.value.rightOnlyCount} / 内容不符 ${report.value.mismatchCount}`,
-    )
+    const summary = res.identical
+      ? `对账完全一致（${res.matchedCount.toLocaleString()} 条，耗时 ${formatDuration(res.elapsedMs)}）`
+      : `发现差异：左多 ${res.leftOnlyCount} / 右多 ${res.rightOnlyCount} / 内容不符 ${res.mismatchCount}`
+    outcome = res.identical
+      ? { status: 'success', summary, outputPath: res.exportedPath }
+      : { status: 'error', message: summary }
+    if (seq !== reconcileRequestSeq || currentInputSignature.value !== signature) return
+    report.value = res
+    reportSignature.value = signature
+    activeReportSeq = seq
+    emit('notify', res.identical ? 'info' : 'error', summary)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (seq !== reconcileRequestSeq || currentInputSignature.value !== signature) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 </script>
@@ -204,7 +270,10 @@ async function runReconcile(withExport = false) {
       </div>
     </section>
 
-    <section v-if="report" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+    <section
+      v-if="report && isReportCurrent"
+      class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
+    >
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-xs font-medium text-[var(--foreground)]">对账结果汇总</span>

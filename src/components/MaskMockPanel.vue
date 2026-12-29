@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Download, Plus, Shield, Sparkles, Trash2 } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { deriveSiblingPath, formatBytes } from '@/lib/format'
 import { createTaskId, generateMockFile, maskFile, pickSavePath, writeTextFile } from '@/lib/ipc'
 import type {
@@ -11,19 +12,21 @@ import type {
   MaskReport,
   MockFormat,
   MockGenerateReport,
+  TaskOutcome,
   TaskProgress,
 } from '@/types/toolkit'
 
 const props = defineProps<{
   filePath: string
+  fileVersion?: number
   delimiter: string
   busy: boolean
 }>()
 
 const emit = defineEmits<{
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -36,6 +39,19 @@ const maskRules = ref<ColumnMaskRule[]>([
 const maskGenChk = ref(true)
 const maskHasHeader = ref(true)
 const maskReport = ref<MaskReport | null>(null)
+const maskReportContext = ref<{ sourcePath: string; rules: ColumnMaskRule[] } | null>(null)
+let maskRequestSeq = 0
+let activeReportSeq = 0
+
+watch(
+  () => [props.filePath, props.fileVersion ?? 0] as const,
+  () => {
+    maskRequestSeq += 1
+    activeReportSeq = 0
+    maskReport.value = null
+    maskReportContext.value = null
+  },
+)
 
 // 仿真造数参数
 const mockFormat = ref<MockFormat>('CSV')
@@ -56,21 +72,24 @@ function removeMaskRule(index: number) {
 }
 
 async function exportMaskAuditReport() {
-  if (!maskReport.value) return
+  if (!maskReport.value || !maskReportContext.value) return
+  const snapshotReport = maskReport.value
+  const snapshotCtx = maskReportContext.value
+  const snapshotSeq = activeReportSeq
   const target = await pickSavePath('mask-audit-report.md')
-  if (!target) return
-  const rulesText = maskRules.value
+  if (!target || activeReportSeq !== snapshotSeq) return
+  const rulesText = snapshotCtx.rules
     .map((r) => `- 列 \`${r.columnIndex}\` → \`${r.strategy}\``)
     .join('\n')
   const md = [
     '# OttoK 离线脱敏合规审计摘要',
     '',
     `- 脱敏时间：${new Date().toISOString()}`,
-    `- 源文件：\`${props.filePath}\``,
-    `- 脱敏产物：\`${maskReport.value.outputPath}\``,
-    `- 伴随 .chk：\`${maskReport.value.chkPath ?? '未生成'}\``,
-    `- 总处理行数：${maskReport.value.totalLines.toLocaleString()}`,
-    `- 已脱敏单元格：${maskReport.value.maskedCells.toLocaleString()}`,
+    `- 源文件：\`${snapshotCtx.sourcePath}\``,
+    `- 脱敏产物：\`${snapshotReport.outputPath}\``,
+    `- 伴随 .chk：\`${snapshotReport.chkPath ?? '未生成'}\``,
+    `- 总处理行数：${snapshotReport.totalLines.toLocaleString()}`,
+    `- 已脱敏单元格：${snapshotReport.maskedCells.toLocaleString()}`,
     '',
     '## 应用的脱敏规则',
     rulesText,
@@ -84,45 +103,53 @@ async function exportMaskAuditReport() {
 }
 
 async function runMask() {
-  if (!props.filePath || props.busy || maskRules.value.length === 0) return
-  const out = await pickSavePath(deriveSiblingPath(props.filePath, 'masked'))
-  if (!out) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy || maskRules.value.length === 0) return
+  const seq = ++maskRequestSeq
+  const appliedRules = maskRules.value.map((r) => ({
+    columnIndex: Math.max(0, Number(r.columnIndex) || 0),
+    strategy: r.strategy,
+  }))
+  const out = await pickSavePath(deriveSiblingPath(targetPath, 'masked'))
+  if (!out || props.busy || seq !== maskRequestSeq || props.filePath !== targetPath) return
+  activeReportSeq = 0
+  maskReport.value = null
+  maskReportContext.value = null
   const taskId = createTaskId('mask')
-  emit('taskStart', taskId, '正在流式执行多列敏感字段离线脱敏…')
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在流式执行多列敏感字段离线脱敏…', targetPath)
   try {
-    maskReport.value = await maskFile(
+    const res = await maskFile(
       taskId,
-      props.filePath,
+      targetPath,
       {
         outputPath: out,
         delimiter: props.delimiter ? props.delimiter[0] : ',',
         csvQuoted: true,
         hasHeader: maskHasHeader.value,
-        rules: maskRules.value.map((r) => ({
-          columnIndex: Math.max(0, Number(r.columnIndex) || 0),
-          strategy: r.strategy,
-        })),
+        rules: appliedRules,
         generateChk: maskGenChk.value,
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    if (maskReport.value.maskedCells === 0 && maskReport.value.totalLines > 0) {
-      emit(
-        'notify',
-        'error',
-        `脱敏完成但命中 0 个单元格（共 ${maskReport.value.totalLines} 行），请检查列号（0-based）或是否误勾了「首行为表头」`,
-      )
-    } else {
-      emit(
-        'notify',
-        'info',
-        `脱敏完成：已脱敏 ${maskReport.value.maskedCells.toLocaleString()} 个单元格 → ${maskReport.value.outputPath}`,
-      )
-    }
+    const zeroHit = res.maskedCells === 0 && res.totalLines > 0
+    const msg = zeroHit
+      ? `脱敏完成但命中 0 个单元格（共 ${res.totalLines} 行），请检查列号（0-based）或是否误勾了「首行为表头」`
+      : `脱敏完成：已脱敏 ${res.maskedCells.toLocaleString()} 个单元格 → ${res.outputPath}`
+    outcome = zeroHit
+      ? { status: 'error', message: msg }
+      : { status: 'success', summary: msg, outputPath: res.outputPath }
+    if (seq !== maskRequestSeq || props.filePath !== targetPath) return
+    maskReport.value = res
+    maskReportContext.value = { sourcePath: targetPath, rules: appliedRules }
+    activeReportSeq = seq
+    emit('notify', zeroHit ? 'error' : 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (seq !== maskRequestSeq || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
@@ -130,9 +157,11 @@ async function runMock() {
   if (props.busy) return
   const defaultName = mockFormat.value === 'CSV' ? 'mock_orders.csv' : 'mock_orders.dat'
   const out = await pickSavePath(defaultName)
-  if (!out) return
+  if (!out || props.busy) return
+  mockReport.value = null
   const taskId = createTaskId('mock')
-  emit('taskStart', taskId, `正在流式生成 ${mockRows.value.toLocaleString()} 行仿真测试文件…`)
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, `正在流式生成 ${mockRows.value.toLocaleString()} 行仿真测试文件…`, null)
   try {
     mockReport.value = await generateMockFile(
       taskId,
@@ -144,17 +173,16 @@ async function runMock() {
         badRowEvery: Math.max(0, Number(mockBadEvery.value) || 0),
         generateChk: mockGenChk.value,
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `仿真文件已生成：${formatBytes(mockReport.value.byteSize)}（共 ${mockReport.value.totalLines.toLocaleString()} 行）`,
-    )
+    const msg = `仿真文件已生成：${formatBytes(mockReport.value.byteSize)}（共 ${mockReport.value.totalLines.toLocaleString()} 行）`
+    outcome = { status: 'success', summary: msg, outputPath: mockReport.value.outputPath }
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 </script>

@@ -35,6 +35,17 @@ export interface LoginOutcome {
   mustChangePassword: boolean
 }
 
+/** 格式化平台用户显示名：tenantId 为空时仅展示用户名，禁止拼出 admin@null */
+export function formatPlatformUserLabel(
+  status: Pick<PlatformSessionStatus, 'username' | 'tenantId'>,
+  separator = '@',
+): string {
+  const user = status.username?.trim() ?? ''
+  if (!user) return ''
+  const tenant = status.tenantId?.trim() ?? ''
+  return tenant ? `${user}${separator}${tenant}` : user
+}
+
 export interface PlatformRoleAccess {
   isSystemTenant: boolean
   canSwitchTenant: boolean
@@ -113,7 +124,7 @@ export function usePlatformCredentials() {
     pendingMfaCredential.value = ''
   }
 
-  // 平台地址或账号发生变更时，立即清除旧密码、已保存标记与 MFA 临时态，并使在途异步回填与登录/MFA 请求全部失效
+  // 平台地址或账号发生变更时，立即同步清除旧密码、已保存标记与 MFA 临时态，并使在途异步回填与登录/MFA 请求全部失效
   watch(
     () => [baseUrl.value.trim(), username.value.trim()] as const,
     ([nextUrl, nextUser], [prevUrl, prevUser]) => {
@@ -124,15 +135,20 @@ export function usePlatformCredentials() {
       hasSavedPassword.value = false
       resetMfaState()
     },
+    { flush: 'sync' },
   )
 
-  // 取消勾选“记住密码”时立即作废在途钥匙串回填请求，防止旧异步结果反手写回输入框
-  watch(rememberPassword, (enabled) => {
-    if (!enabled) {
-      hydrateSeq += 1
-      hasSavedPassword.value = false
-    }
-  })
+  // 取消勾选“记住密码”时立即同步作废在途钥匙串回填请求，防止旧异步结果反手写回输入框
+  watch(
+    rememberPassword,
+    (enabled) => {
+      if (!enabled) {
+        hydrateSeq += 1
+        hasSavedPassword.value = false
+      }
+    },
+    { flush: 'sync' },
+  )
 
   async function cancelMfa() {
     authEpoch += 1

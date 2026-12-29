@@ -14,21 +14,24 @@ import {
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { formatDuration, parseDelimitedRow } from '@/lib/format'
 import { createTaskId, pickSavePath, previewLines, previewTail, searchFile } from '@/lib/ipc'
-import type { FilePreview, FileSearchReport, TaskProgress } from '@/types/toolkit'
+import type { FilePreview, FileSearchReport, TaskOutcome, TaskProgress } from '@/types/toolkit'
 
 const props = defineProps<{
   filePath: string
+  fileVersion?: number
   delimiter: string
   highlightLine: number | null
+  highlightSeq?: number
   busy: boolean
 }>()
 
 const emit = defineEmits<{
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -99,8 +102,9 @@ const tableBodyRows = computed(() => {
   return tableRows.value
 })
 
-// 防止快速切换文件或翻页时，较慢的旧异步预览响应反向覆盖最新文件内容
+// 防止快速切换或清空文件时，较慢的旧异步预览/搜索响应反向覆盖最新状态
 let previewRequestSeq = 0
+let searchRequestSeq = 0
 
 async function loadPage(targetStart: number, highlight: number | null = null) {
   const filePath = props.filePath
@@ -114,7 +118,7 @@ async function loadPage(targetStart: number, highlight: number | null = null) {
     if (seq !== previewRequestSeq || props.filePath !== filePath) return
     preview.value = result
   } catch (e) {
-    if (seq !== previewRequestSeq) return
+    if (seq !== previewRequestSeq || props.filePath !== filePath) return
     emit('notify', 'error', String(e))
   }
 }
@@ -130,25 +134,31 @@ async function loadTail() {
     preview.value = result
     startLine.value = result.startLine
   } catch (e) {
-    if (seq !== previewRequestSeq) return
+    if (seq !== previewRequestSeq || props.filePath !== filePath) return
     emit('notify', 'error', String(e))
   }
 }
 
 async function runSearch(withExport = false) {
-  if (!props.filePath || !searchQuery.value.trim() || props.busy) return
+  const targetPath = props.filePath
+  if (!targetPath || !searchQuery.value.trim() || props.busy) return
+  const seq = ++searchRequestSeq
   let exportPath: string | null = null
   if (withExport) {
     exportPath = await pickSavePath('search-matches.txt')
-    if (!exportPath) return
+    if (!exportPath || props.busy || seq !== searchRequestSeq || props.filePath !== targetPath) {
+      return
+    }
   }
+  searchReport.value = null
   const taskId = createTaskId('search')
-  emit('taskStart', taskId, '正在流式检索大文件…')
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在流式检索大文件…', targetPath)
   try {
     const col = searchCol.value.trim() ? Number(searchCol.value.trim()) : null
-    searchReport.value = await searchFile(
+    const result = await searchFile(
       taskId,
-      props.filePath,
+      targetPath,
       {
         query: searchQuery.value,
         caseSensitive: caseSensitive.value,
@@ -158,33 +168,45 @@ async function runSearch(withExport = false) {
         maxMatches: 100,
         exportPath,
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `检索完成：命中 ${searchReport.value.totalMatches.toLocaleString()} 行（耗时 ${formatDuration(searchReport.value.elapsedMs)}）`,
-    )
+    const summary = `检索完成：命中 ${result.totalMatches.toLocaleString()} 行（耗时 ${formatDuration(result.elapsedMs)}）`
+    outcome = { status: 'success', summary, outputPath: result.exportedPath }
+    if (seq !== searchRequestSeq || props.filePath !== targetPath) return
+    searchReport.value = result
+    emit('notify', 'info', summary)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (seq !== searchRequestSeq || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 watch(
-  () => props.filePath,
-  (next) => {
+  () => [props.filePath, props.fileVersion ?? 0] as const,
+  ([next], prev) => {
+    previewRequestSeq += 1
+    searchRequestSeq += 1
+    preview.value = null
+    searchReport.value = null
+    activeHighlight.value = null
+    startLine.value = 1
     if (next) {
-      void loadPage(1, null)
+      if (prev === undefined && props.highlightLine) {
+        void loadPage(Math.max(1, props.highlightLine - 5), props.highlightLine)
+      } else {
+        void loadPage(1, null)
+      }
     }
   },
   { immediate: true },
 )
 
 watch(
-  () => props.highlightLine,
-  (line) => {
+  () => [props.highlightLine, props.highlightSeq ?? 0] as const,
+  ([line]) => {
     if (line && props.filePath) {
       void loadPage(Math.max(1, line - 5), line)
     }

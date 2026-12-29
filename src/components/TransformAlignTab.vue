@@ -4,6 +4,7 @@ import { Columns3, Plus, Split, Trash2, Wrench } from 'lucide-vue-next'
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { deriveSiblingPath } from '@/lib/format'
 import { createTaskId, pickLocalDirectory, pickSavePath, revealInFolder } from '@/lib/ipc'
 import {
@@ -22,18 +23,19 @@ import type {
   FixedWidthReport,
   OverflowPolicy,
 } from '@/types/ops'
-import type { TaskProgress } from '@/types/toolkit'
+import type { TaskOutcome, TaskProgress } from '@/types/toolkit'
 
 const props = defineProps<{
   filePath: string
+  fileVersion?: number
   delimiter: string
   busy: boolean
 }>()
 
 const emit = defineEmits<{
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -62,10 +64,12 @@ const splitColIndex = ref(1)
 const splitColHasHeader = ref(true)
 const splitColPrefix = ref('group_')
 const splitColReport = ref<ColumnSplitReport | null>(null)
+let fileEpoch = 0
 
 watch(
-  () => props.filePath,
+  () => [props.filePath, props.fileVersion ?? 0] as const,
   () => {
+    fileEpoch += 1
     alignReport.value = null
     fixedReport.value = null
     fixedConvertReport.value = null
@@ -98,15 +102,19 @@ function removeFixedField(idx: number) {
 }
 
 async function runDelimitedAlign() {
-  if (!props.filePath || props.busy) return
-  const out = await pickSavePath(deriveSiblingPath(props.filePath, 'aligned'))
-  if (!out) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
+  const epoch = fileEpoch
+  const out = await pickSavePath(deriveSiblingPath(targetPath, 'aligned'))
+  if (!out || props.busy || epoch !== fileEpoch || props.filePath !== targetPath) return
+  alignReport.value = null
   const taskId = createTaskId('align')
-  emit('taskStart', taskId, '正在流式对齐分隔符列数…')
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在流式对齐分隔符列数…', targetPath)
   try {
-    alignReport.value = await alignDelimitedFile(
+    const res = await alignDelimitedFile(
       taskId,
-      props.filePath,
+      targetPath,
       out,
       {
         delimiter: props.delimiter || ',',
@@ -116,33 +124,44 @@ async function runDelimitedAlign() {
         padValue: padValue.value,
         overflowPolicy: overflowPolicy.value,
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `列数对齐完成：补列 ${alignReport.value.paddedLines} 行，多列修复 ${alignReport.value.overflowFixedLines} 行`,
-    )
+    const msg = `列数对齐完成：补列 ${res.paddedLines} 行，多列修复 ${res.overflowFixedLines} 行`
+    outcome = { status: 'success', summary: msg, outputPath: res.outputPath }
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
+    alignReport.value = res
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 async function runFixedWidth(withOutput: boolean) {
-  if (!props.filePath || props.busy) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
+  const epoch = fileEpoch
   let out: string | null = null
   if (withOutput) {
-    out = await pickSavePath(deriveSiblingPath(props.filePath, 'fixed_aligned'))
-    if (!out) return
+    out = await pickSavePath(deriveSiblingPath(targetPath, 'fixed_aligned'))
+    if (!out || props.busy || epoch !== fileEpoch || props.filePath !== targetPath) return
   }
+  fixedReport.value = null
   const taskId = createTaskId('fixed')
-  emit('taskStart', taskId, withOutput ? '正在流式对齐定长文件…' : '正在流式检测定长字节宽…')
+  let outcome: TaskOutcome | undefined
+  emit(
+    'taskStart',
+    taskId,
+    withOutput ? '正在流式对齐定长文件…' : '正在流式检测定长字节宽…',
+    targetPath,
+  )
   try {
-    fixedReport.value = await checkOrAlignFixedWidth(
+    const res = await checkOrAlignFixedWidth(
       taskId,
-      props.filePath,
+      targetPath,
       out,
       {
         fields: sanitizedFixedFields(),
@@ -150,31 +169,37 @@ async function runFixedWidth(withOutput: boolean) {
         truncateOverflow: fixedTruncate.value,
         maxIssues: 30,
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `定长检测完成（期望 ${fixedReport.value.expectedLineBytes}B）：合格 ${fixedReport.value.validLines} 行，偏短 ${fixedReport.value.shortLines}，偏长 ${fixedReport.value.longLines}`,
-    )
+    const msg = `定长检测完成（期望 ${res.expectedLineBytes}B）：合格 ${res.validLines} 行，偏短 ${res.shortLines}，偏长 ${res.longLines}`
+    outcome = { status: 'success', summary: msg, outputPath: res.outputPath }
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
+    fixedReport.value = res
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 async function runFixedConvert() {
-  if (!props.filePath || props.busy) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
+  const epoch = fileEpoch
   const suffix = fixedConvertDir.value === 'FIXED_TO_DELIMITED' ? 'from_fixed' : 'to_fixed'
-  const out = await pickSavePath(deriveSiblingPath(props.filePath, suffix))
-  if (!out) return
+  const out = await pickSavePath(deriveSiblingPath(targetPath, suffix))
+  if (!out || props.busy || epoch !== fileEpoch || props.filePath !== targetPath) return
+  fixedConvertReport.value = null
   const taskId = createTaskId('fixed_convert')
-  emit('taskStart', taskId, '正在流式执行定长与分隔符互转…')
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在流式执行定长与分隔符互转…', targetPath)
   try {
-    fixedConvertReport.value = await convertFixedDelimited(
+    const res = await convertFixedDelimited(
       taskId,
-      props.filePath,
+      targetPath,
       out,
       {
         direction: fixedConvertDir.value,
@@ -185,30 +210,36 @@ async function runFixedConvert() {
         hasHeader: fixedConvertHeader.value,
         trimPadding: true,
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `互转完成：处理 ${fixedConvertReport.value.processedLines} 行，超长安全截断 ${fixedConvertReport.value.truncatedFields} 字段`,
-    )
+    const msg = `互转完成：处理 ${res.processedLines} 行，超长安全截断 ${res.truncatedFields} 字段`
+    outcome = { status: 'success', summary: msg, outputPath: res.outputPath }
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
+    fixedConvertReport.value = res
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 async function runSplitByColumn() {
-  if (!props.filePath || props.busy) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
+  const epoch = fileEpoch
   const dir = await pickLocalDirectory()
-  if (!dir) return
+  if (!dir || props.busy || epoch !== fileEpoch || props.filePath !== targetPath) return
+  splitColReport.value = null
   const taskId = createTaskId('split_col')
-  emit('taskStart', taskId, '正在按列值流式分组拆分…')
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在按列值流式分组拆分…', targetPath)
   try {
-    splitColReport.value = await splitByColumn(
+    const res = await splitByColumn(
       taskId,
-      props.filePath,
+      targetPath,
       dir,
       {
         delimiter: props.delimiter || ',',
@@ -218,17 +249,19 @@ async function runSplitByColumn() {
         filePrefix: splitColPrefix.value || 'part_',
         maxOpenFiles: 64,
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `分组拆分完成：共生成 ${splitColReport.value.groupCount} 个分组文件（${splitColReport.value.totalDataLines} 行数据）`,
-    )
+    const msg = `分组拆分完成：共生成 ${res.groupCount} 个分组文件（${res.totalDataLines} 行数据）`
+    outcome = { status: 'success', summary: msg, outputPath: res.outputDir }
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
+    splitColReport.value = res
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 </script>

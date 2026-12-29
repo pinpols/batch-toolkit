@@ -3,24 +3,26 @@ import { ref, watch } from 'vue'
 import { Filter, Scissors } from 'lucide-vue-next'
 
 import UiButton from '@/components/ui/UiButton.vue'
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { deriveSiblingPath, formatBytes } from '@/lib/format'
 import { createTaskId, pickSavePath, revealInFolder } from '@/lib/ipc'
 import { extractLogTrace, sliceLogByTime } from '@/lib/ipcOps'
 import type { LogLevel, LogTimeSliceReport, LogTraceExtractReport } from '@/types/ops'
-import type { TaskProgress } from '@/types/toolkit'
+import type { TaskOutcome, TaskProgress } from '@/types/toolkit'
 
 const props = defineProps<{
   tab: 'slice' | 'trace'
   filePath: string
+  fileVersion?: number
   busy: boolean
   prefillStart?: string
   prefillEnd?: string
 }>()
 
 const emit = defineEmits<{
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -34,10 +36,12 @@ const traceIgnoreCase = ref(false)
 const traceLevels = ref<LogLevel[]>([])
 const traceMaxEvents = ref(0)
 const traceReport = ref<LogTraceExtractReport | null>(null)
+let fileEpoch = 0
 
 watch(
-  () => props.filePath,
+  () => [props.filePath, props.fileVersion ?? 0] as const,
   () => {
+    fileEpoch += 1
     sliceStart.value = ''
     sliceEnd.value = ''
     sliceReport.value = null
@@ -60,41 +64,48 @@ function toggleLevel(lv: LogLevel) {
 }
 
 async function runSlice() {
-  if (!props.filePath || props.busy) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
   if (!sliceStart.value.trim() || !sliceEnd.value.trim()) {
     emit('notify', 'error', '请填写起始与结束时间（例如 2026-12-26 02:10:00）')
     return
   }
-  const out = await pickSavePath(deriveSiblingPath(props.filePath, 'slice'))
-  if (!out) return
+  const epoch = fileEpoch
+  const out = await pickSavePath(deriveSiblingPath(targetPath, 'slice'))
+  if (!out || props.busy || epoch !== fileEpoch || props.filePath !== targetPath) return
+  sliceReport.value = null
   const taskId = createTaskId('log_slice')
-  emit('taskStart', taskId, '正在定位时间窗并流式导出日志切片…')
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在定位时间窗并流式导出日志切片…', targetPath)
   try {
-    sliceReport.value = await sliceLogByTime(
+    const res = await sliceLogByTime(
       taskId,
-      props.filePath,
+      targetPath,
       out,
       {
         startTime: sliceStart.value.trim(),
         endTime: sliceEnd.value.trim(),
         forceLinear: sliceLinear.value,
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `切片完成（${sliceReport.value.usedBinarySearch ? '二分查找命中' : '顺序扫描'}）：导出 ${sliceReport.value.matchedLines} 行（${formatBytes(sliceReport.value.outputBytes)}），耗时 ${sliceReport.value.elapsedMs}ms`,
-    )
+    const msg = `切片完成（${res.usedBinarySearch ? '二分查找命中' : '顺序扫描'}）：导出 ${res.matchedLines} 行（${formatBytes(res.outputBytes)}），耗时 ${res.elapsedMs}ms`
+    outcome = { status: 'success', summary: msg, outputPath: res.outputPath }
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
+    sliceReport.value = res
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 async function runTraceExtract() {
-  if (!props.filePath || props.busy) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
   const keywords = traceKeywords.value
     .split(/[,，\n]/)
     .map((s) => s.trim())
@@ -103,14 +114,17 @@ async function runTraceExtract() {
     emit('notify', 'error', '请输入至少一个 traceId / 关键词，或勾选目标日志级别')
     return
   }
-  const out = await pickSavePath(deriveSiblingPath(props.filePath, 'trace'))
-  if (!out) return
+  const epoch = fileEpoch
+  const out = await pickSavePath(deriveSiblingPath(targetPath, 'trace'))
+  if (!out || props.busy || epoch !== fileEpoch || props.filePath !== targetPath) return
+  traceReport.value = null
   const taskId = createTaskId('log_trace')
-  emit('taskStart', taskId, '正在按多行事件流式抽丝链路日志…')
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在按多行事件流式抽丝链路日志…', targetPath)
   try {
-    traceReport.value = await extractLogTrace(
+    const res = await extractLogTrace(
       taskId,
-      props.filePath,
+      targetPath,
       out,
       {
         keywords,
@@ -118,17 +132,19 @@ async function runTraceExtract() {
         levels: traceLevels.value,
         maxEvents: Math.max(0, traceMaxEvents.value),
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `提取完成：命中 ${traceReport.value.matchedEvents} 条多行事件（${traceReport.value.writtenLines} 行），耗时 ${traceReport.value.elapsedMs}ms`,
-    )
+    const msg = `提取完成：命中 ${res.matchedEvents} 条多行事件（${res.writtenLines} 行），耗时 ${res.elapsedMs}ms`
+    outcome = { status: 'success', summary: msg, outputPath: res.outputPath }
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
+    traceReport.value = res
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 </script>

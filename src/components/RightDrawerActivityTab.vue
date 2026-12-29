@@ -5,19 +5,19 @@ import { FolderOpen, Trash2 } from 'lucide-vue-next'
 import type { RunningTask } from '@/composables/useTaskQueue'
 import { clearTaskHistory, listTaskHistory } from '@/lib/ipc'
 import { openLocalDataDir } from '@/lib/ipcOps'
-import type { TaskHistoryRecord, WorkbenchModule } from '@/types/toolkit'
+import type { TaskHistoryRecord, TaskSlot } from '@/types/toolkit'
 
 const props = defineProps<{
   active: boolean
   runningTasks: RunningTask[]
-  moduleTitles: Record<WorkbenchModule, string>
+  moduleTitles: Record<TaskSlot, string>
   historyVersion: number
 }>()
 
 const emit = defineEmits<{
-  openFile: [path: string, module?: WorkbenchModule]
+  openFile: [path: string, module?: TaskSlot]
   revealPath: [path: string]
-  jumpModule: [module: WorkbenchModule]
+  jumpModule: [module: TaskSlot]
   cancelTask: [taskId: string]
   notify: [kind: 'info' | 'error', message: string]
 }>()
@@ -191,7 +191,7 @@ watch(
               <span
                 class="shrink-0 rounded bg-[var(--muted)]/85 px-1.5 py-0.5 text-[11px] leading-none text-[var(--muted-foreground)]"
               >
-                {{ moduleTitles[item.module as WorkbenchModule] || item.module }}
+                {{ moduleTitles[item.module as TaskSlot] || item.module }}
               </span>
             </div>
             <span class="shrink-0 font-mono text-[11px] tabular text-[var(--muted-foreground)]">
@@ -213,7 +213,7 @@ watch(
                 v-if="item.inputPath"
                 type="button"
                 class="cursor-pointer rounded px-1.5 py-0.5 text-xs text-[var(--muted-foreground)] transition hover:bg-[var(--card)] hover:text-[var(--foreground)]"
-                @click="emit('openFile', item.inputPath, item.module as WorkbenchModule)"
+                @click="emit('openFile', item.inputPath, item.module as TaskSlot)"
               >
                 重开
               </button>

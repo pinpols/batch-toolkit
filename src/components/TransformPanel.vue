@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Combine, Eraser, FileArchive, FileSliders, Languages, Scissors } from 'lucide-vue-next'
 
 import FormatConvertTab from '@/components/FormatConvertTab.vue'
@@ -7,6 +7,7 @@ import TransformAlignTab from '@/components/TransformAlignTab.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiTabs from '@/components/ui/UiTabs.vue'
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { deriveSiblingPath, formatBytes } from '@/lib/format'
 import {
   cleanFile,
@@ -30,20 +31,22 @@ import type {
   SourceEncoding,
   SplitReport,
   TargetLineEnding,
+  TaskOutcome,
   TaskProgress,
   TranscodeReport,
 } from '@/types/toolkit'
 
 const props = defineProps<{
   filePath: string
+  fileVersion?: number
   delimiter: string
   busy: boolean
 }>()
 
 const emit = defineEmits<{
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -54,6 +57,19 @@ const splitReport = ref<SplitReport | null>(null)
 const mergeReport = ref<MergeReport | null>(null)
 const transcodeReport = ref<TranscodeReport | null>(null)
 const gzipTransformReport = ref<GzipTransformReport | null>(null)
+let fileEpoch = 0
+
+watch(
+  () => [props.filePath, props.fileVersion ?? 0] as const,
+  () => {
+    fileEpoch += 1
+    cleanReport.value = null
+    normalizeReport.value = null
+    splitReport.value = null
+    transcodeReport.value = null
+    gzipTransformReport.value = null
+  },
+)
 
 const targetEol = ref<TargetLineEnding>('LF')
 const stripBom = ref(true)
@@ -73,139 +89,156 @@ const ENCODING_OPTIONS: [SourceEncoding, string][] = [
   ['UTF16_BE', 'UTF-16BE'],
   ['WINDOWS1252', 'Windows-1252'],
 ]
+const isFileActive = (epoch: number, path: string) => epoch === fileEpoch && props.filePath === path
 
 async function handleDetectEncoding() {
-  if (!props.filePath) return
+  const targetPath = props.filePath
+  if (!targetPath) return
+  const epoch = fileEpoch
   try {
-    const res = await detectEncoding(props.filePath)
+    const res = await detectEncoding(targetPath)
+    if (!isFileActive(epoch, targetPath)) return
     emit(
       'notify',
       'info',
       `字符集探测结果：${res.detected}（${res.hasBom ? '含 BOM' : '无 BOM'}，置信度 ${res.confidence}）`,
     )
   } catch (e) {
-    emit('notify', 'error', String(e))
+    if (isFileActive(epoch, targetPath)) emit('notify', 'error', String(e))
   }
 }
 
 async function runStreamTask(
   prefix: string,
   label: string,
-  runner: (taskId: string, onProgress: (p: TaskProgress) => void) => Promise<string>,
+  inputPath: string | null,
+  fileScoped: boolean,
+  runner: (
+    taskId: string,
+    onProgress: (p: TaskProgress) => void,
+    isCurrent: () => boolean,
+  ) => Promise<string | null>,
 ) {
   const taskId = createTaskId(prefix)
-  emit('taskStart', taskId, label)
+  const epoch = fileEpoch
+  const isCurrent = () => !fileScoped || isFileActive(epoch, inputPath ?? '')
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, label, inputPath)
   try {
-    const summary = await runner(taskId, (p) => emit('taskProgress', p))
-    emit('notify', 'info', summary)
+    const summary = await runner(taskId, (p) => emit('taskProgress', taskId, p), isCurrent)
+    outcome = { status: 'success', summary: summary ?? undefined }
+    if (summary && isCurrent()) emit('notify', 'info', summary)
   } catch (e) {
-    emit('notify', 'error', String(e))
+    outcome = taskErrorOutcome(e)
+    if (isCurrent()) emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 async function runTranscode() {
-  if (!props.filePath || props.busy) return
-  const out = await pickSavePath(deriveSiblingPath(props.filePath, 'utf8'))
-  if (!out) return
-  await runStreamTask('transcode', '正在流式转码为 UTF-8…', async (taskId, onProgress) => {
-    const res = await transcodeFile(
-      taskId,
-      props.filePath,
-      {
-        outputPath: out,
-        sourceEncoding: sourceEncoding.value,
-        targetLineEnding: targetEol.value,
-        stripUtf8Bom: true,
-        generateChk: transcodeGenChk.value,
-      },
-      onProgress,
-    )
-    transcodeReport.value = res
+  const src = props.filePath
+  if (!src || props.busy) return
+  const epoch = fileEpoch
+  const out = await pickSavePath(deriveSiblingPath(src, 'utf8'))
+  if (!out || props.busy || !isFileActive(epoch, src)) return
+  transcodeReport.value = null
+  const opts = {
+    outputPath: out,
+    sourceEncoding: sourceEncoding.value,
+    targetLineEnding: targetEol.value,
+    stripUtf8Bom: true,
+    generateChk: transcodeGenChk.value,
+  }
+  await runStreamTask('transcode', '正在流式转码为 UTF-8…', src, true, async (id, onP, cur) => {
+    const res = await transcodeFile(id, src, opts, onP)
+    if (cur()) transcodeReport.value = res
     return `转码完成（${res.detectedEncoding} → UTF-8，写出 ${formatBytes(res.bytesWritten)}）`
   })
 }
 
 async function runGzip(decompress: boolean) {
-  if (!props.filePath || props.busy) return
-  const defaultOut = decompress
-    ? props.filePath.replace(/\.gz$/i, '') || 'decompressed.csv'
-    : `${props.filePath}.gz`
-  const out = await pickSavePath(defaultOut)
-  if (!out) return
+  const src = props.filePath
+  if (!src || props.busy) return
+  const epoch = fileEpoch
+  const out = await pickSavePath(
+    decompress ? src.replace(/\.gz$/i, '') || 'decompressed.csv' : `${src}.gz`,
+  )
+  if (!out || props.busy || !isFileActive(epoch, src)) return
+  gzipTransformReport.value = null
   await runStreamTask(
     decompress ? 'gunzip' : 'gzip',
     decompress ? '正在流式解压 .gz…' : '正在流式压缩为 .gz…',
-    async (taskId, onProgress) => {
+    src,
+    true,
+    async (id, onP, cur) => {
       const res = decompress
-        ? await decompressGzip(taskId, props.filePath, out, gzipGenChk.value, onProgress)
-        : await compressGzip(taskId, props.filePath, out, gzipGenChk.value, onProgress)
-      gzipTransformReport.value = res
+        ? await decompressGzip(id, src, out, gzipGenChk.value, onP)
+        : await compressGzip(id, src, out, gzipGenChk.value, onP)
+      if (cur()) gzipTransformReport.value = res
       return `${decompress ? '解压' : '压缩'}完成：${formatBytes(res.inputBytes)} → ${formatBytes(res.outputBytes)}`
     },
   )
 }
 
 async function runClean() {
-  if (!props.filePath || props.busy) return
-  const cleanOut = deriveSiblingPath(props.filePath, 'clean')
-  const badOut = deriveSiblingPath(props.filePath, 'bad')
-  await runStreamTask('clean', '正在流式剥离坏行…', async (taskId, onProgress) => {
+  const src = props.filePath
+  if (!src || props.busy) return
+  cleanReport.value = null
+  const opts = {
+    delimiter: props.delimiter?.[0] ?? ',',
+    csvQuoted: true,
+    fixedByteWidth: null,
+    maxIssues: 50,
+    skipHeaderLines: 0,
+    skipFooterLines: 0,
+  }
+  await runStreamTask('clean', '正在流式剥离坏行…', src, true, async (id, onP, cur) => {
     const res = await cleanFile(
-      taskId,
-      props.filePath,
-      cleanOut,
-      badOut,
-      {
-        delimiter: props.delimiter ? props.delimiter[0] : ',',
-        csvQuoted: true,
-        fixedByteWidth: null,
-        maxIssues: 50,
-        skipHeaderLines: 0,
-        skipFooterLines: 0,
-      },
-      onProgress,
+      id,
+      src,
+      deriveSiblingPath(src, 'clean'),
+      deriveSiblingPath(src, 'bad'),
+      opts,
+      onP,
     )
-    cleanReport.value = res
+    if (cur()) cleanReport.value = res
     return `剥离完成：合法 ${res.cleanLines.toLocaleString()} 行，异常 ${res.badLines.toLocaleString()} 行`
   })
 }
 
 async function runNormalize() {
-  if (!props.filePath || props.busy) return
-  const out = await pickSavePath(deriveSiblingPath(props.filePath, 'normalized'))
-  if (!out) return
-  await runStreamTask('norm', '正在流式去 BOM 并规范化换行符…', async (taskId, onProgress) => {
-    const res = await normalizeFile(
-      taskId,
-      props.filePath,
-      { outputPath: out, targetLineEnding: targetEol.value, stripUtf8Bom: stripBom.value },
-      onProgress,
-    )
-    normalizeReport.value = res
+  const src = props.filePath
+  if (!src || props.busy) return
+  const epoch = fileEpoch
+  const out = await pickSavePath(deriveSiblingPath(src, 'normalized'))
+  if (!out || props.busy || !isFileActive(epoch, src)) return
+  normalizeReport.value = null
+  const opts = { outputPath: out, targetLineEnding: targetEol.value, stripUtf8Bom: stripBom.value }
+  await runStreamTask('norm', '正在流式去 BOM 并规范化换行符…', src, true, async (id, onP, cur) => {
+    const res = await normalizeFile(id, src, opts, onP)
+    if (cur()) normalizeReport.value = res
     return `规范化写出完成：${res.outputPath}`
   })
 }
 
 async function runSplit() {
-  if (!props.filePath || props.busy) return
+  const src = props.filePath
+  if (!src || props.busy) return
+  const epoch = fileEpoch
   const outDir = await pickLocalDirectory()
-  if (!outDir) return
-  await runStreamTask('split', '正在流式分片大文件…', async (taskId, onProgress) => {
-    const res = await splitFile(
-      taskId,
-      props.filePath,
-      {
-        outputDir: outDir,
-        maxLines: Math.max(1, Number(splitMaxLines.value) || 100000),
-        maxBytes: null,
-        preserveHeader: splitPreserveHeader.value,
-        generateChk: splitGenChk.value,
-      },
-      onProgress,
-    )
-    splitReport.value = res
+  if (!outDir || props.busy || !isFileActive(epoch, src)) return
+  splitReport.value = null
+  const opts = {
+    outputDir: outDir,
+    maxLines: Math.max(1, Number(splitMaxLines.value) || 100000),
+    maxBytes: null,
+    preserveHeader: splitPreserveHeader.value,
+    generateChk: splitGenChk.value,
+  }
+  await runStreamTask('split', '正在流式分片大文件…', src, true, async (id, onP, cur) => {
+    const res = await splitFile(id, src, opts, onP)
+    if (cur()) splitReport.value = res
     return `分片完成：共生成 ${res.shardCount} 个分片`
   })
 }
@@ -213,26 +246,23 @@ async function runSplit() {
 async function runMerge() {
   if (props.busy) return
   const inputs = await pickMultipleFiles()
-  if (inputs.length < 2) {
-    emit('notify', 'error', '请至少选择 2 个要合并的文件')
-    return
-  }
+  if (inputs.length < 2) return emit('notify', 'error', '请至少选择 2 个要合并的文件')
   const out = await pickSavePath('merged.csv')
-  if (!out) return
+  if (!out || props.busy) return
+  mergeReport.value = null
+  const opts = {
+    inputPaths: inputs,
+    outputPath: out,
+    skipSubsequentHeaders: mergeSkipHeaders.value,
+    generateChk: mergeGenChk.value,
+  }
   await runStreamTask(
     'merge',
     `正在流式合并 ${inputs.length} 个文件…`,
-    async (taskId, onProgress) => {
-      const res = await mergeFiles(
-        taskId,
-        {
-          inputPaths: inputs,
-          outputPath: out,
-          skipSubsequentHeaders: mergeSkipHeaders.value,
-          generateChk: mergeGenChk.value,
-        },
-        onProgress,
-      )
+    inputs[0] ?? null,
+    false,
+    async (id, onP) => {
+      const res = await mergeFiles(id, opts, onP)
       mergeReport.value = res
       return `合并完成：共 ${res.totalLines.toLocaleString()} 行（${formatBytes(res.totalBytes)}）`
     },
@@ -544,21 +574,23 @@ async function runMerge() {
     <TransformAlignTab
       v-show="activeSubTab === 'align'"
       :file-path="filePath"
+      :file-version="fileVersion"
       :delimiter="delimiter"
       :busy="busy"
-      @task-start="(id, label) => emit('taskStart', id, label)"
-      @task-progress="(p) => emit('taskProgress', p)"
-      @task-end="emit('taskEnd')"
+      @task-start="(id, label, p) => emit('taskStart', id, label, p)"
+      @task-progress="(id, p) => emit('taskProgress', id, p)"
+      @task-end="(id, o) => emit('taskEnd', id, o)"
       @notify="(k, m) => emit('notify', k, m)"
     />
     <FormatConvertTab
       v-show="activeSubTab === 'format'"
       :file-path="filePath"
+      :file-version="fileVersion"
       :delimiter="delimiter"
       :busy="busy"
-      @task-start="(id, label) => emit('taskStart', id, label)"
-      @task-progress="(p) => emit('taskProgress', p)"
-      @task-end="emit('taskEnd')"
+      @task-start="(id, label, p) => emit('taskStart', id, label, p)"
+      @task-progress="(id, p) => emit('taskProgress', id, p)"
+      @task-end="(id, o) => emit('taskEnd', id, o)"
       @notify="(k, m) => emit('notify', k, m)"
     />
   </div>

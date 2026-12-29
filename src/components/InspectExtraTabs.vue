@@ -4,6 +4,7 @@ import { BarChart3, Download, FileCode2, FolderOpen, FolderSearch, Play } from '
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { buildBatchConsoleFileTemplate, buildTenantPackageSchemaPreset } from '@/lib/fileTemplate'
 import { formatBytes, formatDuration } from '@/lib/format'
 import {
@@ -23,21 +24,23 @@ import type {
   FileProfileReport,
   OttokSchemaContract,
   SchemaValidateReport,
+  TaskOutcome,
   TaskProgress,
 } from '@/types/toolkit'
 
 const props = defineProps<{
   tab: 'schema' | 'profile' | 'directory'
   filePath: string
+  fileVersion?: number
   delimiter: string
   busy: boolean
   droppedDir?: string
 }>()
 
 const emit = defineEmits<{
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -54,14 +57,31 @@ const profileReport = ref<FileProfileReport | null>(null)
 
 // 3. 目录批量巡检
 const dirReport = ref<DirectoryInspectReport | null>(null)
+let fileEpoch = 0
+let profileSeq = 0
+let dirSeq = 0
+
+watch(
+  () => [props.filePath, props.fileVersion ?? 0] as const,
+  () => {
+    fileEpoch += 1
+    profileSeq += 1
+    schemaReport.value = null
+    profileReport.value = null
+  },
+)
 
 async function handleInferSchema() {
-  if (!props.filePath) return
+  const targetPath = props.filePath
+  if (!targetPath) return
+  const epoch = fileEpoch
   try {
-    const contract = await inferSchema(props.filePath, props.delimiter || ',', true)
+    const contract = await inferSchema(targetPath, props.delimiter || ',', true)
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
     schemaJson.value = JSON.stringify(contract, null, 2)
     emit('notify', 'info', `已从表头推导 ${contract.columnRules.length} 列 Schema 模板`)
   } catch (e) {
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   }
 }
@@ -110,9 +130,11 @@ async function handleExportFileTemplateFromSchema() {
 
 async function handleExportFileTemplateFromProfile() {
   if (!profileReport.value) return
+  const snapshotEpoch = fileEpoch
+  const snapshotSeq = profileSeq
   const draft = buildBatchConsoleFileTemplate(profileReport.value, props.delimiter || ',')
   const target = await pickSavePath(`${draft.templateName}.file-template.json`)
-  if (!target) return
+  if (!target || fileEpoch !== snapshotEpoch || profileSeq !== snapshotSeq) return
   try {
     await writeTextFile(target, JSON.stringify(draft, null, 2))
     emit('notify', 'info', `已从列级统计导出 batch-console FileTemplate 草案：${target}`)
@@ -122,7 +144,8 @@ async function handleExportFileTemplateFromProfile() {
 }
 
 async function runSchemaValidate() {
-  if (!props.filePath || props.busy || !schemaJson.value.trim()) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy || !schemaJson.value.trim()) return
   let parsed: OttokSchemaContract
   try {
     parsed = JSON.parse(schemaJson.value) as OttokSchemaContract
@@ -139,70 +162,92 @@ async function runSchemaValidate() {
     }
   }
   const taskId = createTaskId('schema')
-  emit('taskStart', taskId, `正在按契约 ${parsed.name} 校验文件…`)
+  const epoch = fileEpoch
+  schemaReport.value = null
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, `正在按契约 ${parsed.name} 校验文件…`, targetPath)
   try {
-    schemaReport.value = await validateSchema(taskId, props.filePath, parsed, (p) =>
-      emit('taskProgress', p),
+    const res = await validateSchema(taskId, targetPath, parsed, (p) =>
+      emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      schemaReport.value.rulesReport.passed ? 'info' : 'error',
-      schemaReport.value.rulesReport.passed
-        ? `Schema 契约校验通过（${schemaReport.value.rulesReport.dataRecords.toLocaleString()} 条）`
-        : `Schema 校验发现 ${schemaReport.value.rulesReport.violationCount} 处违规`,
-    )
+    const msg = res.rulesReport.passed
+      ? `Schema 契约校验通过（${res.rulesReport.dataRecords.toLocaleString()} 条）`
+      : `Schema 校验发现 ${res.rulesReport.violationCount} 处违规`
+    outcome = res.rulesReport.passed
+      ? { status: 'success', summary: msg }
+      : { status: 'error', message: msg }
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
+    schemaReport.value = res
+    emit('notify', res.rulesReport.passed ? 'info' : 'error', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (epoch !== fileEpoch || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 async function runProfile() {
-  if (!props.filePath || props.busy) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
   const taskId = createTaskId('profile')
-  emit('taskStart', taskId, '正在流式生成列级数据画像…')
+  const epoch = fileEpoch
+  const seq = ++profileSeq
+  profileReport.value = null
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在流式生成列级数据画像…', targetPath)
   try {
-    profileReport.value = await profileFile(
+    const res = await profileFile(
       taskId,
-      props.filePath,
+      targetPath,
       {
         delimiter: props.delimiter || ',',
         csvQuoted: true,
         hasHeader: true,
         topK: Math.max(1, Math.min(20, Number(profileTopK.value) || 5)),
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `画像完成：${profileReport.value.columnCount} 列 / ${profileReport.value.totalRows.toLocaleString()} 行`,
-    )
+    const msg = `画像完成：${res.columnCount} 列 / ${res.totalRows.toLocaleString()} 行`
+    outcome = { status: 'success', summary: msg }
+    if (epoch !== fileEpoch || seq !== profileSeq || props.filePath !== targetPath) return
+    profileReport.value = res
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (epoch !== fileEpoch || seq !== profileSeq || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 async function runDirInspect(overrideDir?: string) {
   if (props.busy) return
   const dir = overrideDir || (await pickLocalDirectory())
-  if (!dir) return
+  if (!dir || props.busy) return
   const taskId = createTaskId('dir-inspect')
-  emit('taskStart', taskId, '正在批量巡检目录下全部数据文件…')
+  const seq = ++dirSeq
+  dirReport.value = null
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在批量巡检目录下全部数据文件…', dir)
   try {
-    dirReport.value = await inspectDirectory(taskId, dir, (p) => emit('taskProgress', p))
-    emit(
-      'notify',
-      dirReport.value.unhealthyFiles === 0 ? 'info' : 'error',
-      `目录巡检完成：共 ${dirReport.value.totalFiles} 个文件，健康 ${dirReport.value.healthyFiles}，异常 ${dirReport.value.unhealthyFiles}`,
-    )
+    const res = await inspectDirectory(taskId, dir, (p) => emit('taskProgress', taskId, p))
+    const msg = `目录巡检完成：共 ${res.totalFiles} 个文件，健康 ${res.healthyFiles}，异常 ${res.unhealthyFiles}`
+    outcome =
+      res.unhealthyFiles === 0
+        ? { status: 'success', summary: msg }
+        : { status: 'error', message: msg }
+    if (seq === dirSeq) {
+      dirReport.value = res
+      emit('notify', res.unhealthyFiles === 0 ? 'info' : 'error', msg)
+    }
   } catch (e) {
-    emit('notify', 'error', String(e))
+    outcome = taskErrorOutcome(e)
+    if (seq === dirSeq) emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
@@ -216,18 +261,20 @@ watch(
 
 async function exportDirMarkdown() {
   if (!dirReport.value) return
+  const snapshot = dirReport.value
+  const snapshotSeq = dirSeq
   const target = await pickSavePath('directory-health-report.md')
-  if (!target) return
+  if (!target || dirSeq !== snapshotSeq) return
   const lines = [
     `# OttoK 目录批量体检报告`,
     ``,
-    `- 目录：\`${dirReport.value.directory}\``,
-    `- 文件总数：${dirReport.value.totalFiles}（健康 ${dirReport.value.healthyFiles} / 异常 ${dirReport.value.unhealthyFiles}）`,
-    `- 总体积：${formatBytes(dirReport.value.totalBytes)} · 总行数：${dirReport.value.totalLines.toLocaleString()}`,
+    `- 目录：\`${snapshot.directory}\``,
+    `- 文件总数：${snapshot.totalFiles}（健康 ${snapshot.healthyFiles} / 异常 ${snapshot.unhealthyFiles}）`,
+    `- 总体积：${formatBytes(snapshot.totalBytes)} · 总行数：${snapshot.totalLines.toLocaleString()}`,
     ``,
     `| 文件名 | 大小 | 行数 | 换行 | 状态 | 非法 UTF-8 | 错列/定长 |`,
     `| --- | ---: | ---: | --- | --- | ---: | ---: |`,
-    ...dirReport.value.items.map(
+    ...snapshot.items.map(
       (i) =>
         `| ${i.fileName} | ${formatBytes(i.byteSize)} | ${i.lineCount} | ${i.lineEnding} | ${i.healthy ? '健康' : '异常'} | ${i.invalidUtf8Lines} | ${i.formatMismatchLines} |`,
     ),

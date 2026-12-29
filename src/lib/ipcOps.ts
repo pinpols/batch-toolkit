@@ -1,6 +1,5 @@
+import { Channel, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-
-import { Channel, invoke } from '@/lib/ipc'
 
 import type {
   DeepLinkPayload,

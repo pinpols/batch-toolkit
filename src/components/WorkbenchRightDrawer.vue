@@ -5,19 +5,19 @@ import { Activity, Maximize2, Minimize2, PanelRight } from 'lucide-vue-next'
 import RightDrawerActivityTab from '@/components/RightDrawerActivityTab.vue'
 import { MIN_MAIN_PANE_WIDTH, useRightDrawer } from '@/composables/useRightDrawer'
 import type { RunningTask } from '@/composables/useTaskQueue'
-import type { WorkbenchModule } from '@/types/toolkit'
+import type { TaskSlot } from '@/types/toolkit'
 
 defineProps<{
   sidebarOpen: boolean
   runningTasks: RunningTask[]
-  moduleTitles: Record<WorkbenchModule, string>
+  moduleTitles: Record<TaskSlot, string>
   historyVersion: number
 }>()
 
 const emit = defineEmits<{
-  openFile: [path: string, module?: WorkbenchModule]
+  openFile: [path: string, module?: TaskSlot]
   revealPath: [path: string]
-  jumpModule: [module: WorkbenchModule]
+  jumpModule: [module: TaskSlot]
   cancelTask: [taskId: string]
   notify: [kind: 'info' | 'error', message: string]
 }>()

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Download, FolderOpen, Play, Plus, Trash2, Workflow } from 'lucide-vue-next'
 
 import CronToolsCard from '@/components/CronToolsCard.vue'
@@ -7,6 +7,7 @@ import RecipeFlowPreview from '@/components/RecipeFlowPreview.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiTabs from '@/components/ui/UiTabs.vue'
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { formatDuration } from '@/lib/format'
 import {
   createTaskId,
@@ -17,18 +18,25 @@ import {
   runRecipe,
   writeTextFile,
 } from '@/lib/ipc'
-import type { OttokRecipe, RecipeRunReport, RecipeStep, TaskProgress } from '@/types/toolkit'
+import type {
+  OttokRecipe,
+  RecipeRunReport,
+  RecipeStep,
+  TaskOutcome,
+  TaskProgress,
+} from '@/types/toolkit'
 
 const props = defineProps<{
   filePath: string
+  fileVersion?: number
   delimiter: string
   busy: boolean
 }>()
 
 const emit = defineEmits<{
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -59,6 +67,15 @@ const steps = ref<RecipeStep[]>([
 ])
 const newStepKind = ref<RecipeStep['kind']>('TRANSCODE')
 const report = ref<RecipeRunReport | null>(null)
+let recipeRequestSeq = 0
+
+watch(
+  () => [props.filePath, props.fileVersion ?? 0] as const,
+  () => {
+    recipeRequestSeq += 1
+    report.value = null
+  },
+)
 
 const STEP_LABELS: Record<RecipeStep['kind'], string> = {
   TRANSCODE: '编码转换（自动/GB18030 → UTF-8）',
@@ -215,24 +232,31 @@ async function exportRecipeFile() {
 }
 
 async function executeRecipe() {
-  if (!props.filePath || props.busy || steps.value.length === 0) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy || steps.value.length === 0) return
+  const seq = ++recipeRequestSeq
   const outDir = await pickLocalDirectory()
-  if (!outDir) return
+  if (!outDir || props.busy || seq !== recipeRequestSeq || props.filePath !== targetPath) return
+  report.value = null
   const taskId = createTaskId('recipe')
-  emit('taskStart', taskId, `正在执行离线流水线：${recipeName.value}…`)
+  const recipeSnapshot = buildRecipe()
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, `正在执行离线流水线：${recipeSnapshot.name}…`, targetPath)
   try {
-    report.value = await runRecipe(taskId, props.filePath, outDir, buildRecipe(), (p) =>
-      emit('taskProgress', p),
+    const res = await runRecipe(taskId, targetPath, outDir, recipeSnapshot, (p) =>
+      emit('taskProgress', taskId, p),
     )
-    emit(
-      'notify',
-      'info',
-      `流水线执行完成（共 ${report.value.stepResults.length} 步，耗时 ${formatDuration(report.value.elapsedMs)}）`,
-    )
+    const msg = `流水线执行完成（共 ${res.stepResults.length} 步，耗时 ${formatDuration(res.elapsedMs)}）`
+    outcome = { status: 'success', summary: msg, outputPath: res.finalOutputPath }
+    if (seq !== recipeRequestSeq || props.filePath !== targetPath) return
+    report.value = res
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (seq !== recipeRequestSeq || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 </script>

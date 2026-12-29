@@ -9,6 +9,7 @@ import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiTabs from '@/components/ui/UiTabs.vue'
 import {
+  formatPlatformUserLabel,
   resolvePlatformRoleAccess,
   usePlatformCredentials,
 } from '@/composables/usePlatformCredentials'
@@ -26,6 +27,7 @@ import type {
   PlatformSessionStatus,
   PlatformTenantSummary,
   PlatformUploadTarget,
+  TaskOutcome,
   TaskProgress,
 } from '@/types/toolkit'
 
@@ -34,15 +36,16 @@ const props = defineProps<{
   status: PlatformSessionStatus
   currentFilePath: string
   deepLink?: DeepLinkPayload | null
+  uploading?: boolean
 }>()
 
 const emit = defineEmits<{
   close: []
   statusChange: [status: PlatformSessionStatus]
   openLocalFile: [path: string]
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -66,6 +69,8 @@ const {
   submitMfa,
 } = usePlatformCredentials()
 const submitting = ref(false)
+const localUploading = ref(false)
+const isUploadBusy = computed(() => Boolean(props.uploading || localUploading.value))
 const inlineFeedback = ref<{ kind: 'info' | 'error'; text: string } | null>(null)
 
 const tenants = ref<PlatformTenantSummary[]>([])
@@ -239,17 +244,13 @@ async function fetchTemplatePage(pageNo = 1) {
       inlineFeedback.value = { kind: 'error', text: String(e) }
     }
   } finally {
-    if (reqSeq === remoteReqSeq) {
-      loadingRemote.value = false
-    }
+    if (reqSeq === remoteReqSeq) loadingRemote.value = false
   }
 }
 
 function scheduleTemplateSearch() {
   if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    void fetchTemplatePage(1)
-  }, 260)
+  searchTimer = setTimeout(() => void fetchTemplatePage(1), 260)
 }
 
 function clearTemplateSearch() {
@@ -258,9 +259,7 @@ function clearTemplateSearch() {
   void fetchTemplatePage(1)
 }
 
-onBeforeUnmount(() => {
-  if (searchTimer) clearTimeout(searchTimer)
-})
+onBeforeUnmount(() => searchTimer && clearTimeout(searchTimer))
 
 async function refreshRemoteData(overrideStatus?: PlatformSessionStatus, loadTenants = true) {
   let current = overrideStatus ?? props.status
@@ -345,13 +344,18 @@ async function handleStartChunkUpload() {
     channelCode: channelCode.value,
     resumeFileId: resumeFileId.value,
     confirmArrival: confirmArrival.value,
-    onStart: (taskId, label) => {
-      emit('taskStart', taskId, label)
+    uploading: isUploadBusy.value,
+    onStart: (taskId, label, inputPath) => {
+      localUploading.value = true
+      emit('taskStart', taskId, label, inputPath)
       emit('close')
     },
-    onProgress: (p) => emit('taskProgress', p),
+    onProgress: (taskId, p) => emit('taskProgress', taskId, p),
     onNotify: (kind, message) => emit('notify', kind, message),
-    onEnd: () => emit('taskEnd'),
+    onEnd: (taskId, outcome) => {
+      localUploading.value = false
+      emit('taskEnd', taskId, outcome)
+    },
   })
   if (validationError) {
     inlineFeedback.value = { kind: 'error', text: validationError }
@@ -374,38 +378,36 @@ async function handleDownloadErrors() {
   }
 }
 
+// 合并 open 与 deepLink 监听，避免深链打开弹窗时重复读取系统钥匙串，同时保留凭据隔离与乱序保护
 watch(
-  () => props.deepLink,
-  (link) => {
-    if (!link) return
-    if (link.server && link.server.trim() !== baseUrl.value.trim()) {
-      baseUrl.value = link.server.trim()
-      if (props.open && !props.status.connected) {
-        void hydrateSavedPassword()
+  () => [props.open, props.deepLink] as const,
+  ([isOpen, link], prev) => {
+    const wasOpen = prev?.[0] ?? false
+    const prevLink = prev?.[1]
+    let serverChanged = false
+    if (link && link !== prevLink) {
+      const nextServer = link.server?.trim()
+      if (nextServer && nextServer !== baseUrl.value.trim()) {
+        baseUrl.value = nextServer
+        serverChanged = true
       }
+      if (link.channelCode) channelCode.value = link.channelCode
+      if (link.fileId) errorFileId.value = String(link.fileId)
+      if (link.action === 'upload') activeTab.value = 'upload'
+      else if (link.action === 'errors') activeTab.value = 'errors'
+      else if (link.action === 'template') activeTab.value = 'templates'
     }
-    if (link.channelCode) channelCode.value = link.channelCode
-    if (link.fileId) errorFileId.value = String(link.fileId)
-    if (link.action === 'upload') activeTab.value = 'upload'
-    else if (link.action === 'errors') activeTab.value = 'errors'
-    else if (link.action === 'template') activeTab.value = 'templates'
+    if (!isOpen) return
+    const justOpened = !wasOpen
+    if (justOpened) inlineFeedback.value = null
+    if (props.status.connected) {
+      if (justOpened && templates.value.length === 0) void refreshRemoteData()
+    } else if (justOpened || serverChanged) {
+      if (justOpened) resetMfaState()
+      void hydrateSavedPassword()
+    }
   },
   { immediate: true },
-)
-
-watch(
-  () => props.open,
-  (val) => {
-    if (val) {
-      inlineFeedback.value = null
-      if (props.status.connected && templates.value.length === 0) {
-        void refreshRemoteData()
-      } else if (!props.status.connected) {
-        resetMfaState()
-        void hydrateSavedPassword()
-      }
-    }
-  },
 )
 </script>
 
@@ -433,7 +435,7 @@ watch(
               v-if="!status.connected || !canSwitchTenant"
               :tone="status.connected ? 'success' : 'neutral'"
             >
-              {{ status.connected ? `${status.username} @ ${status.tenantId}` : '未连接' }}
+              {{ status.connected ? formatPlatformUserLabel(status, ' @ ') || '已连接' : '未连接' }}
             </UiBadge>
             <div v-else class="flex items-center gap-1.5">
               <UiBadge tone="success">{{ status.username }}</UiBadge>
@@ -582,6 +584,7 @@ watch(
               :channels="channels"
               :targets="targets"
               :submitting="submitting"
+              :uploading="isUploadBusy"
               @start-upload="handleStartChunkUpload"
               @download-errors="handleDownloadErrors"
             />

@@ -206,6 +206,7 @@ function executeItem(item: PaletteAction) {
 function handleKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
+    event.stopPropagation()
     emit('close')
   } else if (event.key === 'ArrowDown') {
     event.preventDefault()

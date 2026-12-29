@@ -1,3 +1,4 @@
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { formatBytes } from '@/lib/format'
 import {
   createTaskId,
@@ -7,7 +8,7 @@ import {
   platformUploadChunked,
   writeTextFile,
 } from '@/lib/ipc'
-import type { PlatformFileTemplateSummary, TaskProgress } from '@/types/toolkit'
+import type { PlatformFileTemplateSummary, TaskOutcome, TaskProgress } from '@/types/toolkit'
 
 export async function exportPlatformTemplateSchema(
   tpl: PlatformFileTemplateSummary,
@@ -24,12 +25,15 @@ export async function runPlatformChunkUpload(params: {
   channelCode: string
   resumeFileId: string
   confirmArrival: boolean
-  onStart: (taskId: string, label: string) => void
-  onProgress: (progress: TaskProgress) => void
+  uploading?: boolean
+  onStart: (taskId: string, label: string, inputPath: string) => void
+  onProgress: (taskId: string, progress: TaskProgress) => void
   onNotify: (kind: 'info' | 'error', message: string) => void
-  onEnd: () => void
+  onEnd: (taskId: string, outcome?: TaskOutcome) => void
 }): Promise<string | null> {
-  if (!params.currentFilePath) return '请先在工作台打开要上传的本地文件'
+  if (params.uploading) return '当前已有平台直投任务正在执行，请等待完成后重试'
+  const uploadFilePath = params.currentFilePath
+  if (!uploadFilePath) return '请先在工作台打开要上传的本地文件'
   const code = params.channelCode.trim()
   if (!code) return '请选择或填写平台通道编码（channelCode）'
   const resumeId = params.resumeFileId.trim() ? Number(params.resumeFileId.trim()) : null
@@ -37,26 +41,27 @@ export async function runPlatformChunkUpload(params: {
     return '续传 fileId 必须为正整数'
   }
   const taskId = createTaskId('platform-upload')
-  params.onStart(taskId, `平台分片直投（${code}）`)
+  let outcome: TaskOutcome | undefined
+  params.onStart(taskId, `平台分片直投（${code}）`, uploadFilePath)
   try {
     const report = await platformUploadChunked(
       taskId,
       {
-        filePath: params.currentFilePath,
+        filePath: uploadFilePath,
         channelCode: code,
         confirmArrival: params.confirmArrival,
         resumeFileId: resumeId,
       },
-      params.onProgress,
+      (p) => params.onProgress(taskId, p),
     )
-    params.onNotify(
-      'info',
-      `直投完成（fileId=${report.fileId}，共 ${report.totalChunks} 片，续传跳过 ${report.skippedChunks} 片，${formatBytes(report.totalBytes)}）`,
-    )
+    const summary = `直投完成（fileId=${report.fileId}，共 ${report.totalChunks} 片，续传跳过 ${report.skippedChunks} 片，${formatBytes(report.totalBytes)}）`
+    outcome = { status: 'success', summary }
+    params.onNotify('info', summary)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
     params.onNotify('error', String(e))
   } finally {
-    params.onEnd()
+    params.onEnd(taskId, outcome)
   }
   return null
 }

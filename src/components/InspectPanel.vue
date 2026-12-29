@@ -13,9 +13,11 @@ import {
 } from 'lucide-vue-next'
 
 import InspectExtraTabs from '@/components/InspectExtraTabs.vue'
+import InspectFormatCards from '@/components/InspectFormatCards.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiTabs from '@/components/ui/UiTabs.vue'
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { buildInspectMarkdownReport, formatBytes, formatDuration } from '@/lib/format'
 import {
   createTaskId,
@@ -32,20 +34,22 @@ import type {
   GzipInspectReport,
   JsonlInspectReport,
   RulesValidateReport,
+  TaskOutcome,
   TaskProgress,
 } from '@/types/toolkit'
 
 const props = defineProps<{
   filePath: string
+  fileVersion?: number
   sniff: FileSniffResult | null
   busy: boolean
   droppedDir?: string
 }>()
 
 const emit = defineEmits<{
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   jumpToLine: [lineNumber: number]
   notify: [kind: 'info' | 'error', message: string]
 }>()
@@ -61,69 +65,87 @@ const copiedSha = ref(false)
 const activeSubTab = ref<'basic' | 'schema' | 'profile' | 'directory'>('basic')
 watch(
   () => props.droppedDir,
-  (dir) => {
-    if (dir) activeSubTab.value = 'directory'
-  },
+  (dir) => dir && (activeSubTab.value = 'directory'),
   { immediate: true },
 )
 const gzipReport = ref<GzipInspectReport | null>(null)
 const jsonlReport = ref<JsonlInspectReport | null>(null)
+let fileEpoch = 0
+let requestSeq = 0
+let activeReportSeq = 0
+const pendingAutoInspectPath = ref<string | null>(null)
+let lastAutoInspectedSniff: FileSniffResult | null = null
 
 const isGzipFile = computed(() => props.filePath.toLowerCase().endsWith('.gz'))
-const isJsonlFile = computed(() => {
-  const lower = props.filePath.toLowerCase()
-  return lower.endsWith('.jsonl') || lower.endsWith('.ndjson')
-})
+const isJsonlFile = computed(() => /\.(jsonl|ndjson)$/i.test(props.filePath))
 
-async function runGzipInspect() {
-  if (!props.filePath || props.busy) return
-  const taskId = createTaskId('gz-inspect')
-  emit('taskStart', taskId, '正在零落盘流式直检 .gz 压缩文件…')
+async function runScopedTask<T>(
+  prefix: string,
+  label: string,
+  runner: (taskId: string, targetPath: string, onProgress: (p: TaskProgress) => void) => Promise<T>,
+  onSuccess: (res: T, isCurrent: boolean) => { kind: 'info' | 'error'; message: string },
+) {
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
+  const taskId = createTaskId(prefix)
+  const epoch = fileEpoch
+  const seq = ++requestSeq
+  const isCurrent = () => epoch === fileEpoch && seq === requestSeq && props.filePath === targetPath
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, label, targetPath)
   try {
-    gzipReport.value = await inspectGzip(
-      taskId,
-      props.filePath,
-      {
-        delimiter: delimiter.value ? delimiter.value[0] : ',',
-        csvQuoted: csvQuoted.value,
-        maxIssues: 50,
-      },
-      (p) => emit('taskProgress', p),
-    )
-    emit(
-      'notify',
-      gzipReport.value.healthy ? 'info' : 'error',
-      gzipReport.value.healthy
-        ? `.gz 直检通过：共 ${gzipReport.value.lineCount.toLocaleString()} 行`
-        : `.gz 直检发现 ${gzipReport.value.invalidUtf8Lines + gzipReport.value.formatMismatchLines} 处异常`,
-    )
+    const res = await runner(taskId, targetPath, (p) => emit('taskProgress', taskId, p))
+    const cur = isCurrent()
+    const { kind, message } = onSuccess(res, cur)
+    outcome =
+      kind === 'error' ? { status: 'error', message } : { status: 'success', summary: message }
+    if (cur) emit('notify', kind, message)
   } catch (e) {
-    emit('notify', 'error', String(e))
+    outcome = taskErrorOutcome(e)
+    if (isCurrent()) emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
-async function runJsonlInspect() {
+function runGzipInspect() {
   if (!props.filePath || props.busy) return
-  const taskId = createTaskId('jsonl-inspect')
-  emit('taskStart', taskId, '正在流式校验 JSONL / NDJSON 文件…')
-  try {
-    jsonlReport.value = await inspectJsonl(taskId, props.filePath, 50, (p) =>
-      emit('taskProgress', p),
-    )
-    emit(
-      'notify',
-      jsonlReport.value.healthy ? 'info' : 'error',
-      jsonlReport.value.healthy
-        ? `JSONL 校验通过：${jsonlReport.value.validObjects.toLocaleString()} 条有效对象`
-        : `JSONL 发现 ${jsonlReport.value.invalidLines} 行非法 JSON`,
-    )
-  } catch (e) {
-    emit('notify', 'error', String(e))
-  } finally {
-    emit('taskEnd')
-  }
+  gzipReport.value = null
+  const opts = { delimiter: delimiter.value?.[0] ?? ',', csvQuoted: csvQuoted.value, maxIssues: 50 }
+  return runScopedTask(
+    'gz-inspect',
+    '正在零落盘流式直检 .gz 压缩文件…',
+    (id, path, onP) => inspectGzip(id, path, opts, onP),
+    (res, cur) => {
+      if (cur) gzipReport.value = res
+      const bad = res.invalidUtf8Lines + res.formatMismatchLines
+      return {
+        kind: res.healthy ? 'info' : 'error',
+        message: res.healthy
+          ? `.gz 直检通过：共 ${res.lineCount.toLocaleString()} 行`
+          : `.gz 直检发现 ${bad} 处异常`,
+      }
+    },
+  )
+}
+
+function runJsonlInspect() {
+  if (!props.filePath || props.busy) return
+  jsonlReport.value = null
+  return runScopedTask(
+    'jsonl-inspect',
+    '正在流式校验 JSONL / NDJSON 文件…',
+    (id, path, onP) => inspectJsonl(id, path, 50, onP),
+    (res, cur) => {
+      if (cur) jsonlReport.value = res
+      return {
+        kind: res.healthy ? 'info' : 'error',
+        message: res.healthy
+          ? `JSONL 校验通过：${res.validObjects.toLocaleString()} 条有效对象`
+          : `JSONL 发现 ${res.invalidLines} 行非法 JSON`,
+      }
+    },
+  )
 }
 
 // Phase 2：精确十进制金额与笔数汇总核对
@@ -131,23 +153,26 @@ const amountCol = ref('')
 const expectedCount = ref('')
 const expectedSum = ref('')
 const rulesReport = ref<RulesValidateReport | null>(null)
-
 const ISSUE_LABELS: Record<string, string> = {
   COLUMN_COUNT_MISMATCH: '列数不匹配',
   FIXED_WIDTH_MISMATCH: '定长不匹配',
   INVALID_UTF8: '非法 UTF-8',
 }
-
-function issueLabel(kind: string): string {
-  return ISSUE_LABELS[kind] ?? kind
-}
+const issueLabel = (kind: string) => ISSUE_LABELS[kind] ?? kind
+const isAutoInspectCandidate = (next: FileSniffResult | null): next is FileSniffResult =>
+  Boolean(next && !next.isChkFile && next.byteSize <= 20 * 1024 * 1024)
 
 watch(
-  () => props.sniff,
-  (next) => {
+  () => [props.filePath, props.fileVersion ?? 0, props.sniff] as const,
+  ([nextPath, , next]) => {
+    fileEpoch += 1
+    activeReportSeq = 0
     report.value = null
     rulesReport.value = null
-    if (!next) return
+    gzipReport.value = null
+    jsonlReport.value = null
+    pendingAutoInspectPath.value = null
+    if (!nextPath || !next) return
     if (next.suggestedDelimiter) {
       delimiter.value = next.suggestedDelimiter
       fixedWidth.value = ''
@@ -155,78 +180,91 @@ watch(
       delimiter.value = ''
       fixedWidth.value = String(next.suggestedFixedByteWidth)
     }
-    // 小文件（<= 20 MB）选中后自动执行预检，大文件交由用户手动确认后再扫描
-    if (!next.isChkFile && next.byteSize <= 20 * 1024 * 1024) {
+    // 小文件（<= 20 MB）选中后自动执行预检；忙碌时暂存最新文件，空闲后补跑且不重复扫描
+    if (isAutoInspectCandidate(next) && next !== lastAutoInspectedSniff) {
+      if (props.busy) pendingAutoInspectPath.value = nextPath
+      else void ((lastAutoInspectedSniff = next), runInspect())
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.busy,
+  (isBusy) => {
+    if (isBusy || !pendingAutoInspectPath.value) return
+    const queuedPath = pendingAutoInspectPath.value
+    pendingAutoInspectPath.value = null
+    if (
+      queuedPath === props.filePath &&
+      isAutoInspectCandidate(props.sniff) &&
+      props.sniff !== lastAutoInspectedSniff
+    ) {
+      lastAutoInspectedSniff = props.sniff
       void runInspect()
     }
   },
 )
 
-async function runInspect() {
+function runInspect() {
   if (!props.filePath || props.busy) return
-  const taskId = createTaskId('inspect')
-  emit('taskStart', taskId, '正在流式预检大文件…')
-  try {
-    const fw = fixedWidth.value.trim() ? Number(fixedWidth.value.trim()) : null
-    report.value = await inspectFile(
-      taskId,
-      props.filePath,
-      {
-        delimiter: delimiter.value ? delimiter.value[0] : null,
-        csvQuoted: csvQuoted.value,
-        fixedByteWidth: fw && fw > 0 ? fw : null,
-        maxIssues: 50,
-        skipHeaderLines: Math.max(0, Number(skipHeader.value) || 0),
-        skipFooterLines: Math.max(0, Number(skipFooter.value) || 0),
-      },
-      (p) => emit('taskProgress', p),
-    )
-    emit(
-      'notify',
-      'info',
-      report.value.healthy
-        ? `预检通过：共 ${report.value.lineCount.toLocaleString()} 行，耗时 ${formatDuration(report.value.elapsedMs)}`
-        : `预检完成：发现 ${report.value.invalidUtf8Lines + report.value.formatMismatchLines} 处异常`,
-    )
-  } catch (e) {
-    emit('notify', 'error', String(e))
-  } finally {
-    emit('taskEnd')
+  pendingAutoInspectPath.value = null
+  if (props.sniff) lastAutoInspectedSniff = props.sniff
+  activeReportSeq = 0
+  report.value = null
+  const fw = fixedWidth.value.trim() ? Number(fixedWidth.value.trim()) : null
+  const opts = {
+    delimiter: delimiter.value?.[0] ?? null,
+    csvQuoted: csvQuoted.value,
+    fixedByteWidth: fw && fw > 0 ? fw : null,
+    maxIssues: 50,
+    skipHeaderLines: Math.max(0, Number(skipHeader.value) || 0),
+    skipFooterLines: Math.max(0, Number(skipFooter.value) || 0),
   }
+  return runScopedTask(
+    'inspect',
+    '正在流式预检大文件…',
+    (id, path, onP) => inspectFile(id, path, opts, onP),
+    (res, cur) => {
+      if (cur) {
+        report.value = res
+        activeReportSeq = requestSeq
+      }
+      const bad = res.invalidUtf8Lines + res.formatMismatchLines
+      return {
+        kind: 'info',
+        message: res.healthy
+          ? `预检通过：共 ${res.lineCount.toLocaleString()} 行，耗时 ${formatDuration(res.elapsedMs)}`
+          : `预检完成：发现 ${bad} 处异常`,
+      }
+    },
+  )
 }
 
-async function runRulesValidate() {
+function runRulesValidate() {
   if (!props.filePath || props.busy) return
-  const taskId = createTaskId('rules')
-  emit('taskStart', taskId, '正在执行金额与笔数汇总核对…')
-  try {
-    const col = amountCol.value.trim() ? Number(amountCol.value.trim()) : null
-    const cnt = expectedCount.value.trim() ? Number(expectedCount.value.trim()) : null
-    rulesReport.value = await validateRules(
-      taskId,
-      props.filePath,
-      {
-        delimiter: delimiter.value ? delimiter.value[0] : ',',
-        csvQuoted: csvQuoted.value,
-        hasHeader: true,
-        amountColumn: col !== null && col >= 0 ? col : null,
-        expectedRecordCount: cnt !== null && cnt >= 0 ? cnt : null,
-        expectedAmountSum: expectedSum.value.trim() || null,
-        columnRules: [],
-        maxIssues: 50,
-      },
-      (p) => emit('taskProgress', p),
-    )
-    emit(
-      'notify',
-      'info',
-      rulesReport.value.passed ? '汇总与规则核对通过' : '汇总或规则核对存在差异',
-    )
-  } catch (e) {
-    emit('notify', 'error', String(e))
-  } finally {
-    emit('taskEnd')
+  rulesReport.value = null
+  const col = amountCol.value.trim() ? Number(amountCol.value.trim()) : null
+  const cnt = expectedCount.value.trim() ? Number(expectedCount.value.trim()) : null
+  const opts = {
+    delimiter: delimiter.value?.[0] ?? ',',
+    csvQuoted: csvQuoted.value,
+    hasHeader: true,
+    amountColumn: col !== null && col >= 0 ? col : null,
+    expectedRecordCount: cnt !== null && cnt >= 0 ? cnt : null,
+    expectedAmountSum: expectedSum.value.trim() || null,
+    columnRules: [],
+    maxIssues: 50,
   }
+  return runScopedTask(
+    'rules',
+    '正在执行金额与笔数汇总核对…',
+    (id, path, onP) => validateRules(id, path, opts, onP),
+    (res, cur) => {
+      if (cur) rulesReport.value = res
+      return { kind: 'info', message: res.passed ? '汇总与规则核对通过' : '汇总或规则核对存在差异' }
+    },
+  )
 }
 
 async function copySha256() {
@@ -234,24 +272,22 @@ async function copySha256() {
   try {
     await navigator.clipboard.writeText(report.value.sha256)
     copiedSha.value = true
-    window.setTimeout(() => {
-      copiedSha.value = false
-    }, 1500)
+    window.setTimeout(() => (copiedSha.value = false), 1500)
   } catch {
     emit('notify', 'error', '复制到剪贴板失败')
   }
 }
 
 async function exportReport(kind: 'json' | 'md') {
-  if (!report.value) return
-  const ext = kind === 'json' ? 'json' : 'md'
-  const target = await pickSavePath(`${report.value.fileName}.inspect.${ext}`)
-  if (!target) return
+  const snapshot = report.value
+  if (!snapshot) return
+  const snapshotEpoch = fileEpoch
+  const snapshotSeq = activeReportSeq
+  const target = await pickSavePath(`${snapshot.fileName}.inspect.${kind}`)
+  if (!target || fileEpoch !== snapshotEpoch || activeReportSeq !== snapshotSeq) return
   try {
     const content =
-      kind === 'json'
-        ? JSON.stringify(report.value, null, 2)
-        : buildInspectMarkdownReport(report.value)
+      kind === 'json' ? JSON.stringify(snapshot, null, 2) : buildInspectMarkdownReport(snapshot)
     await writeTextFile(target, content)
     emit('notify', 'info', `预检报告已导出至：${target}`)
   } catch (e) {
@@ -300,55 +336,18 @@ async function exportReport(kind: 'json' | 'md') {
       v-if="activeSubTab !== 'basic'"
       :tab="activeSubTab"
       :file-path="filePath"
+      :file-version="fileVersion"
       :delimiter="delimiter || ','"
       :busy="busy"
       :dropped-dir="droppedDir"
-      @task-start="(id, label) => emit('taskStart', id, label)"
-      @task-progress="(p) => emit('taskProgress', p)"
-      @task-end="emit('taskEnd')"
+      @task-start="(id, label, inputPath) => emit('taskStart', id, label, inputPath)"
+      @task-progress="(id, p) => emit('taskProgress', id, p)"
+      @task-end="(id, o) => emit('taskEnd', id, o)"
       @notify="(k, m) => emit('notify', k, m)"
     />
 
     <template v-else>
-      <section
-        v-if="gzipReport"
-        class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
-      >
-        <div class="mb-2 flex flex-wrap items-center gap-2 text-xs">
-          <UiBadge :tone="gzipReport.healthy ? 'success' : 'destructive'">
-            {{ gzipReport.healthy ? '.gz 直检健康' : '.gz 发现异常' }}
-          </UiBadge>
-          <span class="font-mono tabular text-[var(--muted-foreground)]">
-            压缩 {{ formatBytes(gzipReport.compressedBytes) }} → 解压
-            {{ formatBytes(gzipReport.uncompressedBytes) }} ·
-            {{ gzipReport.lineCount.toLocaleString() }} 行
-          </span>
-        </div>
-        <div class="ot-tile font-mono text-[11px] text-[var(--muted-foreground)]">
-          <div class="break-all">压缩态 SHA-256: {{ gzipReport.compressedSha256 }}</div>
-          <div class="break-all">解压态 SHA-256: {{ gzipReport.uncompressedSha256 }}</div>
-        </div>
-      </section>
-
-      <section
-        v-if="jsonlReport"
-        class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"
-      >
-        <div class="mb-2 flex flex-wrap items-center gap-2 text-xs">
-          <UiBadge :tone="jsonlReport.healthy ? 'success' : 'destructive'">
-            {{ jsonlReport.healthy ? 'JSONL 健康' : `非法 ${jsonlReport.invalidLines} 行` }}
-          </UiBadge>
-          <span class="font-mono tabular text-[var(--muted-foreground)]">
-            有效对象 {{ jsonlReport.validObjects.toLocaleString() }} 条 · 顶层字段
-            {{ jsonlReport.keys.length }} 个
-          </span>
-        </div>
-        <div class="flex flex-wrap gap-1.5">
-          <UiBadge v-for="k in jsonlReport.keys" :key="k.key" tone="neutral">
-            {{ k.key }} ({{ k.dominantType }} · {{ k.presentCount }})
-          </UiBadge>
-        </div>
-      </section>
+      <InspectFormatCards :gzip-report="gzipReport" :jsonl-report="jsonlReport" />
 
       <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
         <div

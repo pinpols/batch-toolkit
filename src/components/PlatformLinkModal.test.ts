@@ -6,6 +6,7 @@ const mockSwitchTenant = vi.fn()
 const mockListTemplates = vi.fn()
 const mockListUploadTargets = vi.fn()
 const mockLoadPassword = vi.fn()
+const mockUploadChunked = vi.fn()
 
 vi.mock('@/lib/ipc', () => ({
   createTaskId: () => 't-1',
@@ -15,7 +16,7 @@ vi.mock('@/lib/ipc', () => ({
   platformLogin: vi.fn(),
   platformLogout: vi.fn(),
   platformTemplateToSchema: vi.fn(),
-  platformUploadChunked: vi.fn(),
+  platformUploadChunked: (...args: unknown[]) => mockUploadChunked(...args),
   writeTextFile: vi.fn(),
 }))
 
@@ -32,7 +33,7 @@ vi.mock('@/lib/ipcOps', () => ({
 
 import PlatformLinkModal from './PlatformLinkModal.vue'
 
-describe('PlatformLinkModal (Q20)', () => {
+describe('PlatformLinkModal (Q20 + legacy hardening)', () => {
   beforeEach(() => {
     window.localStorage.clear()
     vi.clearAllMocks()
@@ -152,5 +153,133 @@ describe('PlatformLinkModal (Q20)', () => {
 
     // 租户 B 下原错误文件 ID 必须已清空
     expect((fileIdInput.element as HTMLInputElement).value).toBe('')
+  })
+
+  it('tenantId 为空时顶部连接徽章仅展示用户名，绝不显示 admin @ null', async () => {
+    const wrapper = mount(PlatformLinkModal, {
+      props: {
+        open: true,
+        status: {
+          connected: true,
+          baseUrl: 'http://localhost:18080',
+          username: 'admin',
+          tenantId: null,
+          authorities: ['ROLE_TENANT_USER'],
+        },
+        currentFilePath: '',
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('admin')
+    expect(wrapper.text()).not.toContain('null')
+  })
+
+  it('DeepLink 与 open 同时触发时仅读取一次钥匙串，且保留凭据隔离与乱序响应保护', async () => {
+    window.localStorage.setItem('ottok.platformBaseUrl', 'http://old-server:18080')
+    window.localStorage.setItem('ottok.platformUsername', 'admin')
+
+    let resolveServerA!: (v: string | null) => void
+    mockLoadPassword.mockImplementation((url: string) => {
+      if (url === 'http://server-a:18080') {
+        return new Promise<string | null>((resolve) => {
+          resolveServerA = resolve
+        })
+      }
+      if (url === 'http://server-b:18080') return Promise.resolve('SECRET_B')
+      return Promise.resolve('OLD_SECRET')
+    })
+
+    const wrapper = mount(PlatformLinkModal, {
+      props: {
+        open: false,
+        status: {
+          connected: false,
+          baseUrl: null,
+          username: null,
+          tenantId: null,
+          authorities: [],
+        },
+        currentFilePath: '',
+        deepLink: null,
+      },
+    })
+
+    // 同一帧同时设置 deepLink（新服务器）与 open=true：钥匙串只应读取 1 次！
+    await wrapper.setProps({
+      open: true,
+      deepLink: {
+        action: 'upload',
+        server: 'http://server-a:18080',
+        channelCode: 'CH_01',
+        fileId: null,
+        templateCode: null,
+      },
+    })
+    await flushPromises()
+
+    expect(mockLoadPassword).toHaveBeenCalledTimes(1)
+    expect(mockLoadPassword).toHaveBeenCalledWith('http://server-a:18080', 'admin')
+
+    // server-a 尚未返回时又来一条指向 server-b 的深链
+    await wrapper.setProps({
+      deepLink: {
+        action: 'upload',
+        server: 'http://server-b:18080',
+        channelCode: 'CH_02',
+        fileId: null,
+        templateCode: null,
+      },
+    })
+    await flushPromises()
+
+    expect(mockLoadPassword).toHaveBeenCalledTimes(2)
+    expect(mockLoadPassword).toHaveBeenLastCalledWith('http://server-b:18080', 'admin')
+
+    const pwdInput = wrapper.find('input[type="password"]')
+    expect((pwdInput.element as HTMLInputElement).value).toBe('SECRET_B')
+
+    // server-a 的旧异步响应乱序返回，绝不能覆盖 server-b 的密码
+    resolveServerA('STALE_SECRET_A')
+    await flushPromises()
+    expect((pwdInput.element as HTMLInputElement).value).toBe('SECRET_B')
+  })
+
+  it('平台上传进行中（uploading=true）时禁用上传按钮，阻止并发串号上传', async () => {
+    mockListTemplates.mockResolvedValue({
+      items: [],
+      total: 0,
+      pageNo: 1,
+      pageSize: 15,
+      hasMore: false,
+    })
+    mockListUploadTargets.mockResolvedValue([
+      [],
+      [{ id: 1, channelCode: 'CH_01', channelName: '默认通道' }],
+    ])
+
+    const wrapper = mount(PlatformLinkModal, {
+      props: {
+        open: true,
+        uploading: true,
+        status: {
+          connected: true,
+          baseUrl: 'http://localhost:18080',
+          username: 'admin',
+          tenantId: 'ta',
+          authorities: ['ROLE_ADMIN'],
+        },
+        currentFilePath: '/tmp/data.csv',
+      },
+    })
+    await flushPromises()
+
+    const uploadTab = wrapper.findAll('button').find((b) => b.text().includes('分片直投'))!
+    await uploadTab.trigger('click')
+
+    const startBtn = wrapper.findAll('button').find((b) => b.text().includes('流式分片直投'))!
+    expect(startBtn.attributes('disabled')).toBeDefined()
+    await startBtn.trigger('click')
+    expect(mockUploadChunked).not.toHaveBeenCalled()
   })
 })

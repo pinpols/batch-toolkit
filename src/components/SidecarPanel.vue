@@ -4,6 +4,7 @@ import { Download, FileCheck2, FolderSearch, ShieldCheck } from 'lucide-vue-next
 
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import { taskErrorOutcome } from '@/composables/useTaskQueue'
 import { formatBytes } from '@/lib/format'
 import {
   createTaskId,
@@ -18,19 +19,21 @@ import type {
   ChkManifest,
   ChkVerifyResult,
   DirectoryChkVerifyReport,
+  TaskOutcome,
   TaskProgress,
 } from '@/types/toolkit'
 
 const props = defineProps<{
   filePath: string
+  fileVersion?: number
   busy: boolean
   droppedDir?: string
 }>()
 
 const emit = defineEmits<{
-  taskStart: [taskId: string, label: string]
-  taskProgress: [progress: TaskProgress]
-  taskEnd: []
+  taskStart: [taskId: string, label: string, inputPath?: string | null]
+  taskProgress: [taskId: string, progress: TaskProgress]
+  taskEnd: [taskId: string, outcome?: TaskOutcome]
   notify: [kind: 'info' | 'error', message: string]
 }>()
 
@@ -44,6 +47,18 @@ const tenantId = ref('')
 const generatedManifest = ref<ChkManifest | null>(null)
 const verifyResult = ref<ChkVerifyResult | null>(null)
 const dirReport = ref<DirectoryChkVerifyReport | null>(null)
+let fileRequestSeq = 0
+let dirRequestSeq = 0
+
+// 切换、同路径重开或清空文件时立即清理单文件 .chk 生成与验签结果，并作废在途响应
+watch(
+  () => [props.filePath, props.fileVersion ?? 0] as const,
+  () => {
+    fileRequestSeq += 1
+    generatedManifest.value = null
+    verifyResult.value = null
+  },
+)
 
 function arrivalStatusLabel(status: string): string {
   if (status === 'VERIFIED') return '校验通过'
@@ -52,74 +67,100 @@ function arrivalStatusLabel(status: string): string {
 }
 
 async function runGenerate() {
-  if (!props.filePath || props.busy) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
   const taskId = createTaskId('chk-gen')
-  emit('taskStart', taskId, '正在流式计算 SHA-256 并生成 .chk…')
+  const seq = ++fileRequestSeq
+  generatedManifest.value = null
+  const targetSchema = schemaVersion.value
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在流式计算 SHA-256 并生成 .chk…', targetPath)
   try {
     const [chkPath, manifest] = await generateChk(
       taskId,
-      props.filePath,
+      targetPath,
       {
-        schemaVersion: schemaVersion.value,
+        schemaVersion: targetSchema,
         bizDate: bizDate.value.trim() || null,
         batchNo: batchNo.value.trim() || null,
         fileGroupCode: fileGroupCode.value.trim() || null,
         tenantId: tenantId.value.trim() || null,
       },
-      (p) => emit('taskProgress', p),
+      (p) => emit('taskProgress', taskId, p),
     )
+    const msg = `已生成合规 ${targetSchema}：${chkPath}`
+    outcome = { status: 'success', summary: msg, outputPath: chkPath }
+    if (seq !== fileRequestSeq || props.filePath !== targetPath) return
     generatedManifest.value = manifest
-    emit('notify', 'info', `已生成合规 ${schemaVersion.value}：${chkPath}`)
+    emit('notify', 'info', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (seq !== fileRequestSeq || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 async function runVerify() {
-  if (!props.filePath || props.busy) return
+  const targetPath = props.filePath
+  if (!targetPath || props.busy) return
   const taskId = createTaskId('chk-verify')
-  emit('taskStart', taskId, '正在流式核验数据文件与 .chk…')
+  const seq = ++fileRequestSeq
+  verifyResult.value = null
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在流式核验数据文件与 .chk…', targetPath)
   try {
-    verifyResult.value = await verifyChk(taskId, props.filePath, null, (p) =>
-      emit('taskProgress', p),
-    )
-    emit(
-      'notify',
-      verifyResult.value.valid ? 'info' : 'error',
-      verifyResult.value.valid
-        ? '验签通过：SHA-256、字节数、文件名与记录数全部一致'
-        : `验签失败：${verifyResult.value.mismatches.join('；')}`,
-    )
+    const res = await verifyChk(taskId, targetPath, null, (p) => emit('taskProgress', taskId, p))
+    const msg = res.valid
+      ? '验签通过：SHA-256、字节数、文件名与记录数全部一致'
+      : `验签失败：${res.mismatches.join('；')}`
+    outcome = res.valid ? { status: 'success', summary: msg } : { status: 'error', message: msg }
+    if (seq !== fileRequestSeq || props.filePath !== targetPath) return
+    verifyResult.value = res
+    emit('notify', res.valid ? 'info' : 'error', msg)
   } catch (e) {
+    outcome = taskErrorOutcome(e)
+    if (seq !== fileRequestSeq || props.filePath !== targetPath) return
     emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
 async function runVerifyDirectory(overrideDir?: string) {
   if (props.busy) return
   const dir = overrideDir || (await pickLocalDirectory())
-  if (!dir) return
+  if (!dir || props.busy) return
   const taskId = createTaskId('chk-dir')
-  emit('taskStart', taskId, '正在批量核验目录到达组 .chk…')
+  const seq = ++dirRequestSeq
+  dirReport.value = null
+  let outcome: TaskOutcome | undefined
+  emit('taskStart', taskId, '正在批量核验目录到达组 .chk…', dir)
   try {
-    dirReport.value = await verifyDirectoryChk(taskId, dir)
-    if (dirReport.value.totalFiles === 0) {
-      emit('notify', 'info', '目录内未找到待核验的数据文件')
+    const res = await verifyDirectoryChk(taskId, dir)
+    if (res.totalFiles === 0) {
+      const msg = '目录内未找到待核验的数据文件'
+      outcome = { status: 'success', summary: msg }
+      if (seq === dirRequestSeq) {
+        dirReport.value = res
+        emit('notify', 'info', msg)
+      }
     } else {
-      emit(
-        'notify',
-        dirReport.value.allVerified ? 'info' : 'error',
-        `目录核验完成：共 ${dirReport.value.totalFiles} 个文件，通过 ${dirReport.value.verifiedCount}，缺失 .chk ${dirReport.value.missingChkCount}，失败 ${dirReport.value.failedCount}`,
-      )
+      const msg = `目录核验完成：共 ${res.totalFiles} 个文件，通过 ${res.verifiedCount}，缺失 .chk ${res.missingChkCount}，失败 ${res.failedCount}`
+      outcome = res.allVerified
+        ? { status: 'success', summary: msg }
+        : { status: 'error', message: msg }
+      if (seq === dirRequestSeq) {
+        dirReport.value = res
+        emit('notify', res.allVerified ? 'info' : 'error', msg)
+      }
     }
   } catch (e) {
-    emit('notify', 'error', String(e))
+    outcome = taskErrorOutcome(e)
+    if (seq === dirRequestSeq) emit('notify', 'error', String(e))
   } finally {
-    emit('taskEnd')
+    emit('taskEnd', taskId, outcome)
   }
 }
 
@@ -133,8 +174,10 @@ watch(
 
 async function exportArrivalSummary() {
   if (!dirReport.value) return
+  const snapshot = dirReport.value
+  const snapshotSeq = dirRequestSeq
   const target = await pickSavePath('arrival-group-summary.json')
-  if (!target) return
+  if (!target || dirRequestSeq !== snapshotSeq) return
   try {
     await writeTextFile(
       target,
@@ -142,7 +185,7 @@ async function exportArrivalSummary() {
         {
           exportedAt: new Date().toISOString(),
           summaryVersion: 'arrival-group-summary-v1',
-          ...dirReport.value,
+          ...snapshot,
         },
         null,
         2,

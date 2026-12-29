@@ -18,21 +18,29 @@ import TransformPanel from '@/components/TransformPanel.vue'
 import WindowNavControls from '@/components/WindowNavControls.vue'
 import WorkbenchRightDrawer from '@/components/WorkbenchRightDrawer.vue'
 import WorkbenchSidebar from '@/components/WorkbenchSidebar.vue'
-import WorkbenchStatusBanners, {
-  type WorkbenchNotice,
-} from '@/components/WorkbenchStatusBanners.vue'
+import WorkbenchStatusBanners from '@/components/WorkbenchStatusBanners.vue'
 import WorkbenchTopbar from '@/components/WorkbenchTopbar.vue'
+import { formatPlatformUserLabel } from '@/composables/usePlatformCredentials'
 import { useRightDrawer } from '@/composables/useRightDrawer'
-import { useTaskQueue } from '@/composables/useTaskQueue'
-import { useTheme } from '@/composables/useTheme'
 import {
-  extractOutputPath,
+  buildTaskHistoryRecord,
+  toInterruptedTaskSnapshots,
+  useTaskQueue,
+} from '@/composables/useTaskQueue'
+import { useTheme } from '@/composables/useTheme'
+import { useWorkbenchNotice } from '@/composables/useWorkbenchNotice'
+import {
   MODULE_GROUPS,
   MODULE_ORDER,
   MODULE_TITLES,
+  TASK_SLOT_TITLES,
   useWorkbenchPrefs,
 } from '@/composables/useWorkbenchPrefs'
-import { runSilentUpdateCheck, useWorkbenchShortcuts } from '@/composables/useWorkbenchShortcuts'
+import {
+  runSilentUpdateCheck,
+  useAsyncUnlisteners,
+  useWorkbenchShortcuts,
+} from '@/composables/useWorkbenchShortcuts'
 import {
   appendTaskHistory,
   cancelTask,
@@ -57,7 +65,9 @@ import type {
   FileSniffResult,
   InterruptedTask,
   PlatformSessionStatus,
+  TaskOutcome,
   TaskProgress,
+  TaskSlot,
   WorkbenchModule,
 } from '@/types/toolkit'
 
@@ -93,83 +103,75 @@ const platformStatus = ref<PlatformSessionStatus>({
   authorities: [],
 })
 const filePath = ref('')
+const fileVersion = ref(0)
 const droppedDirs = ref({ rename: '', sidecar: '', inspect: '' })
 const sniff = ref<FileSniffResult | null>(null)
 const isDragging = ref(false)
 const jumpTargetLine = ref<number | null>(null)
+const jumpTargetSeq = ref(0)
 const fatalError = ref<string | null>(null)
 const interruptedTasks = ref<InterruptedTask[]>([])
-const lastModuleNotice = new Map<
-  WorkbenchModule,
-  { kind: 'info' | 'error'; message: string; revealPath?: string }
->()
-
-const notice = ref<WorkbenchNotice | null>(null)
-let noticeTimer: number | null = null
-let unlistenDrop: (() => void) | null = null
-let unlistenMenu: (() => void) | null = null
-let unlistenDeepLink: (() => void) | null = null
-
+const { notice, clearNoticeTimer, scheduleNoticeAutoDismiss, dismissNotice, handleNotify } =
+  useWorkbenchNotice()
+let fileApplySeq = 0
+const { register: registerListener, isDisposed } = useAsyncUnlisteners()
 const detectedDelimiter = computed(() => sniff.value?.suggestedDelimiter ?? ',')
 
 watch(activeModule, (mod) => {
-  if (!visitedModules.value.has(mod)) {
-    visitedModules.value = new Set([...visitedModules.value, mod])
-  }
+  if (!visitedModules.value.has(mod)) visitedModules.value = new Set([...visitedModules.value, mod])
   clearDetail()
-  // 切换页面时自动清理上一页面的提示/报错，避免跨页常驻干扰
-  if (notice.value && notice.value.targetModule !== mod) {
-    clearNoticeTimer()
-    notice.value = null
-  }
+  if (notice.value && notice.value.targetModule !== mod) dismissNotice()
 })
 const activeTitle = computed(() => MODULE_TITLES[activeModule.value])
-
-const clearNoticeTimer = () => {
-  if (noticeTimer !== null) {
-    window.clearTimeout(noticeTimer)
-    noticeTimer = null
-  }
-}
-
-const scheduleNoticeAutoDismiss = () => {
-  clearNoticeTimer()
-  if (notice.value?.kind === 'info') {
-    noticeTimer = window.setTimeout(() => {
-      notice.value = null
-      noticeTimer = null
-    }, 5000)
-  }
-}
-
-function handleNotify(kind: 'info' | 'error', message: string, targetModule?: WorkbenchModule) {
-  const revealPath = kind === 'info' ? extractOutputPath(message) : undefined
-  if (targetModule) lastModuleNotice.set(targetModule, { kind, message, revealPath })
-  notice.value = { kind, message, targetModule, revealPath }
-  scheduleNoticeAutoDismiss()
-}
 
 const handleRevealPath = (path: string) =>
   void revealInFolder(path).catch((e) => handleNotify('error', String(e)))
 
+function setCurrentFile(path: string) {
+  filePath.value = path
+  fileVersion.value += 1
+}
+
 async function applyFilePath(nextPath: string) {
+  const seq = ++fileApplySeq
   notice.value = null
   try {
     const res = await sniffFile(nextPath)
+    if (seq !== fileApplySeq) return
     if (activeModule.value === 'rename') {
       return handleNotify('info', '批量重命名仅支持拖入文件夹，请拖入目标目录。')
     }
-    filePath.value = nextPath
+    jumpTargetLine.value = null
+    if (res.isChkFile && res.pairedDataPath) {
+      const pairedPath = res.pairedDataPath
+      let pairedSniff: FileSniffResult | null = null
+      let pairedError: unknown = null
+      try {
+        pairedSniff = await sniffFile(pairedPath)
+      } catch (err) {
+        pairedError = err
+      }
+      if (seq !== fileApplySeq) return
+      activeModule.value = 'sidecar'
+      setCurrentFile(pairedPath)
+      sniff.value = pairedSniff
+      recordRecentFile(pairedPath)
+      if (pairedError !== null) {
+        handleNotify(
+          'error',
+          `已关联同目录数据文件 ${pairedPath}，但读取文件元数据失败：${String(pairedError)}`,
+        )
+      } else {
+        handleNotify('info', `已自动关联同目录数据文件：${pairedPath}`)
+      }
+      return
+    }
+    setCurrentFile(nextPath)
     sniff.value = res
     recordRecentFile(nextPath)
-    if (res.isChkFile) {
-      activeModule.value = 'sidecar'
-      if (res.pairedDataPath) {
-        filePath.value = res.pairedDataPath
-        handleNotify('info', `已自动关联同目录数据文件：${res.pairedDataPath}`)
-      }
-    }
+    if (res.isChkFile) activeModule.value = 'sidecar'
   } catch (e) {
+    if (seq !== fileApplySeq) return
     const msg = String(e)
     if (msg.includes('所选路径是文件夹') || msg.includes('Is a directory')) {
       const dirName = nextPath.split(/[\\/]/).filter(Boolean).pop() || nextPath
@@ -198,85 +200,71 @@ async function handlePickFile() {
 }
 
 function clearFile() {
-  filePath.value = ''
+  fileApplySeq += 1
+  setCurrentFile('')
   sniff.value = null
   notice.value = null
   jumpTargetLine.value = null
 }
 
 function syncRecoverySnapshot() {
-  void syncActiveTasks(
-    runningTasks.value.map((t) => ({
-      taskId: t.id,
-      module: t.module,
-      label: t.label,
-      filePath: filePath.value || null,
-      startedAtMs: t.startedAt,
-    })),
-  )
+  void syncActiveTasks(toInterruptedTaskSnapshots(runningTasks.value))
 }
 
-function handleTaskStart(module: WorkbenchModule, taskId: string, label: string) {
-  lastModuleNotice.delete(module)
-  startTask(module, taskId, label)
+function handleTaskStart(slot: TaskSlot, taskId: string, label: string, inputPath?: string | null) {
+  const snapshotPath = inputPath !== undefined ? inputPath : filePath.value || null
+  if (!startTask(slot, taskId, label, snapshotPath)) return
   notice.value = null
   syncRecoverySnapshot()
 }
 
-const handleTaskProgress = (module: WorkbenchModule, progress: TaskProgress) =>
-  updateProgress(module, progress)
+const handleTaskProgress = (slot: TaskSlot, taskId: string, progress: TaskProgress) =>
+  updateProgress(slot, taskId, progress)
 
-function handleTaskEnd(module: WorkbenchModule) {
-  const finished = endTask(module)
+function handleTaskEnd(slot: TaskSlot, taskId: string, outcome?: TaskOutcome) {
+  const finished = endTask(slot, taskId)
+  if (!finished) return
   syncRecoverySnapshot()
-  if (finished) {
-    const last = lastModuleNotice.get(module)
-    const isCancelled = last?.kind === 'error' && last.message.includes('取消')
-    const status = isCancelled ? 'cancelled' : last?.kind === 'error' ? 'error' : 'success'
-    void appendTaskHistory({
-      id: finished.id,
-      timestampMs: Date.now(),
-      module,
-      label: finished.label,
-      status,
-      inputPath: filePath.value || null,
-      outputPath: last?.revealPath ?? null,
-      durationMs: Math.max(0, Date.now() - finished.startedAt),
-      summary: last?.message ?? `${finished.label}已完成`,
-    }).finally(() => {
-      historyVersion.value += 1
-    })
-    if (activeModule.value !== module) {
-      handleNotify('info', `「${MODULE_TITLES[module]}」${finished.label}已完成`, module)
-    }
+  const record = buildTaskHistoryRecord(finished, outcome)
+  void appendTaskHistory(record).finally(() => (historyVersion.value += 1))
+  if (record.status === 'success' && slot !== 'platform' && activeModule.value !== slot) {
+    handleNotify('info', `「${TASK_SLOT_TITLES[slot]}」${finished.label}已完成`, slot)
   }
 }
 
 const handleCancelTask = (taskId: string) => void cancelTask(taskId)
 const handleJumpToLine = (lineNumber: number) => {
   jumpTargetLine.value = lineNumber
+  jumpTargetSeq.value += 1
   activeModule.value = 'explore'
 }
-const handleOpenHistoryFile = (path: string, mod?: WorkbenchModule) => {
+const handleJumpTaskSlot = (slot: TaskSlot) => {
+  if (slot === 'platform') platformOpen.value = true
+  else activeModule.value = slot
+}
+const handleOpenHistoryFile = (path: string, mod?: TaskSlot) => {
+  if (mod === 'platform') platformOpen.value = true
+  else if (mod && MODULE_ORDER.includes(mod)) activeModule.value = mod
   void applyFilePath(path)
-  if (mod && MODULE_ORDER.includes(mod)) activeModule.value = mod
 }
 
 function handleRecoverInterrupted() {
   const first = interruptedTasks.value[0]
-  if (first?.filePath) void applyFilePath(first.filePath)
-  if (first && MODULE_ORDER.includes(first.module as WorkbenchModule)) {
+  if (first?.module === 'platform') platformOpen.value = true
+  else if (first && MODULE_ORDER.includes(first.module as WorkbenchModule)) {
     activeModule.value = first.module as WorkbenchModule
   }
+  if (first?.filePath) void applyFilePath(first.filePath)
   interruptedTasks.value = []
 }
 
 useWorkbenchShortcuts({
   onEscape: () => {
-    if (platformOpen.value) return void (platformOpen.value = false)
-    if (settingsOpen.value) return void (settingsOpen.value = false)
+    if (paletteOpen.value) return void (paletteOpen.value = false)
     if (tipsOpen.value) return void (tipsOpen.value = false)
-    if (notice.value) return void (clearNoticeTimer(), (notice.value = null))
+    if (settingsOpen.value) return void (settingsOpen.value = false)
+    if (platformOpen.value) return void (platformOpen.value = false)
+    if (notice.value) return void dismissNotice()
   },
   onTogglePalette: () => (paletteOpen.value = !paletteOpen.value),
   onPickFile: () => void handlePickFile(),
@@ -301,6 +289,7 @@ onMounted(async () => {
     getPlatformStatus(),
     takeInitialDeepLink(),
   ])
+  if (isDisposed()) return
   platformStatus.value = pStatus
   if (deepLink) {
     pendingDeepLink.value = deepLink
@@ -308,31 +297,34 @@ onMounted(async () => {
   }
   if (initialFile) void applyFilePath(initialFile)
   if (recovered.length > 0) interruptedTasks.value = recovered
-  unlistenDrop = await listenFileDrop(
-    (paths) => paths[0] && void applyFilePath(paths[0]),
-    (hovering) => (isDragging.value = hovering),
+  registerListener(
+    listenFileDrop(
+      (paths) => paths[0] && void applyFilePath(paths[0]),
+      (hovering) => (isDragging.value = hovering),
+    ),
   )
-  unlistenMenu = await listenMenuAction({
-    'open-file': () => void handlePickFile(),
-    'open-tips': () => (tipsOpen.value = true),
-    'open-settings': () => (settingsOpen.value = true),
-    'check-update': () => runSilentUpdateCheck(handleNotify),
-    'open-logs': () => void getDiagnosticSummary().then((d) => revealInFolder(d.logDir)),
-    'command-palette': () => (paletteOpen.value = !paletteOpen.value),
-    'toggle-sidebar': () => (sidebarOpen.value = !sidebarOpen.value),
-    'toggle-theme': () => setThemeMode(isDark.value ? 'light' : 'dark'),
-  })
-  unlistenDeepLink = await listenDeepLink((payload) => {
-    pendingDeepLink.value = payload
-    platformOpen.value = true
-  })
+  registerListener(
+    listenMenuAction({
+      'open-file': () => void handlePickFile(),
+      'open-tips': () => (tipsOpen.value = true),
+      'open-settings': () => (settingsOpen.value = true),
+      'check-update': () => runSilentUpdateCheck(handleNotify),
+      'open-logs': () => void getDiagnosticSummary().then((d) => revealInFolder(d.logDir)),
+      'command-palette': () => (paletteOpen.value = !paletteOpen.value),
+      'toggle-sidebar': () => (sidebarOpen.value = !sidebarOpen.value),
+      'toggle-theme': () => setThemeMode(isDark.value ? 'light' : 'dark'),
+    }),
+  )
+  registerListener(
+    listenDeepLink((payload) => {
+      pendingDeepLink.value = payload
+      platformOpen.value = true
+    }),
+  )
 })
 
 onUnmounted(() => {
   clearNoticeTimer()
-  unlistenDrop?.()
-  unlistenMenu?.()
-  unlistenDeepLink?.()
 })
 </script>
 
@@ -355,13 +347,14 @@ onUnmounted(() => {
       :status="platformStatus"
       :current-file-path="filePath"
       :deep-link="pendingDeepLink"
+      :uploading="isModuleBusy('platform')"
       @close="platformOpen = false"
       @status-change="platformStatus = $event"
       @open-local-file="(path) => handleOpenHistoryFile(path, 'explore')"
-      @task-start="(id, label) => handleTaskStart('sidecar', id, label)"
-      @task-progress="(p) => handleTaskProgress('sidecar', p)"
-      @task-end="handleTaskEnd('sidecar')"
-      @notify="(k, m) => handleNotify(k, m, 'sidecar')"
+      @task-start="(id, label, p) => handleTaskStart('platform', id, label, p)"
+      @task-progress="(id, p) => handleTaskProgress('platform', id, p)"
+      @task-end="(id, o) => handleTaskEnd('platform', id, o)"
+      @notify="(k, m) => handleNotify(k, m, 'platform')"
     />
 
     <SettingsModal
@@ -393,9 +386,7 @@ onUnmounted(() => {
         :active-module="activeModule"
         :running-modules="runningModules"
         :platform-connected="platformStatus.connected"
-        :platform-user-label="
-          platformStatus.username ? `${platformStatus.username}@${platformStatus.tenantId}` : ''
-        "
+        :platform-user-label="formatPlatformUserLabel(platformStatus)"
         @select="activeModule = $event"
         @open-platform="platformOpen = true"
         @open-settings="settingsOpen = true"
@@ -434,12 +425,12 @@ onUnmounted(() => {
               :fatal-error="fatalError"
               :running-tasks="runningTasks"
               :active-module="activeModule"
-              :module-titles="MODULE_TITLES"
+              :module-titles="TASK_SLOT_TITLES"
               :notice="notice"
               @recover-interrupted="handleRecoverInterrupted"
               @dismiss-interrupted="interruptedTasks = []"
               @dismiss-fatal="fatalError = null"
-              @jump-module="activeModule = $event"
+              @jump-module="handleJumpTaskSlot"
               @cancel-task="handleCancelTask"
               @reveal-path="handleRevealPath"
               @dismiss-notice="notice = null"
@@ -452,12 +443,13 @@ onUnmounted(() => {
                 v-if="visitedModules.has('inspect')"
                 v-show="activeModule === 'inspect'"
                 :file-path="filePath"
+                :file-version="fileVersion"
                 :sniff="sniff"
                 :busy="isModuleBusy('inspect')"
                 :dropped-dir="droppedDirs.inspect"
-                @task-start="(id, label) => handleTaskStart('inspect', id, label)"
-                @task-progress="(p) => handleTaskProgress('inspect', p)"
-                @task-end="handleTaskEnd('inspect')"
+                @task-start="(id, label, p) => handleTaskStart('inspect', id, label, p)"
+                @task-progress="(id, p) => handleTaskProgress('inspect', id, p)"
+                @task-end="(id, o) => handleTaskEnd('inspect', id, o)"
                 @jump-to-line="handleJumpToLine"
                 @notify="(k, m) => handleNotify(k, m, 'inspect')"
               />
@@ -465,77 +457,85 @@ onUnmounted(() => {
                 v-if="visitedModules.has('sidecar')"
                 v-show="activeModule === 'sidecar'"
                 :file-path="filePath"
+                :file-version="fileVersion"
                 :busy="isModuleBusy('sidecar')"
                 :dropped-dir="droppedDirs.sidecar"
-                @task-start="(id, label) => handleTaskStart('sidecar', id, label)"
-                @task-progress="(p) => handleTaskProgress('sidecar', p)"
-                @task-end="handleTaskEnd('sidecar')"
+                @task-start="(id, label, p) => handleTaskStart('sidecar', id, label, p)"
+                @task-progress="(id, p) => handleTaskProgress('sidecar', id, p)"
+                @task-end="(id, o) => handleTaskEnd('sidecar', id, o)"
                 @notify="(k, m) => handleNotify(k, m, 'sidecar')"
               />
               <ExplorePanel
                 v-if="visitedModules.has('explore')"
                 v-show="activeModule === 'explore'"
                 :file-path="filePath"
+                :file-version="fileVersion"
                 :delimiter="detectedDelimiter"
                 :highlight-line="jumpTargetLine"
+                :highlight-seq="jumpTargetSeq"
                 :busy="isModuleBusy('explore')"
-                @task-start="(id, label) => handleTaskStart('explore', id, label)"
-                @task-progress="(p) => handleTaskProgress('explore', p)"
-                @task-end="handleTaskEnd('explore')"
+                @task-start="(id, label, p) => handleTaskStart('explore', id, label, p)"
+                @task-progress="(id, p) => handleTaskProgress('explore', id, p)"
+                @task-end="(id, o) => handleTaskEnd('explore', id, o)"
                 @notify="(k, m) => handleNotify(k, m, 'explore')"
               />
               <TransformPanel
                 v-if="visitedModules.has('transform')"
                 v-show="activeModule === 'transform'"
                 :file-path="filePath"
+                :file-version="fileVersion"
                 :delimiter="detectedDelimiter"
                 :busy="isModuleBusy('transform')"
-                @task-start="(id, label) => handleTaskStart('transform', id, label)"
-                @task-progress="(p) => handleTaskProgress('transform', p)"
-                @task-end="handleTaskEnd('transform')"
+                @task-start="(id, label, p) => handleTaskStart('transform', id, label, p)"
+                @task-progress="(id, p) => handleTaskProgress('transform', id, p)"
+                @task-end="(id, o) => handleTaskEnd('transform', id, o)"
                 @notify="(k, m) => handleNotify(k, m, 'transform')"
               />
               <ReconcilePanel
                 v-if="visitedModules.has('reconcile')"
                 v-show="activeModule === 'reconcile'"
                 :file-path="filePath"
+                :file-version="fileVersion"
                 :delimiter="detectedDelimiter"
                 :busy="isModuleBusy('reconcile')"
-                @task-start="(id, label) => handleTaskStart('reconcile', id, label)"
-                @task-progress="(p) => handleTaskProgress('reconcile', p)"
-                @task-end="handleTaskEnd('reconcile')"
+                @task-start="(id, label, p) => handleTaskStart('reconcile', id, label, p)"
+                @task-progress="(id, p) => handleTaskProgress('reconcile', id, p)"
+                @task-end="(id, o) => handleTaskEnd('reconcile', id, o)"
                 @notify="(k, m) => handleNotify(k, m, 'reconcile')"
               />
               <MaskMockPanel
                 v-if="visitedModules.has('maskMock')"
                 v-show="activeModule === 'maskMock'"
                 :file-path="filePath"
+                :file-version="fileVersion"
                 :delimiter="detectedDelimiter"
                 :busy="isModuleBusy('maskMock')"
-                @task-start="(id, label) => handleTaskStart('maskMock', id, label)"
-                @task-progress="(p) => handleTaskProgress('maskMock', p)"
-                @task-end="handleTaskEnd('maskMock')"
+                @task-start="(id, label, p) => handleTaskStart('maskMock', id, label, p)"
+                @task-progress="(id, p) => handleTaskProgress('maskMock', id, p)"
+                @task-end="(id, o) => handleTaskEnd('maskMock', id, o)"
                 @notify="(k, m) => handleNotify(k, m, 'maskMock')"
               />
               <RecipePanel
                 v-if="visitedModules.has('recipe')"
                 v-show="activeModule === 'recipe'"
                 :file-path="filePath"
+                :file-version="fileVersion"
                 :delimiter="detectedDelimiter"
                 :busy="isModuleBusy('recipe')"
-                @task-start="(id, label) => handleTaskStart('recipe', id, label)"
-                @task-progress="(p) => handleTaskProgress('recipe', p)"
-                @task-end="handleTaskEnd('recipe')"
+                @task-start="(id, label, p) => handleTaskStart('recipe', id, label, p)"
+                @task-progress="(id, p) => handleTaskProgress('recipe', id, p)"
+                @task-end="(id, o) => handleTaskEnd('recipe', id, o)"
                 @notify="(k, m) => handleNotify(k, m, 'recipe')"
               />
               <LogAnalyzerPanel
                 v-if="visitedModules.has('logOps')"
                 v-show="activeModule === 'logOps'"
                 :file-path="filePath"
+                :file-version="fileVersion"
                 :busy="isModuleBusy('logOps')"
-                @task-start="(id, label) => handleTaskStart('logOps', id, label)"
-                @task-progress="(p) => handleTaskProgress('logOps', p)"
-                @task-end="handleTaskEnd('logOps')"
+                @task-start="(id, label, p) => handleTaskStart('logOps', id, label, p)"
+                @task-progress="(id, p) => handleTaskProgress('logOps', id, p)"
+                @task-end="(id, o) => handleTaskEnd('logOps', id, o)"
                 @jump-to-line="handleJumpToLine"
                 @notify="(k, m) => handleNotify(k, m, 'logOps')"
               />
@@ -582,11 +582,11 @@ onUnmounted(() => {
         <WorkbenchRightDrawer
           :sidebar-open="sidebarOpen"
           :running-tasks="runningTasks"
-          :module-titles="MODULE_TITLES"
+          :module-titles="TASK_SLOT_TITLES"
           :history-version="historyVersion"
           @open-file="handleOpenHistoryFile"
           @reveal-path="handleRevealPath"
-          @jump-module="activeModule = $event"
+          @jump-module="handleJumpTaskSlot"
           @cancel-task="handleCancelTask"
           @notify="handleNotify"
         />
