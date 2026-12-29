@@ -10,7 +10,7 @@ export function UiBadge({ tone = 'neutral', className, ...props }: UiBadgeProps)
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium',
+        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium',
         tone === 'neutral' && 'bg-[var(--muted)] text-[var(--muted-foreground)]',
         tone === 'primary' && 'bg-[var(--primary)]/12 text-[var(--primary)]',
         tone === 'success' && 'bg-[var(--success)]/12 text-[var(--success)]',
