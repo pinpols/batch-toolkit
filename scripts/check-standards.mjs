@@ -1,5 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { checkIpcBoundaryAst } from './ipc-boundary-check.mjs'
 
 const ROOT = process.cwd()
 const violations = []
@@ -40,47 +43,90 @@ function checkRequiredDocs() {
   }
 }
 
-function checkFrontendStandards() {
-  const files = walkFiles(path.join(ROOT, 'src'), ['.vue', '.ts'])
+export function checkFrontendSourceLines(relPath, content) {
+  const fileViolations = []
+  const lines = content.split('\n')
   const hexColorRe = /#[0-9a-fA-F]{3,8}\b/
-  const unsafeDomRe = /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/
+  const unsafeDomRe =
+    /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write|dangerouslySetInnerHTML)\b/
+  const isTsx = relPath.endsWith('.tsx') || relPath.endsWith('.jsx')
 
-  for (const file of files) {
-    if (file.endsWith('.test.ts')) continue
-    const content = readFileSync(file, 'utf8')
-    const lines = content.split('\n')
+  if (lines.length > 600) {
+    fileViolations.push(
+      `[fe:size] ${relPath} 共 ${lines.length} 行，超过单文件 600 行上限，请拆分组件或 Hook`,
+    )
+  }
 
-    if (lines.length > 600) {
-      violations.push(
-        `[fe:size] ${rel(file)} 共 ${lines.length} 行，超过单文件 600 行上限，请拆分组件或 composable`,
+  lines.forEach((line, idx) => {
+    const lineNo = idx + 1
+
+    // 安全红线不可使用 standards-allow 豁免
+    if (unsafeDomRe.test(line)) {
+      fileViolations.push(
+        `[fe:security] ${relPath}:${lineNo} 禁止使用不安全的原生 HTML 注入 API（不可豁免）`,
       )
     }
 
-    lines.forEach((line, idx) => {
-      const lineNo = idx + 1
-      if (line.includes('standards-allow')) return
+    if (line.includes('standards-allow')) return
 
-      if (hexColorRe.test(line)) {
-        violations.push(
-          `[fe:tokens] ${rel(file)}:${lineNo} 禁止硬编码十六进制色值，请使用 src/style.css 语义 CSS 变量`,
-        )
+    if (hexColorRe.test(line)) {
+      fileViolations.push(
+        `[fe:tokens] ${relPath}:${lineNo} 禁止硬编码十六进制色值，请使用 src/style.css 语义 CSS 变量`,
+      )
+    }
+
+    if (
+      /\boutline-none\b/.test(line) &&
+      !line.includes('focus-visible:ring') &&
+      !line.includes('focus:ring') &&
+      !line.includes('focus:border-')
+    ) {
+      fileViolations.push(
+        `[fe:a11y] ${relPath}:${lineNo} 使用 outline-none 时必须提供可见焦点替代样式（如 focus-visible:ring-2）`,
+      )
+    }
+
+    // React 迁移产物（.tsx/.jsx）额外守住字号下限与循环动效降级两条 UI 红线
+    if (isTsx) {
+      for (const match of line.matchAll(/text-\[(\d+(?:\.\d+)?)px\]/g)) {
+        if (Number(match[1]) < 11) {
+          fileViolations.push(
+            `[fe:a11y] ${relPath}:${lineNo} 字号 ${match[0]} 小于 11px 下限，请使用 >= 11px 的字号`,
+          )
+        }
       }
-
-      if (unsafeDomRe.test(line)) {
-        violations.push(`[fe:security] ${rel(file)}:${lineNo} 禁止使用不安全的原生 HTML 注入 API`)
-      }
-
       if (
-        /\boutline-none\b/.test(line) &&
-        !line.includes('focus-visible:ring') &&
-        !line.includes('focus:ring') &&
-        !line.includes('focus:border-')
+        /\banimate-(?:spin|pulse|bounce|ping)\b/.test(line) &&
+        !line.includes('motion-reduce:') &&
+        !line.includes('motion-safe:')
       ) {
-        violations.push(
-          `[fe:a11y] ${rel(file)}:${lineNo} 使用 outline-none 时必须提供可见焦点替代样式（如 focus-visible:ring-2）`,
+        fileViolations.push(
+          `[fe:a11y] ${relPath}:${lineNo} 循环动效必须配合 motion-reduce 或 motion-safe 前缀尊重减弱动态效果设置`,
         )
       }
-    })
+    }
+  })
+
+  return fileViolations
+}
+
+function checkFrontendStandards() {
+  const files = walkFiles(path.join(ROOT, 'src'), ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.mts'])
+
+  for (const file of files) {
+    if (
+      file.endsWith('.test.ts') ||
+      file.endsWith('.test.tsx') ||
+      file.endsWith('.test.js') ||
+      file.endsWith('.test.mjs')
+    ) {
+      continue
+    }
+    const content = readFileSync(file, 'utf8')
+    const relPath = rel(file).replaceAll('\\', '/')
+
+    violations.push(...checkIpcBoundaryAst(relPath, content))
+    violations.push(...checkFrontendSourceLines(relPath, content))
   }
 }
 
@@ -157,17 +203,19 @@ function checkRustCoreStandards() {
   }
 }
 
-checkRequiredDocs()
-checkFrontendStandards()
-checkRustCoreStandards()
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  checkRequiredDocs()
+  checkFrontendStandards()
+  checkRustCoreStandards()
 
-if (violations.length > 0) {
-  console.error(`\n发现 ${violations.length} 项工程规范红线违约：\n`)
-  for (const v of violations) {
-    console.error(`  - ${v}`)
+  if (violations.length > 0) {
+    console.error(`\n发现 ${violations.length} 项工程规范红线违约：\n`)
+    for (const v of violations) {
+      console.error(`  - ${v}`)
+    }
+    console.error('')
+    process.exit(1)
   }
-  console.error('')
-  process.exit(1)
-}
 
-console.log('[check:standards] 所有文档、前端设计令牌/安全与 Rust 生产安全红线检查通过。')
+  console.log('[check:standards] 所有文档、前端设计令牌/安全与 Rust 生产安全红线检查通过。')
+}

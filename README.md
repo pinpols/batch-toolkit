@@ -1,13 +1,15 @@
 # <img src="assets/app-icon.png" alt="OttoK" width="32" height="32" align="absmiddle" /> OttoK (`batch-toolkit`)
 
-**OttoK**（仓库 `batch-toolkit`，CLI 命令 `ottok`）是纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + Vue 3 + Vite + TypeScript + Tailwind CSS v4 + shadcn-vue**），隶属 **OtterFlow** 产品家族，与 [`batch-platform`](https://github.com/pinpols/batch-platform) / [`batch-console`](https://github.com/pinpols/batch-console) 完全解耦，通过独立 GitHub Releases 分发。
+**OttoK**（仓库 `batch-toolkit`，CLI 命令 `ottok`）是纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + React 19 + Vite + TypeScript + Tailwind CSS v4 + Zustand**），隶属 **OtterFlow** 产品家族，与 [`batch-platform`](https://github.com/pinpols/batch-platform) / [`batch-console`](https://github.com/pinpols/batch-console) 完全解耦，通过独立 GitHub Releases 分发。
+
+> **分支说明**：主分支 `main` 已正式切换为 **React 19** 桌面端；经全量加固与复核通过的 **Vue 3** 最终维护版已作为最新冻结分支归档在 `archive/vue-final`（原始冻结标签 `baseline/vue-final`）。
 
 [![CI Gate](https://img.shields.io/github/actions/workflow/status/pinpols/batch-toolkit/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI%20Gate)](https://github.com/pinpols/batch-toolkit/actions/workflows/ci.yml)
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/pinpols/batch-toolkit/codeql.yml?branch=main&style=flat-square&logo=github&logoColor=white&label=CodeQL)](https://github.com/pinpols/batch-toolkit/actions/workflows/codeql.yml)
 [![Release](https://img.shields.io/github/actions/workflow/status/pinpols/batch-toolkit/release.yml?style=flat-square&logo=github&logoColor=white&label=Release)](https://github.com/pinpols/batch-toolkit/actions/workflows/release.yml)
 <br />
 [![License](https://img.shields.io/badge/license-Apache--2.0-3b82f6?style=flat-square)](LICENSE)
-![Stack](https://img.shields.io/badge/Rust-Tauri%202%20%2B%20Vue%203-f97316?style=flat-square)
+![Stack](https://img.shields.io/badge/Rust-Tauri%202%20%2B%20React%2019-f97316?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-555?style=flat-square)
 ![Offline](https://img.shields.io/badge/runtime-100%25%20offline-2ea44f?style=flat-square)
 
@@ -102,7 +104,14 @@ batch-toolkit/
 ├── crates/
 │   ├── core/                  # 纯 Rust 流式引擎：巡检、.chk、检索、清洗、转码、分合、对账、脱敏、造数、日志诊断
 │   └── cli/                   # 独立命令行工具 ottok（crate: batch-toolkit-cli）
-├── src/                       # Vue 3 + Vite + Tailwind CSS v4 + shadcn-vue 桌面端界面
+├── src/                       # React 19 + Vite + TypeScript + Tailwind CSS v4 + Zustand 桌面端界面
+│   ├── app/                   # 根壳、工作台编排与 ErrorBoundary
+│   ├── features/              # 九大业务模块面板（inspect/sidecar/explore/transform/reconcile/maskMock/recipe/log/rename/platform）
+│   ├── components/            # 布局壳（layout/）、弹窗与基础控件（ui/）
+│   ├── hooks/                 # 主题、偏好、快捷键、桌面事件与统一文件版本守卫（useScopedVersion）
+│   ├── stores/                # Zustand 单实例并发任务队列
+│   ├── lib/                   # IPC 统一封装层（ipc*.ts）、纯工具函数与浏览器按需模拟层
+│   └── types/                 # 与 Rust serde 对齐的 TypeScript DTO 类型
 ├── src-tauri/                 # Tauri 2 原生壳（调用 batch-toolkit-core）
 └── .github/workflows/
     ├── ci.yml                 # Rust / 前端 / 工程规范持续集成门禁
@@ -151,14 +160,15 @@ VITE_BATCH_TOOLKIT_DOWNLOAD_URL=https://github.com/pinpols/batch-toolkit/release
 
 ## 文档导航
 
-| 文档                                             | 说明                             |
-| ------------------------------------------------ | -------------------------------- |
-| [产品需求规格 (PRD)](docs/PRD.md)                | 离线工具箱定位、场景与功能规格   |
-| [业务蓝图与路线图](docs/ROADMAP.md)              | 三阶段演进规划与里程碑           |
-| [Rust 编码规范](docs/RUST_STANDARDS.md)          | 流式处理、错误处理与安全边界规范 |
-| [UI 设计与交互规范](docs/UI_DESIGN_STANDARDS.md) | 桌面端视觉语言与交互范式         |
-| [工程规范与集成指南](docs/ENGINEERING.md)        | CI 门禁、构建与零耦合集成规范    |
-| [AGENTS.md](AGENTS.md)                           | 开发约定与工程红线               |
+| 文档                                             | 说明                               |
+| ------------------------------------------------ | ---------------------------------- |
+| [产品需求规格 (PRD)](docs/PRD.md)                | 离线工具箱定位、场景与功能规格     |
+| [业务蓝图与路线图](docs/ROADMAP.md)              | 三阶段演进规划与里程碑             |
+| [Rust 编码规范](docs/RUST_STANDARDS.md)          | 流式处理、错误处理与安全边界规范   |
+| [UI 设计与交互规范](docs/UI_DESIGN_STANDARDS.md) | 桌面端视觉语言与交互范式           |
+| [工程规范与集成指南](docs/ENGINEERING.md)        | CI 门禁、构建与零耦合集成规范      |
+| [React 迁移与验收记录](docs/REACT_MIGRATION.md)  | M0–M6 切换记录、真机实测与回退基线 |
+| [AGENTS.md](AGENTS.md)                           | 开发约定与工程红线                 |
 
 ## 版本演进与许可
 

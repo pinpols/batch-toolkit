@@ -1,6 +1,6 @@
 # OttoK (`batch-toolkit`) Agent Guide
 
-**OttoK**（桌面端 `OttoK` + 命令行 `ottok`）是 **OtterFlow** 批处理产品家族的纯离线大文件前哨工具箱，采用 **Rust (`crates/core` + `crates/cli`) + Tauri 2 (`src-tauri`) + Vue 3 + TypeScript + Tailwind CSS v4 + shadcn-vue** 构建，与 `batch-platform` / `batch-console` 零后端耦合，仅通过标准文件交接契约（如 `file-sidecar-manifest-v1` `.chk`）互通。
+**OttoK**（桌面端 `OttoK` + 命令行 `ottok`）是 **OtterFlow** 批处理产品家族的纯离线大文件前哨工具箱，采用 **Rust (`crates/core` + `crates/cli`) + Tauri 2 (`src-tauri`) + React 19 + TypeScript + Tailwind CSS v4 + Zustand** 构建，与 `batch-platform` / `batch-console` 零后端耦合，仅通过标准文件交接契约（如 `file-sidecar-manifest-v1` `.chk`）互通。历史 Vue 3 桌面端已作为最新冻结分支归档在 `archive/vue-final`（原始冻结标签 `baseline/vue-final`）。
 
 > **维护规则**：本文件只保留不能从代码直接推断的不可违约红线、架构边界、常用命令与权威文档索引；详细规范沉淀在 `docs/` 对应文档中，不把临时任务流水账写入本文件。
 
@@ -15,20 +15,21 @@
 | [`docs/RUST_STANDARDS.md`](docs/RUST_STANDARDS.md)           | Rust 流式引擎、错误处理、异步/取消、安全与测试规范                                                |
 | [`docs/UI_DESIGN_STANDARDS.md`](docs/UI_DESIGN_STANDARDS.md) | OtterFlow 家族视觉语言一致性、Apple HIG 桌面端规范、主题令牌与交互范式                            |
 | [`docs/ENGINEERING.md`](docs/ENGINEERING.md)                 | 目录边界、本地校验命令、Git Hooks 与 GitHub Actions CI/Release 流水线                             |
+| [`docs/REACT_MIGRATION.md`](docs/REACT_MIGRATION.md)         | 桌面端 Vue → React 19 迁移实施记录、真机验收证据与 `archive/vue-final` 回退基线                   |
 
 ---
 
 ## 2. 常用校验命令
 
-| 命令                                       | 用途                                                                       |
-| ------------------------------------------ | -------------------------------------------------------------------------- |
-| `npm run check`                            | 一键全量校验（FE + Rust Workspace + Tauri），与 CI 门禁一致                |
-| `npm run check:fe`                         | 前端全量门禁：`format:check` + `lint` + `typecheck` + `test:fe` + `build`  |
-| `npm run check:rs`                         | Rust Core & CLI：`cargo fmt --check` + `clippy -D warnings` + `cargo test` |
-| `npm run check:tauri`                      | Tauri 原生壳：`cargo fmt --check` + `clippy -D warnings`                   |
-| `npm run format`                           | 自动格式化前端、配置文件与 Markdown                                        |
-| `cargo fmt --all`                          | 自动格式化 Rust Workspace                                                  |
-| `cargo run -p batch-toolkit-cli -- --help` | 运行本地 `ottok` CLI                                                       |
+| 命令                                       | 用途                                                                                          |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `npm run check`                            | 一键全量校验（FE + Rust Workspace + Tauri），与 CI 门禁一致                                   |
+| `npm run check:fe`                         | 前端全量门禁：`check:standards` + `format:check` + `lint` + `typecheck` + `test:fe` + `build` |
+| `npm run check:rs`                         | Rust Core & CLI：`cargo fmt --check` + `clippy -D warnings` + `cargo test`                    |
+| `npm run check:tauri`                      | Tauri 原生壳：`cargo fmt --check` + `clippy -D warnings`                                      |
+| `npm run format`                           | 自动格式化前端、配置文件与 Markdown                                                           |
+| `cargo fmt --all`                          | 自动格式化 Rust Workspace                                                                     |
+| `cargo run -p batch-toolkit-cli -- --help` | 运行本地 `ottok` CLI                                                                          |
 
 ---
 
@@ -50,14 +51,15 @@
 
 ### 3.3 前端、UI 与设计语言红线（细则见 [`docs/UI_DESIGN_STANDARDS.md`](docs/UI_DESIGN_STANDARDS.md)）
 
-- **IPC 统一收口**：Vue 组件禁止直接调用 `@tauri-apps/api/core` 的 `invoke(...)` 或 `@tauri-apps/plugin-dialog`；统一经由 `src/lib/ipc.ts` 封装调用，类型统一定义在 `src/types/toolkit.ts`。
-- **类型与安全**：严格 TypeScript（`strict: true`），禁止隐式/显式 `any`、禁止 `@ts-ignore` / `@ts-nocheck`、禁止 `v-html` / `innerHTML`、禁止遗留 `console.log`。
+- **IPC 统一收口**：React 组件与 Hook 禁止直接调用 `@tauri-apps/*` 任意原生 API 或访问 `__TAURI*` 全局对象；统一经由 `src/lib/ipc*.ts` 封装层调用（由 `scripts/ipc-boundary-check.mjs` 的 TypeScript AST 污点门禁强制校验），类型统一定义在 `src/types/{toolkit,ops,platform}.ts`。
+- **类型与安全**：严格 TypeScript（`strict: true`），禁止隐式/显式 `any`、禁止 `@ts-ignore` / `@ts-nocheck`、禁止 `dangerouslySetInnerHTML` / `innerHTML`（安全红线不可使用 `standards-allow` 豁免）、禁止遗留 `console.log`。
+- **异步版本隔离**：所有文件级面板统一通过 `useScopedVersion`（文件版本 `fileVersion` + 执行序号）防止同路径重开、切文件或重复执行时的陈旧结果回写与过期报告导出。
 - **设计语言一致性（OtterFlow + Apple HIG）**：
   - 颜色必须使用 `src/style.css` 定义的语义 CSS 变量（`var(--background)`、`var(--card)`、`var(--primary)` 等），**组件内禁止硬编码 `#hex` 色值**；
   - 必须同时完美支持**明亮 / 暗黑 / 跟随系统**三态主题（`useTheme` + `.dark` class）；
   - 正文与控件字号 **≥ 11px**，可交互命中区 **≥ 24×24px**，所有数值/行号/字节数/SHA-256 必须使用 `font-mono` + `.tabular`（等宽数字防跳动）；
   - 禁止无替代焦点环的 `outline: none`，遵循 `prefers-reduced-motion`（减弱动态效果时停止循环动效）。
-- **代码与注释风格**：解释性注释使用中文；Vue 组件使用 PascalCase，组合式函数使用 `useXxx`；单文件保持精简克制（避免单文件超过 600 行，超过及时拆组件/composable）。
+- **代码与注释风格**：解释性注释使用中文；React 组件使用 PascalCase，自定义 Hook 使用 `useXxx`（放在 `src/hooks/` 或模块目录），全局状态仓库放在 `src/stores/`；单文件保持精简克制（避免单文件超过 600 行，超过及时拆组件/Hook）。
 
 ### 3.4 变更与交付守则
 

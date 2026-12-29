@@ -1,8 +1,14 @@
 import js from '@eslint/js'
 import prettierConfig from 'eslint-config-prettier'
-import pluginVue from 'eslint-plugin-vue'
+import reactHooks from 'eslint-plugin-react-hooks'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
+
+const reactHooksRules =
+  reactHooks.configs?.flat?.recommended?.rules ??
+  reactHooks.configs?.['recommended-latest']?.rules ??
+  reactHooks.configs?.recommended?.rules ??
+  {}
 
 export default tseslint.config(
   {
@@ -18,9 +24,8 @@ export default tseslint.config(
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
-  ...pluginVue.configs['flat/recommended'],
   {
-    files: ['**/*.{ts,tsx,vue}'],
+    files: ['**/*.{ts,tsx}'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
@@ -32,11 +37,12 @@ export default tseslint.config(
         parser: tseslint.parser,
       },
     },
+    plugins: {
+      'react-hooks': reactHooks,
+    },
     rules: {
+      ...reactHooksRules,
       'no-console': 'error',
-      'vue/multi-word-component-names': 'off',
-      'vue/require-default-prop': 'off',
-      'vue/no-v-html': 'error',
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/ban-ts-comment': [
         'error',
@@ -53,16 +59,39 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/**/*.{ts,vue}'],
-    ignores: ['src/lib/ipc.ts', 'src/**/*.test.ts'],
+    files: ['src/**/*.{ts,tsx,js,jsx,mjs,mts}'],
+    ignores: [
+      'src/lib/ipc.ts',
+      'src/lib/ipcOps.ts',
+      'src/lib/ipcPlatform.ts',
+      'src/lib/ipcFileOps.ts',
+      'src/**/*.test.ts',
+      'src/**/*.test.tsx',
+      'src/**/*.test.js',
+      'src/**/*.test.mjs',
+    ],
     rules: {
       'no-restricted-imports': [
         'error',
         {
+          patterns: [
+            {
+              group: ['@tauri-apps', '@tauri-apps/*'],
+              message: '禁止业务代码直接导入 @tauri-apps/*，请统一经由 @/lib/ipc* 封装层调用。',
+            },
+          ],
           paths: [
             {
               name: '@tauri-apps/api/core',
               message: '禁止组件直接调用 Tauri invoke，请统一经由 @/lib/ipc 调用。',
+            },
+            {
+              name: '@tauri-apps/api/event',
+              message: '禁止组件直接订阅 Tauri 底层事件，请统一经由 @/lib/ipcOps 调用。',
+            },
+            {
+              name: '@tauri-apps/api/webview',
+              message: '禁止组件直接调用 Tauri Webview API，请统一经由 @/lib/ipc 调用。',
             },
             {
               name: '@tauri-apps/plugin-dialog',

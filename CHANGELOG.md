@@ -4,28 +4,27 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ## [Unreleased]
 
-### Fixed
-
-- **CodeQL 安全告警清零**：固定 `ci.yml` / `release.yml` 全部第三方 GitHub Actions 至完整 commit SHA，并拆分 `usePlatformCredentials.ts` 中的 MFA 目标与密码暂存字段以彻底消除明文凭据污点告警（#3–#10）。
-- **依赖安全升级**：通过 `package.json` `overrides` 将传递依赖 `minimatch`（>=11.0.8）与 `glob`（>=14.0.6）升级至修复版本，清零 npm Dependabot #1/#3/#4 告警。
-
 ### Changed
 
+- **桌面端正式切换至 React 19（M6 收官）**：主分支默认入口 `index.html` 正式切换至 `src/main.tsx`（React 19 + TypeScript + Tailwind CSS v4 + Zustand），彻底移除全部 Vue 3 遗留源码、双入口临时配置及 67 个 Vue 生态依赖包，生产产物 `dist/` 与依赖树零 Vue 残留；同步更新 `AGENTS.md`、`README.md`、`docs/ENGINEERING.md`、`docs/UI_DESIGN_STANDARDS.md` 与 `docs/REACT_MIGRATION.md`。经全量加固的 Vue 3 最终维护版作为最新冻结分支归档在 `archive/vue-final`（原始标签 `baseline/vue-final` 保持不变）。
+- **CI 权限与并发收口**：`ci.yml` 显式声明 `permissions: contents: read`、全 job `timeout-minutes` 与 PR-only `cancel-in-progress`，并关闭检出凭据持久化。
+- **自动合并与分支保护**：`main` 分支 Ruleset 升级为强制 PR + Squash + 状态检查保护，并配置仅限仓库所有者触发的自动合并与合并后自动删分支。
 - **本地工具目录忽略**：在 `.gitignore` 增加 `.serena/`，避免 Serena 工作区元数据出现在未跟踪变更中。
 - **测试防退化红线**：在 `AGENTS.md` 明确禁止为测试假绿而破坏或削弱业务逻辑与交互设计。
 
 ### Added
 
+- **桌面端 React 19 工作台全量落地（M0–M5）**：完成工作台根壳与布局、Zustand 单实例并发任务队列、三态主题与快捷键、九大业务模块（文件预检、清单验签、浏览检索、清洗转码、离线对账、脱敏造数、流程编排、大日志分析、批量重命名）及 OtterFlow 平台联动（登录/MFA、钥匙串、租户切换、模板分页、断点分片直投、错误行排障）的完整 React 实现与自动化测试覆盖；浏览器模拟 IPC 按需动态加载，主入口零内联模拟数据。
+- **统一文件版本与执行版本守卫（`useScopedVersion`）**：根层引入递增 `fileVersion` 并统一透传全量文件级面板，确保同路径文件改写后重开立即刷新元数据与预览，切换输入或重跑失败时立即作废旧报告与导出能力；`ReconcilePanel` 增加 `rightFileVersion` 防止重选同路径右侧文件时旧报告复活。
+- **TypeScript AST IPC 边界门禁与安全红线加固**：`scripts/ipc-boundary-check.mjs` 引入 TypeScript AST 污点引擎，全面拦截 `@tauri-apps/*` 间接/动态/绑定/类继承/全局对象绕过；`scripts/check-standards.mjs` 将 `dangerouslySetInnerHTML` / `innerHTML` 设为不可豁免安全红线并增加 TSX 字号（≥ 11px）与 `motion-reduce` 动效门禁。
 - **CI 安全与治理门禁补齐**：新增 CodeQL（`javascript-typescript` + `actions`）、PR 级 `dependency-review`（拦截高危漏洞与 GPL/AGPL/SSPL 传染协议）、`cargo-audit`、`pr-title-lint`（Conventional Commits）、`changelog-check`（强制更新 `CHANGELOG.md`）与发版 SLSA Build Provenance 溯源证明。
 - **社区与契约基线**：补齐 `.github/SECURITY.md`、`.github/CODEOWNERS`、`.github/PULL_REQUEST_TEMPLATE.md`、`CONTRIBUTING.md`，以及 `crates/core/tests/sidecar_contract.rs` 跨仓 `.chk` 契约黄金测试。
 
-### Changed
-
-- **CI 权限与并发收口**：`ci.yml` 显式声明 `permissions: contents: read`、全 job `timeout-minutes` 与 PR-only `cancel-in-progress`，并关闭检出凭据持久化。
-- **自动合并与分支保护**：`main` 分支 Ruleset 升级为强制 PR + Squash + 状态检查保护，并配置仅限仓库所有者触发的自动合并与合并后自动删分支。
-
 ### Fixed
 
+- **桌面端异步状态一致性与真机细节修复**：修复跨文件 `A → B → A` 迟到搜索回写、对账 `B → C → B` 路径切回导致旧报告复活、对账重跑失败后仍可导出旧报告、`.chk` 关联数据文件识别失败保留清单元数据、Escape 弹窗层级冒泡、平台空租户徽标显示、`BatchRenamePanel` 预览与执行快照漂移、上传任务独立 `'platform'` 槽位隔离，以及真机实测发现的 `UiBadge` 长路径旁折行问题。
+- **CodeQL 安全告警清零**：固定 `ci.yml` / `release.yml` 全部第三方 GitHub Actions 至完整 commit SHA，并拆分 `usePlatformCredentials.ts` 中的 MFA 目标与密码暂存字段以彻底消除明文凭据污点告警（#3–#10）。
+- **依赖安全升级**：通过 `package.json` `overrides` 将传递依赖 `minimatch`（>=11.0.8）与 `glob`（>=14.0.6）升级至修复版本，清零 npm Dependabot #1/#3/#4 告警。
 - **多文件原子输出事务与路径守卫安全加固（Q15 / Q16 / Q21 / Q24）**：
   - `AtomicOutputFile` 与 `OutputTransaction` 拒绝覆盖已有目录、符号链接与特殊文件，备份清理失败显式返回可恢复路径；
   - 将分片、合并、脱敏、gzip 压缩/解压、转码与造数的数据文件及伴随 `.chk` 清单统一纳入同一输出事务提交/回滚；
