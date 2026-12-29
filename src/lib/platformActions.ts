@@ -7,6 +7,7 @@ import {
   platformUploadChunked,
   writeTextFile,
 } from '@/lib/ipc'
+import { taskOutcomeFromError, type TaskOutcome } from '@/stores/taskQueue'
 import type { PlatformFileTemplateSummary, TaskProgress } from '@/types/toolkit'
 
 export async function exportPlatformTemplateSchema(
@@ -24,10 +25,10 @@ export async function runPlatformChunkUpload(params: {
   channelCode: string
   resumeFileId: string
   confirmArrival: boolean
-  onStart: (taskId: string, label: string) => void
+  onStart: (taskId: string, label: string, inputPath: string) => void
   onProgress: (progress: TaskProgress) => void
   onNotify: (kind: 'info' | 'error', message: string) => void
-  onEnd: () => void
+  onEnd: (outcome?: TaskOutcome) => void
 }): Promise<string | null> {
   if (!params.currentFilePath) return '请先在工作台打开要上传的本地文件'
   const code = params.channelCode.trim()
@@ -37,7 +38,8 @@ export async function runPlatformChunkUpload(params: {
     return '续传 fileId 必须为正整数'
   }
   const taskId = createTaskId('platform-upload')
-  params.onStart(taskId, `平台分片直投（${code}）`)
+  params.onStart(taskId, `平台分片直投（${code}）`, params.currentFilePath)
+  let outcome: TaskOutcome = { status: 'error', summary: '平台分片直投未完成' }
   try {
     const report = await platformUploadChunked(
       taskId,
@@ -49,14 +51,14 @@ export async function runPlatformChunkUpload(params: {
       },
       params.onProgress,
     )
-    params.onNotify(
-      'info',
-      `直投完成（fileId=${report.fileId}，共 ${report.totalChunks} 片，续传跳过 ${report.skippedChunks} 片，${formatBytes(report.totalBytes)}）`,
-    )
+    const summary = `直投完成（fileId=${report.fileId}，共 ${report.totalChunks} 片，续传跳过 ${report.skippedChunks} 片，${formatBytes(report.totalBytes)}）`
+    outcome = { status: 'success', summary }
+    params.onNotify('info', summary)
   } catch (e) {
+    outcome = taskOutcomeFromError(e)
     params.onNotify('error', String(e))
   } finally {
-    params.onEnd()
+    params.onEnd(outcome)
   }
   return null
 }

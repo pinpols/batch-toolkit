@@ -2,6 +2,8 @@
 
 本文档规定 `batch-toolkit` 的目录边界、编码规范、本地检查命令与 CI/CD 集成机制。
 
+桌面端框架切换的分批任务、测试对照与回退步骤见 [React 迁移实施方案](REACT_MIGRATION.md)。切换完成前，主线仍按下述 Vue 工程规范执行。
+
 ## 1. 仓库骨架与模块边界
 
 ```text
@@ -35,7 +37,7 @@ batch-toolkit/
 
 - **核心下沉**：所有文件 IO、流式扫描、摘要计算、分片与转码逻辑必须位于 `crates/core`，且提供单元测试。
 - **薄适配层**：`crates/cli` 与 `src-tauri` 不得编写核心校验算法；`src-tauri` 对外命令命名统一使用 `cmd_*` 前缀。
-- **前端解耦**：Vue 组件禁止直接散落调用 `@tauri-apps/api/core` 的 `invoke(...)`，统一经由 `src/lib/ipc.ts` 调用，类型统一维护在 `src/types/toolkit.ts`。
+- **前端解耦**：Vue 组件禁止直接散落调用 `@tauri-apps/api/core` 的 `invoke(...)`，统一经由 `src/lib/ipc.ts` 调用，类型统一维护在 `src/types/toolkit.ts`。平台相关命令封装可拆分在 IPC 边界层 `src/lib/ipcPlatform.ts`，文件处理相关命令封装可拆分在 `src/lib/ipcFileOps.ts`，并由 `src/lib/ipc.ts` 统一重导出，组件不得直接导入这些内部模块。
 - **前后端序列化对齐**：Rust DTO 统一标注 `#[serde(rename_all = "camelCase")]`，与 TypeScript 字段一一对应。
 
 ---
@@ -85,8 +87,12 @@ npm run check
 也可按模块拆分执行：
 
 ```bash
-# 前端：格式化 + ESLint + vue-tsc 类型检查 + Vitest 单测 + Vite 构建
+# 前端：格式化 + ESLint + Vue/React 类型检查 + Vitest 单测 + 双入口 Vite 构建
 npm run check:fe
+
+# 迁移期 React 独立预览（浏览器访问 react.html，产物输出至 dist-react，不影响默认 Vue 入口）
+npm run dev:react
+npm run build:react
 
 # Rust Core & CLI：fmt + clippy (-D warnings) + cargo test
 npm run check:rs

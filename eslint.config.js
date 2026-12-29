@@ -1,13 +1,21 @@
 import js from '@eslint/js'
 import prettierConfig from 'eslint-config-prettier'
+import reactHooks from 'eslint-plugin-react-hooks'
 import pluginVue from 'eslint-plugin-vue'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
+
+const reactHooksRules =
+  reactHooks.configs?.flat?.recommended?.rules ??
+  reactHooks.configs?.['recommended-latest']?.rules ??
+  reactHooks.configs?.recommended?.rules ??
+  {}
 
 export default tseslint.config(
   {
     ignores: [
       'dist/**',
+      'dist-react/**',
       'node_modules/**',
       'target/**',
       'src-tauri/target/**',
@@ -53,16 +61,46 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/**/*.{ts,vue}'],
-    ignores: ['src/lib/ipc.ts', 'src/**/*.test.ts'],
+    files: ['**/*.{ts,tsx}'],
+    plugins: {
+      'react-hooks': reactHooks,
+    },
+    rules: reactHooksRules,
+  },
+  {
+    files: ['src/**/*.{ts,tsx,vue,js,jsx,mjs,mts}'],
+    ignores: [
+      'src/lib/ipc.ts',
+      'src/lib/ipcOps.ts',
+      'src/lib/ipcPlatform.ts',
+      'src/lib/ipcFileOps.ts',
+      'src/**/*.test.ts',
+      'src/**/*.test.tsx',
+      'src/**/*.test.js',
+      'src/**/*.test.mjs',
+    ],
     rules: {
       'no-restricted-imports': [
         'error',
         {
+          patterns: [
+            {
+              group: ['@tauri-apps', '@tauri-apps/*'],
+              message: '禁止业务代码直接导入 @tauri-apps/*，请统一经由 @/lib/ipc* 封装层调用。',
+            },
+          ],
           paths: [
             {
               name: '@tauri-apps/api/core',
               message: '禁止组件直接调用 Tauri invoke，请统一经由 @/lib/ipc 调用。',
+            },
+            {
+              name: '@tauri-apps/api/event',
+              message: '禁止组件直接订阅 Tauri 底层事件，请统一经由 @/lib/ipcOps 调用。',
+            },
+            {
+              name: '@tauri-apps/api/webview',
+              message: '禁止组件直接调用 Tauri Webview API，请统一经由 @/lib/ipc 调用。',
             },
             {
               name: '@tauri-apps/plugin-dialog',

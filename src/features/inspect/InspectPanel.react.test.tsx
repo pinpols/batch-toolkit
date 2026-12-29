@@ -1,0 +1,323 @@
+import { StrictMode } from 'react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { InspectPanel, type InspectPanelProps } from '@/features/inspect/InspectPanel'
+import type { FileInspectReport, FileSniffResult } from '@/types/toolkit'
+
+const mocks = vi.hoisted(() => ({
+  inspectFile: vi.fn(),
+  inspectGzip: vi.fn(),
+  inspectJsonl: vi.fn(),
+  pickSavePath: vi.fn(),
+  validateRules: vi.fn(),
+  writeTextFile: vi.fn(),
+  inferSchema: vi.fn(),
+  inspectDirectory: vi.fn(),
+  pickLocalDirectory: vi.fn(),
+  pickLocalFile: vi.fn(),
+  profileFile: vi.fn(),
+  readTextFile: vi.fn(),
+  validateSchema: vi.fn(),
+}))
+
+vi.mock('@/lib/ipc', () => ({
+  inspectFile: (...args: unknown[]) => mocks.inspectFile(...args),
+  inspectGzip: (...args: unknown[]) => mocks.inspectGzip(...args),
+  inspectJsonl: (...args: unknown[]) => mocks.inspectJsonl(...args),
+  pickSavePath: (...args: unknown[]) => mocks.pickSavePath(...args),
+  validateRules: (...args: unknown[]) => mocks.validateRules(...args),
+  writeTextFile: (...args: unknown[]) => mocks.writeTextFile(...args),
+  inferSchema: (...args: unknown[]) => mocks.inferSchema(...args),
+  inspectDirectory: (...args: unknown[]) => mocks.inspectDirectory(...args),
+  pickLocalDirectory: (...args: unknown[]) => mocks.pickLocalDirectory(...args),
+  pickLocalFile: (...args: unknown[]) => mocks.pickLocalFile(...args),
+  profileFile: (...args: unknown[]) => mocks.profileFile(...args),
+  readTextFile: (...args: unknown[]) => mocks.readTextFile(...args),
+  validateSchema: (...args: unknown[]) => mocks.validateSchema(...args),
+  createTaskId: (prefix: string) => `${prefix}-test`,
+}))
+
+function sniffFixture(overrides: Partial<FileSniffResult> = {}): FileSniffResult {
+  return {
+    fileName: 'bad.csv',
+    byteSize: 1024,
+    isChkFile: false,
+    pairedChkPath: '/tmp/bad.csv.chk',
+    pairedDataPath: null,
+    hasUtf8Bom: false,
+    lineEnding: 'LF',
+    suggestedDelimiter: ',',
+    suggestedFixedByteWidth: null,
+    estimatedColumns: 5,
+    sampleLines: 4,
+    ...overrides,
+  }
+}
+
+function reportFixture(overrides: Partial<FileInspectReport> = {}): FileInspectReport {
+  return {
+    fileName: 'bad.csv',
+    byteSize: 1024,
+    lineCount: 4,
+    blankLines: 0,
+    sha256: 'b'.repeat(64),
+    hasUtf8Bom: false,
+    lineEnding: 'LF',
+    invalidUtf8Lines: 0,
+    formatMismatchLines: 1,
+    expectedColumns: 5,
+    elapsedMs: 18,
+    throughputMbS: 12.5,
+    issues: [
+      {
+        lineNumber: 4,
+        kind: 'COLUMN_COUNT_MISMATCH',
+        detail: '第 4 行期望 5 列，实际 3 列',
+      },
+    ],
+    healthy: false,
+    ...overrides,
+  }
+}
+
+function renderInspect(overrides: Partial<InspectPanelProps> = {}): {
+  props: InspectPanelProps
+  rerenderPanel: (next: Partial<InspectPanelProps>) => void
+} {
+  const props: InspectPanelProps = {
+    filePath: '/tmp/bad.csv',
+    sniff: sniffFixture(),
+    busy: false,
+    onJumpToLine: vi.fn(),
+    onTaskStart: vi.fn(),
+    onTaskProgress: vi.fn(),
+    onTaskEnd: vi.fn(),
+    onNotify: vi.fn(),
+    ...overrides,
+  }
+  const { rerender } = render(<InspectPanel {...props} />)
+  return {
+    props,
+    rerenderPanel: (next) => {
+      Object.assign(props, next)
+      rerender(<InspectPanel {...props} />)
+    },
+  }
+}
+
+describe('InspectPanel (React)', () => {
+  beforeEach(() => {
+    Object.values(mocks).forEach((mock) => mock.mockReset())
+  })
+
+  it('auto-inspects small CSVs once, jumps from issue row, and exports MD report', async () => {
+    mocks.inspectFile.mockResolvedValue(reportFixture())
+    mocks.pickSavePath.mockResolvedValue('/tmp/out.md')
+    mocks.writeTextFile.mockResolvedValue(undefined)
+    const onJumpToLine = vi.fn()
+    const onTaskStart = vi.fn()
+    const onTaskEnd = vi.fn()
+    const onNotify = vi.fn()
+    renderInspect({ onJumpToLine, onTaskStart, onTaskEnd, onNotify })
+
+    await waitFor(() => expect(mocks.inspectFile).toHaveBeenCalledTimes(1))
+    expect(onTaskStart).toHaveBeenCalledWith('inspect-test', '正在流式预检大文件…', '/tmp/bad.csv')
+    expect(mocks.inspectFile.mock.calls[0][0]).toBe('inspect-test')
+    expect(mocks.inspectFile.mock.calls[0][1]).toBe('/tmp/bad.csv')
+    expect(mocks.inspectFile.mock.calls[0][2]).toEqual({
+      delimiter: ',',
+      csvQuoted: true,
+      fixedByteWidth: null,
+      maxIssues: 50,
+      skipHeaderLines: 0,
+      skipFooterLines: 0,
+    })
+
+    await waitFor(() => expect(onNotify).toHaveBeenCalledWith('info', '预检完成：发现 1 处异常'))
+    expect(onTaskEnd).toHaveBeenCalledWith('inspect-test', {
+      status: 'success',
+      summary: '预检完成：发现 1 处异常',
+    })
+    expect(screen.getByText('第 4 行期望 5 列，实际 3 列')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '4' }))
+    expect(onJumpToLine).toHaveBeenCalledWith(4)
+
+    fireEvent.click(screen.getByRole('button', { name: /导出 MD/ }))
+    await waitFor(() => expect(mocks.writeTextFile).toHaveBeenCalledTimes(1))
+    const [target, content] = mocks.writeTextFile.mock.calls[0] as [string, string]
+    expect(target).toBe('/tmp/out.md')
+    expect(content).toContain('# OttoK 文件预检报告 — bad.csv')
+    expect(content).toContain('COLUMN_COUNT_MISMATCH')
+    await waitFor(() =>
+      expect(onNotify).toHaveBeenCalledWith('info', '预检报告已导出至：/tmp/out.md'),
+    )
+  })
+
+  it('does not duplicate auto-inspection under StrictMode double effects', async () => {
+    mocks.inspectFile.mockResolvedValue(reportFixture())
+    const props: InspectPanelProps = {
+      filePath: '/tmp/bad.csv',
+      sniff: sniffFixture(),
+      busy: false,
+      onJumpToLine: vi.fn(),
+      onTaskStart: vi.fn(),
+      onTaskProgress: vi.fn(),
+      onTaskEnd: vi.fn(),
+      onNotify: vi.fn(),
+    }
+    render(
+      <StrictMode>
+        <InspectPanel {...props} />
+      </StrictMode>,
+    )
+    await waitFor(() => expect(mocks.inspectFile).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByText('第 4 行期望 5 列，实际 3 列')).toBeInTheDocument())
+    expect(mocks.inspectFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops late inspection responses from the previous file after a sniff change', async () => {
+    let resolveOld!: (value: FileInspectReport) => void
+    const oldPromise = new Promise<FileInspectReport>((resolve) => {
+      resolveOld = resolve
+    })
+    mocks.inspectFile
+      .mockReturnValueOnce(oldPromise)
+      .mockResolvedValueOnce(reportFixture({ fileName: 'new.csv', sha256: 'c'.repeat(64) }))
+    const { rerenderPanel } = renderInspect()
+
+    await waitFor(() => expect(mocks.inspectFile).toHaveBeenCalledTimes(1))
+    rerenderPanel({
+      filePath: '/tmp/new.csv',
+      sniff: sniffFixture({ fileName: 'new.csv', suggestedDelimiter: '|' }),
+    })
+    await waitFor(() => expect(mocks.inspectFile).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByText(`SHA-256: ${'c'.repeat(64)}`)).toBeInTheDocument())
+    expect(mocks.inspectFile.mock.calls[1][2]).toMatchObject({ delimiter: '|' })
+
+    await act(async () => {
+      resolveOld(reportFixture({ fileName: 'old.csv', sha256: 'd'.repeat(64) }))
+      await Promise.resolve()
+    })
+
+    expect(screen.queryByText(`SHA-256: ${'d'.repeat(64)}`)).not.toBeInTheDocument()
+    expect(screen.getByText(`SHA-256: ${'c'.repeat(64)}`)).toBeInTheDocument()
+  })
+
+  it('auto-inspects a newly selected small file once busy clears instead of dropping it', async () => {
+    mocks.inspectFile.mockResolvedValue(
+      reportFixture({ fileName: 'b.csv', sha256: 'e'.repeat(64) }),
+    )
+    const { rerenderPanel } = renderInspect({
+      filePath: '/tmp/a.csv',
+      sniff: sniffFixture({ fileName: 'a.csv', byteSize: 512 }),
+      busy: true,
+    })
+
+    // 忙碌期间切换到小文件 B：不能提前标记 B 已处理
+    const sniffB = sniffFixture({ fileName: 'b.csv', byteSize: 256 })
+    rerenderPanel({
+      filePath: '/tmp/b.csv',
+      sniff: sniffB,
+      busy: true,
+    })
+    expect(mocks.inspectFile).not.toHaveBeenCalled()
+
+    // 任务 A 结束（busy=false）后应自动对小文件 B 启动预检
+    rerenderPanel({
+      filePath: '/tmp/b.csv',
+      sniff: sniffB,
+      busy: false,
+    })
+    await waitFor(() => expect(mocks.inspectFile).toHaveBeenCalledTimes(1))
+    expect(mocks.inspectFile.mock.calls[0][1]).toBe('/tmp/b.csv')
+    await waitFor(() => expect(screen.getByText(`SHA-256: ${'e'.repeat(64)}`)).toBeInTheDocument())
+  })
+
+  it('clears gzip inspect report immediately when switching from .gz to another file', async () => {
+    mocks.inspectGzip.mockResolvedValueOnce({
+      fileName: 'archive.csv.gz',
+      compressedBytes: 512,
+      uncompressedBytes: 2048,
+      compressedSha256: 'a'.repeat(64),
+      uncompressedSha256: 'b'.repeat(64),
+      lineCount: 20,
+      healthy: true,
+      invalidUtf8Lines: 0,
+      formatMismatchLines: 0,
+      issues: [],
+      elapsedMs: 18,
+    })
+
+    const { rerenderPanel } = renderInspect({
+      filePath: '/tmp/archive.csv.gz',
+      sniff: sniffFixture({ fileName: 'archive.csv.gz', byteSize: 30_000_000 }),
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /检查 \.gz 压缩包/ }))
+    await waitFor(() => expect(screen.getByText(/压缩态 SHA-256/)).toBeInTheDocument())
+
+    // 切换到普通 CSV：旧 .gz 报告卡片必须立即消失
+    rerenderPanel({
+      filePath: '/tmp/plain.csv',
+      sniff: sniffFixture({ fileName: 'plain.csv', byteSize: 30_000_000 }),
+    })
+    expect(screen.queryByText(/压缩态 SHA-256/)).not.toBeInTheDocument()
+  })
+
+  it('does not resurrect stale inspect report or accept late rules report after A -> B -> A with null sniff', async () => {
+    let resolveLateRules!: (value: unknown) => void
+    const lateRulesPromise = new Promise((resolve) => {
+      resolveLateRules = resolve
+    })
+    mocks.inspectFile.mockResolvedValueOnce(reportFixture({ sha256: '1'.repeat(64) }))
+    mocks.validateRules.mockReturnValueOnce(lateRulesPromise)
+
+    const { rerenderPanel } = renderInspect({
+      filePath: '/tmp/a.csv',
+      sniff: null,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /开始预检/ }))
+    await waitFor(() => expect(screen.getByText(`SHA-256: ${'1'.repeat(64)}`)).toBeInTheDocument())
+
+    // sniff 为 null（例如关联数据文件识别失败）时发生 A -> B -> A：旧报告绝不能复活
+    rerenderPanel({ filePath: '/tmp/b.csv', sniff: null })
+    rerenderPanel({ filePath: '/tmp/a.csv', sniff: null })
+    expect(screen.queryByText(`SHA-256: ${'1'.repeat(64)}`)).not.toBeInTheDocument()
+
+    // 在 A 上发起规则核对期间发生 A -> B -> A：迟到结果必须丢弃
+    fireEvent.click(screen.getByRole('button', { name: /开始核对/ }))
+    await waitFor(() => expect(mocks.validateRules).toHaveBeenCalledTimes(1))
+    rerenderPanel({ filePath: '/tmp/b.csv', sniff: null })
+    rerenderPanel({ filePath: '/tmp/a.csv', sniff: null })
+
+    await act(async () => {
+      resolveLateRules({
+        passed: true,
+        dataRecords: 100,
+        amountSum: '999.99',
+        violationCount: 0,
+        violations: [],
+      })
+      await Promise.resolve()
+    })
+    expect(screen.queryByText(/999\.99/)).not.toBeInTheDocument()
+  })
+
+  it('invalidates previous inspect report immediately when re-running inspect fails on the same file', async () => {
+    mocks.inspectFile
+      .mockResolvedValueOnce(reportFixture({ sha256: '2'.repeat(64) }))
+      .mockRejectedValueOnce(new Error('磁盘读取失败'))
+
+    renderInspect({ filePath: '/tmp/a.csv', sniff: null })
+    fireEvent.click(screen.getByRole('button', { name: /开始预检/ }))
+    await waitFor(() => expect(screen.getByText(`SHA-256: ${'2'.repeat(64)}`)).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /开始预检/ }))
+    await waitFor(() => expect(mocks.inspectFile).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText(`SHA-256: ${'2'.repeat(64)}`)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /导出 MD/ })).not.toBeInTheDocument()
+  })
+})

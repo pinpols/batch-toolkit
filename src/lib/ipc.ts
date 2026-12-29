@@ -1,19 +1,20 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
-export { Channel, invoke }
+export * from '@/lib/ipcFileOps'
+export * from '@/lib/ipcPlatform'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open, save } from '@tauri-apps/plugin-dialog'
+
+import { isTauriRuntime } from '@/lib/runtime'
 
 import type {
   ChkGenerateOptions,
   ChkManifest,
   ChkVerifyResult,
-  CleanFileReport,
   CliInstallResult,
   CliInstallStatus,
   DeepLinkPayload,
   DirectoryChkVerifyReport,
   DirectoryInspectReport,
-  EncodingDetectResult,
   FileInspectOptions,
   FileInspectReport,
   FilePreview,
@@ -23,40 +24,20 @@ import type {
   FileSniffResult,
   GzipInspectOptions,
   GzipInspectReport,
-  GzipTransformReport,
   InterruptedTask,
   JsonlInspectReport,
   MaskOptions,
   MaskReport,
-  MergeOptions,
-  MergeReport,
-  MockGenerateOptions,
-  MockGenerateReport,
-  NormalizeOptions,
-  NormalizeReport,
   OttokRecipe,
   OttokSchemaContract,
-  PlatformChannelSummary,
-  PlatformErrorDownloadReport,
-  PlatformFileTemplateSummary,
-  PlatformLoginResult,
   PlatformSessionStatus,
-  PlatformUploadReport,
-  PlatformUploadRequest,
-  PlatformUploadTarget,
   ProfileOptions,
   RecipeRunReport,
-  ReconcileOptions,
-  ReconcileReport,
   RulesValidateOptions,
   RulesValidateReport,
   SchemaValidateReport,
-  SplitOptions,
-  SplitReport,
   TaskHistoryRecord,
   TaskProgress,
-  TranscodeOptions,
-  TranscodeReport,
 } from '@/types/toolkit'
 
 export type ProgressHandler = (progress: TaskProgress) => void
@@ -74,22 +55,26 @@ export function createTaskId(prefix: string): string {
 }
 
 export async function pickLocalFile(): Promise<string | null> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockPickLocalFile()
   const selected = await open({ multiple: false, directory: false })
   return typeof selected === 'string' ? selected : null
 }
 
 export async function pickMultipleFiles(): Promise<string[]> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockM3')).mockPickMultipleFiles()
   const selected = await open({ multiple: true, directory: false })
   if (Array.isArray(selected)) return selected
   return typeof selected === 'string' ? [selected] : []
 }
 
 export async function pickLocalDirectory(): Promise<string | null> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockM2')).mockPickLocalDirectory()
   const selected = await open({ multiple: false, directory: true })
   return typeof selected === 'string' ? selected : null
 }
 
 export async function pickSavePath(defaultPath?: string): Promise<string | null> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockM2')).mockPickSavePath(defaultPath)
   const selected = await save({ defaultPath })
   return typeof selected === 'string' ? selected : null
 }
@@ -98,6 +83,7 @@ export async function listenFileDrop(
   onDrop: (paths: string[]) => void,
   onHover?: (hovering: boolean) => void,
 ): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {}
   try {
     const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
       if (event.payload.type === 'enter' || event.payload.type === 'over') {
@@ -119,10 +105,12 @@ export async function listenFileDrop(
 }
 
 export async function cancelTask(taskId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockCancelTask(taskId)
   return invoke<boolean>('cmd_cancel_task', { taskId })
 }
 
 export async function sniffFile(path: string): Promise<FileSniffResult> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockSniffFile(path)
   return invoke<FileSniffResult>('cmd_sniff_file', { path })
 }
 
@@ -132,6 +120,8 @@ export async function inspectFile(
   options: FileInspectOptions,
   onProgress?: ProgressHandler,
 ): Promise<FileInspectReport> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockIpc')).mockInspectFile(taskId, path, onProgress)
   return invoke<FileInspectReport>('cmd_inspect_file', {
     taskId,
     path,
@@ -146,6 +136,8 @@ export async function validateRules(
   options: RulesValidateOptions,
   onProgress?: ProgressHandler,
 ): Promise<RulesValidateReport> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockM2')).mockValidateRules(taskId, path, options, onProgress)
   return invoke<RulesValidateReport>('cmd_validate_rules', {
     taskId,
     path,
@@ -160,6 +152,8 @@ export async function generateChk(
   options: ChkGenerateOptions = {},
   onProgress?: ProgressHandler,
 ): Promise<[string, ChkManifest]> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockM2')).mockGenerateChk(taskId, path, options, onProgress)
   return invoke<[string, ChkManifest]>('cmd_generate_chk', {
     taskId,
     path,
@@ -174,6 +168,8 @@ export async function verifyChk(
   chkPath: string | null = null,
   onProgress?: ProgressHandler,
 ): Promise<ChkVerifyResult> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockM2')).mockVerifyChk(taskId, path, chkPath, onProgress)
   return invoke<ChkVerifyResult>('cmd_verify_chk', {
     taskId,
     path,
@@ -186,14 +182,18 @@ export async function verifyDirectoryChk(
   taskId: string,
   dir: string,
 ): Promise<DirectoryChkVerifyReport> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockM2')).mockVerifyDirectoryChk(taskId, dir)
   return invoke<DirectoryChkVerifyReport>('cmd_verify_directory_chk', { taskId, dir })
 }
 
 export async function previewLines(path: string, startLine = 1, limit = 50): Promise<FilePreview> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockM2')).mockPreviewLines(path, startLine, limit)
   return invoke<FilePreview>('cmd_preview_lines', { path, startLine, limit })
 }
 
 export async function previewTail(path: string, limit = 50): Promise<FilePreview> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockM2')).mockPreviewTail(path, limit)
   return invoke<FilePreview>('cmd_preview_tail', { path, limit })
 }
 
@@ -203,83 +203,11 @@ export async function searchFile(
   options: FileSearchOptions,
   onProgress?: ProgressHandler,
 ): Promise<FileSearchReport> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockM2')).mockSearchFile(taskId, path, options, onProgress)
   return invoke<FileSearchReport>('cmd_search_file', {
     taskId,
     path,
-    options,
-    onProgress: makeProgressChannel(onProgress),
-  })
-}
-
-export async function cleanFile(
-  taskId: string,
-  path: string,
-  cleanPath: string,
-  badPath: string,
-  options: FileInspectOptions,
-  onProgress?: ProgressHandler,
-): Promise<CleanFileReport> {
-  return invoke<CleanFileReport>('cmd_clean_file', {
-    taskId,
-    path,
-    cleanPath,
-    badPath,
-    options,
-    onProgress: makeProgressChannel(onProgress),
-  })
-}
-
-export async function normalizeFile(
-  taskId: string,
-  path: string,
-  options: NormalizeOptions,
-  onProgress?: ProgressHandler,
-): Promise<NormalizeReport> {
-  return invoke<NormalizeReport>('cmd_normalize_file', {
-    taskId,
-    path,
-    options,
-    onProgress: makeProgressChannel(onProgress),
-  })
-}
-
-export async function splitFile(
-  taskId: string,
-  path: string,
-  options: SplitOptions,
-  onProgress?: ProgressHandler,
-): Promise<SplitReport> {
-  return invoke<SplitReport>('cmd_split_file', {
-    taskId,
-    path,
-    options,
-    onProgress: makeProgressChannel(onProgress),
-  })
-}
-
-export async function mergeFiles(
-  taskId: string,
-  options: MergeOptions,
-  onProgress?: ProgressHandler,
-): Promise<MergeReport> {
-  return invoke<MergeReport>('cmd_merge_files', {
-    taskId,
-    options,
-    onProgress: makeProgressChannel(onProgress),
-  })
-}
-
-export async function reconcileFiles(
-  taskId: string,
-  leftPath: string,
-  rightPath: string,
-  options: ReconcileOptions,
-  onProgress?: ProgressHandler,
-): Promise<ReconcileReport> {
-  return invoke<ReconcileReport>('cmd_reconcile_files', {
-    taskId,
-    leftPath,
-    rightPath,
     options,
     onProgress: makeProgressChannel(onProgress),
   })
@@ -291,37 +219,9 @@ export async function maskFile(
   options: MaskOptions,
   onProgress?: ProgressHandler,
 ): Promise<MaskReport> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockIpc')).mockMaskFile(taskId, path, options, onProgress)
   return invoke<MaskReport>('cmd_mask_file', {
-    taskId,
-    path,
-    options,
-    onProgress: makeProgressChannel(onProgress),
-  })
-}
-
-export async function generateMockFile(
-  taskId: string,
-  options: MockGenerateOptions,
-  onProgress?: ProgressHandler,
-): Promise<MockGenerateReport> {
-  return invoke<MockGenerateReport>('cmd_generate_mock', {
-    taskId,
-    options,
-    onProgress: makeProgressChannel(onProgress),
-  })
-}
-
-export async function detectEncoding(path: string): Promise<EncodingDetectResult> {
-  return invoke<EncodingDetectResult>('cmd_detect_encoding', { path })
-}
-
-export async function transcodeFile(
-  taskId: string,
-  path: string,
-  options: TranscodeOptions,
-  onProgress?: ProgressHandler,
-): Promise<TranscodeReport> {
-  return invoke<TranscodeReport>('cmd_transcode_file', {
     taskId,
     path,
     options,
@@ -335,42 +235,12 @@ export async function inspectGzip(
   options: GzipInspectOptions,
   onProgress?: ProgressHandler,
 ): Promise<GzipInspectReport> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockM2')).mockInspectGzip(taskId, path, options, onProgress)
   return invoke<GzipInspectReport>('cmd_inspect_gzip', {
     taskId,
     path,
     options,
-    onProgress: makeProgressChannel(onProgress),
-  })
-}
-
-export async function compressGzip(
-  taskId: string,
-  path: string,
-  outputPath: string,
-  generateChkFlag: boolean,
-  onProgress?: ProgressHandler,
-): Promise<GzipTransformReport> {
-  return invoke<GzipTransformReport>('cmd_compress_gzip', {
-    taskId,
-    path,
-    outputPath,
-    generateChk: generateChkFlag,
-    onProgress: makeProgressChannel(onProgress),
-  })
-}
-
-export async function decompressGzip(
-  taskId: string,
-  path: string,
-  outputPath: string,
-  generateChkFlag: boolean,
-  onProgress?: ProgressHandler,
-): Promise<GzipTransformReport> {
-  return invoke<GzipTransformReport>('cmd_decompress_gzip', {
-    taskId,
-    path,
-    outputPath,
-    generateChk: generateChkFlag,
     onProgress: makeProgressChannel(onProgress),
   })
 }
@@ -381,6 +251,8 @@ export async function inspectJsonl(
   maxIssues = 50,
   onProgress?: ProgressHandler,
 ): Promise<JsonlInspectReport> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockM2')).mockInspectJsonl(taskId, path, maxIssues, onProgress)
   return invoke<JsonlInspectReport>('cmd_inspect_jsonl', {
     taskId,
     path,
@@ -394,6 +266,8 @@ export async function inferSchema(
   delimiter = ',',
   csvQuoted = true,
 ): Promise<OttokSchemaContract> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockM2')).mockInferSchema(path, delimiter, csvQuoted)
   return invoke<OttokSchemaContract>('cmd_infer_schema', { path, delimiter, csvQuoted })
 }
 
@@ -403,6 +277,8 @@ export async function validateSchema(
   contract: OttokSchemaContract,
   onProgress?: ProgressHandler,
 ): Promise<SchemaValidateReport> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockM2')).mockValidateSchema(taskId, path, contract, onProgress)
   return invoke<SchemaValidateReport>('cmd_validate_schema', {
     taskId,
     path,
@@ -417,6 +293,8 @@ export async function profileFile(
   options: ProfileOptions,
   onProgress?: ProgressHandler,
 ): Promise<FileProfileReport> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockM2')).mockProfileFile(taskId, path, options, onProgress)
   return invoke<FileProfileReport>('cmd_profile_file', {
     taskId,
     path,
@@ -430,6 +308,8 @@ export async function inspectDirectory(
   dir: string,
   onProgress?: ProgressHandler,
 ): Promise<DirectoryInspectReport> {
+  if (!isTauriRuntime())
+    return (await import('@/lib/mockM2')).mockInspectDirectory(taskId, dir, onProgress)
   return invoke<DirectoryInspectReport>('cmd_inspect_directory', {
     taskId,
     dir,
@@ -444,6 +324,9 @@ export async function runRecipe(
   recipe: OttokRecipe,
   onProgress?: ProgressHandler,
 ): Promise<RecipeRunReport> {
+  if (!isTauriRuntime()) {
+    return (await import('@/lib/mockM4')).mockRunRecipe(taskId, path, outputDir, recipe, onProgress)
+  }
   return invoke<RecipeRunReport>('cmd_run_recipe', {
     taskId,
     path,
@@ -454,26 +337,32 @@ export async function runRecipe(
 }
 
 export async function readTextFile(path: string): Promise<string> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockM2')).mockReadTextFile(path)
   return invoke<string>('cmd_read_text_file', { path })
 }
 
 export async function writeTextFile(path: string, content: string): Promise<void> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockM2')).mockWriteTextFile(path, content)
   return invoke<void>('cmd_write_text_file', { path, content })
 }
 
 export async function getCliInstallStatus(): Promise<CliInstallStatus> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockGetCliInstallStatus()
   return invoke<CliInstallStatus>('cmd_cli_install_status')
 }
 
 export async function installCli(): Promise<CliInstallResult> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockInstallCli()
   return invoke<CliInstallResult>('cmd_install_cli')
 }
 
 export async function uninstallCli(): Promise<CliInstallResult> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockUninstallCli()
   return invoke<CliInstallResult>('cmd_uninstall_cli')
 }
 
 export async function takeInitialDeepLink(): Promise<DeepLinkPayload | null> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockTakeInitialDeepLink()
   try {
     return await invoke<DeepLinkPayload | null>('cmd_take_initial_deep_link')
   } catch {
@@ -482,6 +371,7 @@ export async function takeInitialDeepLink(): Promise<DeepLinkPayload | null> {
 }
 
 export async function takeInitialLaunchFile(): Promise<string | null> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockTakeInitialLaunchFile()
   try {
     return await invoke<string | null>('cmd_take_initial_file')
   } catch {
@@ -490,10 +380,12 @@ export async function takeInitialLaunchFile(): Promise<string | null> {
 }
 
 export async function revealInFolder(path: string): Promise<void> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockRevealInFolder(path)
   return invoke<void>('cmd_reveal_in_folder', { path })
 }
 
 export async function listTaskHistory(limit = 100): Promise<TaskHistoryRecord[]> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockListTaskHistory(limit)
   try {
     return await invoke<TaskHistoryRecord[]>('cmd_list_task_history', { limit })
   } catch {
@@ -502,6 +394,7 @@ export async function listTaskHistory(limit = 100): Promise<TaskHistoryRecord[]>
 }
 
 export async function appendTaskHistory(record: TaskHistoryRecord): Promise<void> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockAppendTaskHistory(record)
   try {
     await invoke<void>('cmd_append_task_history', { record })
   } catch {
@@ -510,10 +403,12 @@ export async function appendTaskHistory(record: TaskHistoryRecord): Promise<void
 }
 
 export async function clearTaskHistory(): Promise<void> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockClearTaskHistory()
   await invoke<void>('cmd_clear_task_history')
 }
 
 export async function syncActiveTasks(tasks: InterruptedTask[]): Promise<void> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockSyncActiveTasks(tasks)
   try {
     await invoke<void>('cmd_sync_active_tasks', { tasks })
   } catch {
@@ -522,6 +417,7 @@ export async function syncActiveTasks(tasks: InterruptedTask[]): Promise<void> {
 }
 
 export async function takeInterruptedTasks(): Promise<InterruptedTask[]> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockTakeInterruptedTasks()
   try {
     return await invoke<InterruptedTask[]>('cmd_take_interrupted_tasks')
   } catch {
@@ -530,6 +426,7 @@ export async function takeInterruptedTasks(): Promise<InterruptedTask[]> {
 }
 
 export async function getPlatformStatus(): Promise<PlatformSessionStatus> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockGetPlatformStatus()
   try {
     return await invoke<PlatformSessionStatus>('cmd_platform_status')
   } catch {
@@ -537,52 +434,8 @@ export async function getPlatformStatus(): Promise<PlatformSessionStatus> {
   }
 }
 
-export async function platformLogin(
-  baseUrl: string,
-  username: string,
-  password: string,
-): Promise<PlatformLoginResult> {
-  return invoke<PlatformLoginResult>('cmd_platform_login', { baseUrl, username, password })
-}
-
-export async function platformLogout(): Promise<PlatformSessionStatus> {
-  return invoke<PlatformSessionStatus>('cmd_platform_logout')
-}
-
-export async function platformTemplateToSchema(
-  template: PlatformFileTemplateSummary,
-): Promise<OttokSchemaContract> {
-  return invoke<OttokSchemaContract>('cmd_platform_template_to_schema', { template })
-}
-
-export async function platformListUploadTargets(): Promise<
-  [PlatformUploadTarget[], PlatformChannelSummary[]]
-> {
-  return invoke<[PlatformUploadTarget[], PlatformChannelSummary[]]>(
-    'cmd_platform_list_upload_targets',
-  )
-}
-
-export async function platformUploadChunked(
-  taskId: string,
-  request: PlatformUploadRequest,
-  onProgress?: ProgressHandler,
-): Promise<PlatformUploadReport> {
-  return invoke<PlatformUploadReport>('cmd_platform_upload_chunked', {
-    taskId,
-    request,
-    onProgress: makeProgressChannel(onProgress),
-  })
-}
-
-export async function platformDownloadErrors(
-  fileId: number,
-  savePath: string,
-): Promise<PlatformErrorDownloadReport> {
-  return invoke<PlatformErrorDownloadReport>('cmd_platform_download_errors', { fileId, savePath })
-}
-
 export async function syncWindowTheme(mode: 'system' | 'light' | 'dark'): Promise<void> {
+  if (!isTauriRuntime()) return (await import('@/lib/mockIpc')).mockSyncWindowTheme(mode)
   try {
     await invoke<void>('cmd_set_window_theme', { mode })
   } catch {
