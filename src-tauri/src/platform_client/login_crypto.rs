@@ -8,9 +8,9 @@ use base64::Engine;
 use rand::rngs::OsRng;
 use rand::RngCore;
 use rsa::pkcs8::DecodePublicKey;
-use rsa::{Oaep, RsaPublicKey};
+use rsa::sha2::Sha256;
+use rsa::PublicKey;
 use serde_json::{json, Value};
-use sha2::Sha256;
 
 /// 使用服务端下发的 PEM 公钥加密 `{ username, password }`，输出 `{ encryptedKey, iv, ciphertext }`。
 pub fn encrypt_login_payload(
@@ -18,7 +18,7 @@ pub fn encrypt_login_payload(
     username: &str,
     password: &str,
 ) -> Result<Value, String> {
-    let pub_key = RsaPublicKey::from_public_key_pem(public_key_pem.trim())
+    let pub_key = PublicKey::from_public_key_pem(public_key_pem.trim())
         .map_err(|e| format!("解析平台登录公钥失败: {e}"))?;
 
     let mut aes_key = [0u8; 32];
@@ -39,9 +39,8 @@ pub fn encrypt_login_payload(
         .encrypt(nonce, plaintext.as_ref())
         .map_err(|e| format!("加密登录载荷失败: {e}"))?;
 
-    let padding = Oaep::new::<Sha256>();
     let wrapped_key = pub_key
-        .encrypt(&mut OsRng, padding, &aes_key)
+        .oaep_encrypt::<Sha256>(&aes_key)
         .map_err(|e| format!("RSA-OAEP 封装会话密钥失败: {e}"))?;
 
     Ok(json!({
@@ -55,16 +54,22 @@ pub fn encrypt_login_payload(
 mod tests {
     use super::*;
     use rsa::pkcs8::EncodePublicKey;
-    use rsa::RsaPrivateKey;
+    use rsa::{Generate, PrivateKey};
+    use std::sync::OnceLock;
 
-    #[test]
-    fn hybrid_encrypts_and_roundtrips_with_rsa_oaep_sha256_and_aes_gcm() {
-        let priv_key = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
-        let pub_pem = RsaPublicKey::from(&priv_key)
-            .to_public_key_pem(rsa::pkcs8::LineEnding::LF)
-            .unwrap();
+    fn test_keypair() -> &'static (PrivateKey, String) {
+        static KEYPAIR: OnceLock<(PrivateKey, String)> = OnceLock::new();
+        KEYPAIR.get_or_init(|| {
+            let priv_key = PrivateKey::generate();
+            let pub_pem = priv_key
+                .to_public_key()
+                .to_public_key_pem(rsa::pkcs8::LineEnding::LF)
+                .unwrap();
+            (priv_key, pub_pem)
+        })
+    }
 
-        let payload = encrypt_login_payload(&pub_pem, "admin", "Secret#2026!").unwrap();
+    fn decrypt_login_payload(priv_key: &PrivateKey, payload: &Value) -> Value {
         let wrapped = BASE64
             .decode(payload["encryptedKey"].as_str().unwrap())
             .unwrap();
@@ -73,11 +78,44 @@ mod tests {
             .decode(payload["ciphertext"].as_str().unwrap())
             .unwrap();
 
-        let aes_key = priv_key.decrypt(Oaep::new::<Sha256>(), &wrapped).unwrap();
+        let aes_key = priv_key.oaep_decrypt::<Sha256>(&wrapped).unwrap();
         let cipher = Aes256Gcm::new_from_slice(&aes_key).unwrap();
         let plain = cipher.decrypt(Nonce::from_slice(&iv), ct.as_ref()).unwrap();
-        let decoded: Value = serde_json::from_slice(&plain).unwrap();
+        serde_json::from_slice(&plain).unwrap()
+    }
+
+    #[test]
+    fn hybrid_encrypts_and_roundtrips_with_rsa_oaep_sha256_and_aes_gcm() {
+        let (priv_key, pub_pem) = test_keypair();
+
+        let payload = encrypt_login_payload(pub_pem, "admin", "Secret#2026!").unwrap();
+        let decoded = decrypt_login_payload(priv_key, &payload);
         assert_eq!(decoded["username"], "admin");
         assert_eq!(decoded["password"], "Secret#2026!");
+    }
+
+    #[test]
+    fn encrypts_same_credentials_with_fresh_random_iv_and_wrapped_key() {
+        let (priv_key, pub_pem) = test_keypair();
+
+        let first = encrypt_login_payload(pub_pem, "operator", "Pass#1234").unwrap();
+        let second = encrypt_login_payload(pub_pem, "operator", "Pass#1234").unwrap();
+
+        assert_ne!(first["iv"], second["iv"]);
+        assert_ne!(first["encryptedKey"], second["encryptedKey"]);
+        assert_ne!(first["ciphertext"], second["ciphertext"]);
+        assert_eq!(
+            decrypt_login_payload(priv_key, &first),
+            decrypt_login_payload(priv_key, &second)
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_public_key_pem() {
+        let err = encrypt_login_payload("not-a-valid-pem", "admin", "Secret#2026!").unwrap_err();
+        assert!(
+            err.contains("解析平台登录公钥失败"),
+            "unexpected error: {err}"
+        );
     }
 }
