@@ -50,6 +50,17 @@ batch-toolkit/
 - **前端解耦**：React 组件与 Hook 禁止直接散落调用 `@tauri-apps/*` 任意原生 API 或访问 `__TAURI*` 全局对象，统一经由 `src/lib/ipc.ts` / `src/lib/ipcOps.ts` / `src/lib/ipcPlatform.ts` / `src/lib/ipcFileOps.ts` 封装调用，并由 `scripts/ipc-boundary-check.mjs` 的 AST 污点门禁强制拦截绕过行为；类型统一维护在 `src/types/{toolkit,ops,platform}.ts`。
 - **前后端序列化对齐**：Rust DTO 统一标注 `#[serde(rename_all = "camelCase")]`，与 TypeScript 字段一一对应。
 
+### 架构权衡与演进触发条件
+
+以下设计是面向当前 9 大离线模块规模的有意权衡（防止过早抽象）；仅在触发右侧明确阈值时按对应路径演进：
+
+| 观察点                                     | 当前现状                                                                                         | 演进触发条件与目标方案                                                                      |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `App → Workbench → ModulePanel` Props 透传 | 9 个模块的 `filePath`、`fileVersion`、任务回调与通知逐层显式下传，依赖清晰、单测易 mock          | 扩展到 15+ 模块或引入多标签页时，将文件上下文与通知总线收敛至轻量 Zustand Store             |
+| 单激活文件模型                             | 全局一次绑定一个活动 `filePath`（对账右侧文件在面板内独立选择）                                  | 需要「多文件 Tab 工作区 / 左右分屏对比」时，升级为 `TabSession[]` 会话模型                  |
+| 前后端 IPC 契约维护                        | `src/lib/ipc*.ts` + `src/types/*.ts` 与 Rust `cmd_*` 手写维护，由 `dto_contract.rs` 守护字段一致 | 若 `cmd_*` 命令数量翻倍且维护成本显著上升，可评估引入 `tauri-specta` 自动生成强类型 TS 绑定 |
+| 前端打包与大列表渲染                       | 生产主包约 613 kB（gzip 165 kB）本地秒开；预览走 Rust 后端流式分页，DOM 轻量                     | 引入大型图表/富编辑器或单页展示上万行差异时，按模块引入 `React.lazy` 拆包或虚拟滚动         |
+
 ---
 
 ## 2. 编码与提交规范

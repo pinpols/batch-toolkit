@@ -24,7 +24,7 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 - **桌面端异步状态一致性与真机细节修复**：修复跨文件 `A → B → A` 迟到搜索回写、对账 `B → C → B` 路径切回导致旧报告复活、对账重跑失败后仍可导出旧报告、`.chk` 关联数据文件识别失败保留清单元数据、Escape 弹窗层级冒泡、平台空租户徽标显示、`BatchRenamePanel` 预览与执行快照漂移、上传任务独立 `'platform'` 槽位隔离，以及真机实测发现的 `UiBadge` 长路径旁折行问题。
 - **CodeQL 安全告警清零**：固定 `ci.yml` / `release.yml` 全部第三方 GitHub Actions 至完整 commit SHA，并拆分 `usePlatformCredentials.ts` 中的 MFA 目标与密码暂存字段以彻底消除明文凭据污点告警（#3–#10）。
-- **依赖安全升级**：通过 `package.json` `overrides` 将传递依赖 `minimatch`（>=11.0.8）与 `glob`（>=14.0.6）升级至修复版本，清零 npm Dependabot #1/#3/#4 告警。
+- **依赖安全升级**：升级 `src-tauri` 的 `rsa` 依赖至 `0.10.0`（消除 Dependabot #5 / RUSTSEC-2023-0071 Marvin Attack 告警并补齐混合加密随机性与非法公钥单测）；通过 `package.json` `overrides` 将传递依赖 `minimatch`（>=11.0.8）与 `glob`（>=14.0.6）升级至修复版本，清零 npm Dependabot #1/#3/#4 告警。
 - **多文件原子输出事务与路径守卫安全加固（Q15 / Q16 / Q21 / Q24）**：
   - `AtomicOutputFile` 与 `OutputTransaction` 拒绝覆盖已有目录、符号链接与特殊文件，备份清理失败显式返回可恢复路径；
   - 将分片、合并、脱敏、gzip 压缩/解压、转码与造数的数据文件及伴随 `.chk` 清单统一纳入同一输出事务提交/回滚；
