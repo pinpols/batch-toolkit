@@ -2,6 +2,8 @@
 
 **OttoK**（仓库 `batch-toolkit`，CLI 命令 `ottok`）是纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + Vue 3 + Vite + TypeScript + Tailwind CSS v4 + shadcn-vue**），隶属 **OtterFlow** 产品家族，与 [`batch-platform`](https://github.com/pinpols/batch-platform) / [`batch-console`](https://github.com/pinpols/batch-console) 完全解耦，通过独立 GitHub Releases 分发。
 
+> **冻结分支说明**：本分支（`archive/vue-final`）为 **Vue 3 桌面端最新加固冻结版**，在原始冻结标签 `baseline/vue-final`（`f52607d`）基础上合入了全部异步状态一致性加固、文件/执行双版本守卫、AST IPC 边界门禁与 UI 细节修复并通过全量门禁与交叉复核。主分支 `main` 已正式切换为 **React 19** 桌面端；本分支仅保留作只读归档与应急回退基线，不再承载新功能迭代。
+
 [![CI Gate](https://img.shields.io/github/actions/workflow/status/pinpols/batch-toolkit/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI%20Gate)](https://github.com/pinpols/batch-toolkit/actions/workflows/ci.yml)
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/pinpols/batch-toolkit/codeql.yml?branch=main&style=flat-square&logo=github&logoColor=white&label=CodeQL)](https://github.com/pinpols/batch-toolkit/actions/workflows/codeql.yml)
 [![Release](https://img.shields.io/github/actions/workflow/status/pinpols/batch-toolkit/release.yml?style=flat-square&logo=github&logoColor=white&label=Release)](https://github.com/pinpols/batch-toolkit/actions/workflows/release.yml)

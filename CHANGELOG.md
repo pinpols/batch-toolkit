@@ -4,15 +4,23 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ## [Unreleased]
 
-### Fixed
-
-- **CodeQL 安全告警清零**：固定 `ci.yml` / `release.yml` 全部第三方 GitHub Actions 至完整 commit SHA，并拆分 `usePlatformCredentials.ts` 中的 MFA 目标与密码暂存字段以彻底消除明文凭据污点告警（#3–#10）。
-- **依赖安全升级**：通过 `package.json` `overrides` 将传递依赖 `minimatch`（>=11.0.8）与 `glob`（>=14.0.6）升级至修复版本，清零 npm Dependabot #1/#3/#4 告警。
-
 ### Changed
 
+- **Vue 3 桌面端冻结归档（`archive/vue-final`）**：完成全部异步状态一致性加固、双版本守卫与工程门禁收口并全量验收通过后，本分支冻结归档作为 Vue 3 最终维护与回退基线；主分支 `main` 已正式切换至 React 19 桌面端。
 - **本地工具目录忽略**：在 `.gitignore` 增加 `.serena/`，避免 Serena 工作区元数据出现在未跟踪变更中。
 - **测试防退化红线**：在 `AGENTS.md` 明确禁止为测试假绿而破坏或削弱业务逻辑与交互设计。
+
+### Fixed
+
+- **Vue 3 桌面端异步生命周期、文件/执行双版本守卫与工程门禁加固**：
+  - 根层 `App.vue` 引入递增 `fileVersion` 并透传全部业务面板，确保同路径文件改写重开时刷新顶栏元数据、预览内容并作废旧报告；
+  - `ReconcilePanel` 引入 `rightFileVersion` 与执行序号守卫，每次正式重跑或重选同路径右侧文件时立即作废旧报告与导出能力，修复重跑失败或 `B → C → B` 路径切回导致旧报告复活导出问题；
+  - `ExplorePanel` 引入 `searchRequestSeq` 与 `fileVersion` 校验，修复 `A → B → A` 跨文件迟到搜索结果回写及首次跳行残留问题；
+  - 根层 `.chk` 自动关联数据文件识别失败时清空清单元数据并提示读取失败；同步加固 `SidecarPanel`、`MaskMockPanel`、`InspectPanel`、`TransformPanel`、`LogAnalyzerPanel`、`RecipePanel`、`BatchRenamePanel` 与异步桌面事件监听清理；
+  - 抽离 `useWorkbenchNotice.ts` 与 `InspectFormatCards.vue` 保持单文件 600 行红线，并在 `UiBadge.vue` 补充 `shrink-0 whitespace-nowrap` 防止长路径旁折行；
+  - `scripts/ipc-boundary-check.mjs` 与 `scripts/check-standards.mjs` 升级为 TypeScript AST 污点门禁与不可豁免安全红线检查，覆盖全部 10 组 IPC 绕过反例。
+- **CodeQL 安全告警清零**：固定 `ci.yml` / `release.yml` 全部第三方 GitHub Actions 至完整 commit SHA，并拆分 `usePlatformCredentials.ts` 中的 MFA 目标与密码暂存字段以彻底消除明文凭据污点告警（#3–#10）。
+- **依赖安全升级**：通过 `package.json` `overrides` 将传递依赖 `minimatch`（>=11.0.8）与 `glob`（>=14.0.6）升级至修复版本，清零 npm Dependabot #1/#3/#4 告警。
 
 ### Added
 

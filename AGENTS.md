@@ -2,6 +2,8 @@
 
 **OttoK**（桌面端 `OttoK` + 命令行 `ottok`）是 **OtterFlow** 批处理产品家族的纯离线大文件前哨工具箱，采用 **Rust (`crates/core` + `crates/cli`) + Tauri 2 (`src-tauri`) + Vue 3 + TypeScript + Tailwind CSS v4 + shadcn-vue** 构建，与 `batch-platform` / `batch-console` 零后端耦合，仅通过标准文件交接契约（如 `file-sidecar-manifest-v1` `.chk`）互通。
 
+> **冻结分支说明**：本分支为 **Vue 3 桌面端最新冻结归档分支（`archive/vue-final`）**，仅用于回退基线与历史对照，不再新增业务功能；日常主线开发请切换到采用 React 19 的 `main` 分支。
+>
 > **维护规则**：本文件只保留不能从代码直接推断的不可违约红线、架构边界、常用命令与权威文档索引；详细规范沉淀在 `docs/` 对应文档中，不把临时任务流水账写入本文件。
 
 ---
@@ -50,8 +52,9 @@
 
 ### 3.3 前端、UI 与设计语言红线（细则见 [`docs/UI_DESIGN_STANDARDS.md`](docs/UI_DESIGN_STANDARDS.md)）
 
-- **IPC 统一收口**：Vue 组件禁止直接调用 `@tauri-apps/api/core` 的 `invoke(...)` 或 `@tauri-apps/plugin-dialog`；统一经由 `src/lib/ipc.ts` 封装调用，类型统一定义在 `src/types/toolkit.ts`。
-- **类型与安全**：严格 TypeScript（`strict: true`），禁止隐式/显式 `any`、禁止 `@ts-ignore` / `@ts-nocheck`、禁止 `v-html` / `innerHTML`、禁止遗留 `console.log`。
+- **IPC 统一收口**：Vue 组件与组合式函数禁止直接调用 `@tauri-apps/*` 任意原生 API 或访问 `__TAURI*` 全局对象；统一经由 `src/lib/ipc*.ts` 封装层调用（由 `scripts/ipc-boundary-check.mjs` 的 TypeScript AST 污点门禁强制校验），类型统一定义在 `src/types/{toolkit,ops,platform}.ts`。
+- **类型与安全**：严格 TypeScript（`strict: true`），禁止隐式/显式 `any`、禁止 `@ts-ignore` / `@ts-nocheck`、禁止 `v-html` / `innerHTML`（安全红线不可使用 `standards-allow` 豁免）、禁止遗留 `console.log`。
+- **异步版本隔离**：根层 `App.vue` 维护递增 `fileVersion` 并透传全量业务面板；业务面板内同时通过文件版本与执行序号守卫防止同路径重开、切文件或重跑失败后的陈旧结果回写与过期报告导出。
 - **设计语言一致性（OtterFlow + Apple HIG）**：
   - 颜色必须使用 `src/style.css` 定义的语义 CSS 变量（`var(--background)`、`var(--card)`、`var(--primary)` 等），**组件内禁止硬编码 `#hex` 色值**；
   - 必须同时完美支持**明亮 / 暗黑 / 跟随系统**三态主题（`useTheme` + `.dark` class）；
