@@ -20,7 +20,7 @@
 
 ### 2.1 语义令牌强制约束
 
-所有颜色统一在 `src/style.css` 中以 CSS 变量定义，**Vue 组件与样式中严禁硬编码 `#hex` 色值**。
+所有颜色统一在 `src/style.css` 中以 CSS 变量定义，**React 组件与样式中严禁硬编码 `#hex` 色值**。
 
 | 语义令牌             | 浅色模式（Light） | 深色模式（Dark） | 用途                              |
 | -------------------- | ----------------- | ---------------- | --------------------------------- |
@@ -37,7 +37,7 @@
 
 ### 2.2 三态主题机制
 
-- 统一经由 `src/composables/useTheme.ts` 管理 `system` / `light` / `dark` 三态；
+- 统一经由 `src/hooks/useTheme.ts` 管理 `system` / `light` / `dark` 三态；
 - 状态持久化在 `localStorage`（键名 `batch-toolkit.theme`），切换时同步更新 `document.documentElement.classList`（`.dark`）与 `style.colorScheme`；
 - Tailwind CSS v4 使用 `@custom-variant dark (&:where(.dark, .dark *));`，不依赖不可手动覆盖的纯 `@media` 锁死暗色。
 
@@ -107,5 +107,5 @@
 - **命中区与焦点**：所有可点击图标按钮命中区 **≥ 24×24 CSS px**；键盘 Tab 聚焦时必须保留可见焦点环（`focus-visible:ring-2`），严禁无替代样式的 `outline: none`。
 - **减弱动态效果**：尊重 `@media (prefers-reduced-motion: reduce)`，在该模式下关闭进度条动画、过渡与循环动效。
 - **组件化与解耦**：
-  - 通用基础控件（Button、Badge、Card、Input、Progress、Tabs 等）沉淀在 `src/components/ui/`（遵循 `shadcn-vue` 约定），业务视图按模块拆分为独立组件，单文件尽量控制在 400~600 行以内；
-  - 严禁组件内直调 `invoke(...)`，统一经由 `src/lib/ipc.ts`；严禁 `v-html`、`any`、`console.log`。
+  - 通用基础控件（`UiButton`、`UiBadge`、`UiTabs` 等）沉淀在 `src/components/ui/`，布局骨架沉淀在 `src/components/layout/`，业务视图按模块拆分为 `src/features/<模块>/` 下的独立 React 组件与 Hook，单文件严格控制在 600 行以内；
+  - 严禁组件内直调 `@tauri-apps/*` 或 `invoke(...)`，统一经由 `src/lib/ipc*.ts`；严禁 `dangerouslySetInnerHTML`、`innerHTML`、`any`、`console.log`；所有状态徽章（`UiBadge`）默认 `shrink-0 whitespace-nowrap` 防止在长路径旁被挤压折行。

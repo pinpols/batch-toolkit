@@ -1,7 +1,6 @@
 import js from '@eslint/js'
 import prettierConfig from 'eslint-config-prettier'
 import reactHooks from 'eslint-plugin-react-hooks'
-import pluginVue from 'eslint-plugin-vue'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
@@ -15,7 +14,6 @@ export default tseslint.config(
   {
     ignores: [
       'dist/**',
-      'dist-react/**',
       'node_modules/**',
       'target/**',
       'src-tauri/target/**',
@@ -26,9 +24,8 @@ export default tseslint.config(
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
-  ...pluginVue.configs['flat/recommended'],
   {
-    files: ['**/*.{ts,tsx,vue}'],
+    files: ['**/*.{ts,tsx}'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
@@ -40,11 +37,12 @@ export default tseslint.config(
         parser: tseslint.parser,
       },
     },
+    plugins: {
+      'react-hooks': reactHooks,
+    },
     rules: {
+      ...reactHooksRules,
       'no-console': 'error',
-      'vue/multi-word-component-names': 'off',
-      'vue/require-default-prop': 'off',
-      'vue/no-v-html': 'error',
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/ban-ts-comment': [
         'error',
@@ -61,14 +59,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['**/*.{ts,tsx}'],
-    plugins: {
-      'react-hooks': reactHooks,
-    },
-    rules: reactHooksRules,
-  },
-  {
-    files: ['src/**/*.{ts,tsx,vue,js,jsx,mjs,mts}'],
+    files: ['src/**/*.{ts,tsx,js,jsx,mjs,mts}'],
     ignores: [
       'src/lib/ipc.ts',
       'src/lib/ipcOps.ts',

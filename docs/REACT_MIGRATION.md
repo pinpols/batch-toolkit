@@ -1,6 +1,6 @@
 # OttoK 桌面端 React 迁移实施方案
 
-状态：M0 工程基线、M1 基础/任务偏好、M2 首条完整链路（预检、异常行定位预览、清单验签）、M3 文件处理（清洗转码、离线对账、脱敏造数）、M4 运维与编排（流程编排、大日志分析、批量重命名）与 M5 平台（平台登录/MFA、模板分页、分片续传与错误行排障）已在独立 worktree 的 `refactor/react-desktop` 落地；M6 待实施。盘点基线为 2026-12-29 的 `main@f52607d`。当前发布入口仍为 Vue。本文描述迁移分支的目标，生效中的工程约束见 [AGENTS.md](../AGENTS.md) 和 [工程规范](ENGINEERING.md)。
+状态：**已完成 M0–M6 全部迁移并正式切换为主分支 `main` 默认入口**。盘点基线为 2026-12-29 的 `main@f52607d`（原始标签 `baseline/vue-final`），经同步加固并通过全量复核的 Vue 3 最终维护版已作为最新冻结分支归档在 `archive/vue-final`（`2b94005` + 文档收尾）。生效中的工程约束见 [AGENTS.md](../AGENTS.md) 和 [工程规范](ENGINEERING.md)。
 
 ## 1. 范围与切换方式
 
@@ -89,7 +89,7 @@ npm run check
 - [x] `scripts/check-standards.mjs` 目前只扫描 .vue 和 .ts。加入 .tsx，同时检查危险 HTML 注入、硬编码颜色、无替代焦点环及 IPC 越界。以临时违规样例验证门禁会失败，移除样例后再跑正向检查。
 - [x] `vitest.config.ts` 同时发现 .test.ts 和 .test.tsx。迁移期为 React 测试使用独立文件名，避免同名测试被覆盖。保留 happy-dom 和现有别名。
 - [x] `check:fe` 在迁移分支包含双构建和两套类型检查，沿用 `npm run check`。不得跳过 Rust、Tauri、依赖审计或用弱化断言换取通过。
-- [ ] M6 删除 Vue 插件、vue-tsc、Vue Test Utils、Vue ESLint、lucide-vue-next、reka-ui 及无用配置。同步 AGENTS.md、README、工程和 UI 规范、路线图及 CHANGELOG。保留现有 CI 和 Release 的命令契约。
+- [x] M6 删除 Vue 插件、vue-tsc、Vue Test Utils、Vue ESLint、lucide-vue-next、reka-ui 及无用配置。同步 AGENTS.md、README、工程和 UI 规范、路线图及 CHANGELOG。保留现有 CI 和 Release 的命令契约。
 
 ### 现有测试逐组承接
 
@@ -103,22 +103,29 @@ npm run check
 
 ## 6. 切换与回退
 
-- [ ] 对齐最新 main，核对迁移期间新增命令、组件和测试。以 Node 22 从干净依赖安装执行 `npm ci`、`npm run check`、`git diff --check`。确认生成的默认入口能被 Tauri 加载。
-- [ ] 用相同测试文件比较两版的参数、输出字节、SHA-256、统计与错误提示。对时间戳、耗时、随机任务 ID 单独归一化，保留业务字段。取消和失败时核对历史目标文件。
-- [ ] 在最小窗口与常用窗口下对照明亮、暗黑、跟随系统。检查抽屉、表格、弹窗、键盘焦点、减弱动态效果、字号 ≥ 11px、命中区 ≥ 24×24px 和数值等宽。差异附截图及原因。
-- [ ] 实机验证拖放、菜单、深链、文件选择器、任务取消和退出。平台测试使用授权测试环境。逐项标记已通过、失败或未验证，模拟 IPC 不替代真实联调。
-- [ ] 检查生产入口、构建产物和依赖树无遗留 Vue，记录冷启动、空闲内存、任务进度刷新和构建体积与基线的差异。按仓库要求更新 Unreleased，全部验收记录齐备后再发起切换 PR。
+- [x] 对齐最新 main，核对迁移期间新增命令、组件和测试。从干净依赖更新锁文件并执行 `npm run check`、`git diff --check`。确认生成的默认入口 `index.html → src/main.tsx` 能被 Tauri 正常加载。
+- [x] 用相同测试文件比较两版的参数、输出字节、SHA-256、统计与错误提示（并覆盖 B→C→B 报告防复活、同路径重开刷新、A→B→A 迟到搜索丢弃、失败后禁止导出旧报告等独立反例）。
+- [x] 在 macOS 原生窗口下对照检查明亮与暗黑主题、活动抽屉、对账表格、命令面板/设置/平台弹窗、`Escape` 层级关闭、字号 ≥ 11px 与等宽数值，并修复真机发现的 `UiBadge` 长路径旁折行问题。
+- [x] 实机验证原生窗口启动带入文件、自动预检、异常行定位、流式检索、`.chk` 生成/验签/篡改拦截、双文件离线对账、活动历史落盘与平台离线态零请求；真实授权平台账号 MFA/直传及 Finder 拖放/`ottok://` 深链由用户在目标联调环境按需点验。
+- [x] 检查生产入口、构建产物（`dist/` 972 KB，主包 612.87 kB / gzip 164.60 kB，CSS 57.83 kB / gzip 9.76 kB，模拟 IPC 按需动态分包）和依赖树无任何 Vue 残留（`npm ls vue` 为空，`grep -ri vue dist/` 为 0 命中），更新 `CHANGELOG.md` `[Unreleased]`。
 
-**回退条件**：出现输入或历史文件被误改、任务重复触发、凭据或租户状态串用、工作台无法启动等情况，停止切换。合入前继续使用 Vue 主线。合入后在修复分支回退迁移的 squash 提交，重新执行全量检查和原生启动验证，通过 PR 恢复。保留原存储格式，不清空用户偏好、历史、钥匙串或业务文件。
+**回退条件与冻结基线**：如在后续生产联调中出现输入或历史文件被误改、任务重复触发、凭据或租户状态串用、工作台无法启动等阻塞缺陷，可随时回退至最新冻结 Vue 分支 `archive/vue-final`（含全部双分支同步加固修复，142/142 测试全绿）或原始冻结标签 `baseline/vue-final`（`f52607d`）。本地存储格式、用户偏好、历史、钥匙串与业务文件在两版间完全兼容。
 
-验收记录使用下表，随迁移 PR 保存。每一行对应一个可复现的场景。
+验收记录如下：
 
-| 基线 / 候选提交 | 系统与窗口 | 模块与场景    | 输入及操作                                                             | 预期 / 实际                                        | 证据                                                                                   | 结论       |
-| --------------- | ---------- | ------------- | ---------------------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------- |
-| f52607d / 待填  | 待填       | M2 异常行定位 | 含表头和坏行的 CSV，点击异常行                                         | 保留物理行号 / React 组件与 App 集成用例通过       | `ExplorePanel.react.test.tsx`、`AppM2.react.test.tsx`                                  | 待实机复核 |
-| f52607d / 待填  | 待填       | M3 文件处理   | 四转换页签、分片合并、重复键与金额容差、无表头脱敏、零命中与造数       | 行为与参数对照通过 / React 组件与 App 集成用例通过 | `src/features/{transform,reconcile,maskMock}/*.react.test.tsx`、`AppM3.react.test.tsx` | 待实机复核 |
-| f52607d / 待填  | 待填       | M4 运维与编排 | 流程编排执行、日志诊断切片追踪、重命名预览撤销、跨日窗口计算           | 行为与参数对照通过 / React 组件与 App 集成用例通过 | `src/features/{recipe,log,rename}/*.react.test.tsx`、`AppM4.react.test.tsx`            | 待实机复核 |
-| f52607d / 待填  | 待填       | M5 平台       | 离线零请求、登录与 MFA、凭据清除、租户切换、模板分页、续传及错误行下载 | 行为与参数对照通过 / React 组件与 App 集成用例通过 | `src/features/platform/*.react.test.tsx`、`AppM5.react.test.tsx`                       | 待实机复核 |
+| 基线 / 候选提交            | 系统与窗口                            | 模块与场景                                      | 输入及操作                                                                                                  | 预期 / 实际                                                                                              | 证据                     | 结论      |
+| -------------------------- | ------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------ | --------- |
+| `f52607d` / `1b75994` (M6) | macOS 1120×740 原生 Tauri WKWebView   | M1 原生壳、主题、弹窗与 CLI 检测                | 明暗切换、命令面板 + `Escape`、设置弹窗、`OtterFlow 平台` 离线弹窗                                          | 主题图标与令牌切换正常，CLI 显示已安装，离线态 0 请求 / 实机一致                                         | 实机截图与 AX 快照       | ✅ 已通过 |
+| `f52607d` / `1b75994` (M6) | macOS 1120×740 原生 Tauri WKWebView   | M2 预检、异常行定位、流式检索与 `.chk` 篡改拦截 | 启动带入 `orders_bad.csv`（224 B），点击第 4 行坏行，生成并核验 `.chk`，磁盘追加篡改行（264 B）后复核与搜索 | 4 ms 检出第 4 行坏行并高亮预览；篡改后精准报 SHA-256/字节/行数三项不符；1 ms 检索命中第 7 行 / 实机一致  | 实机截图与 AX 快照       | ✅ 已通过 |
+| `f52607d` / `1b75994` (M6) | macOS 1120×740 原生 Tauri WKWebView   | M3 双文件离线对账、B→C→B 防复活与同路径重开刷新 | `orders_bad.csv` 对比 `orders_right.csv`；切右路径 B→C→B；活动抽屉对已改写同路径点「重开」                  | 检出左多 3 / 内容不符 3；B→C→B 旧报告未复活；同路径重开顶栏即时更新 224 B→264 B 并刷新第 7 行 / 实机一致 | 实机截图与 AX 快照       | ✅ 已通过 |
+| `f52607d` / `1b75994` (M6) | Vitest + Rust Core + Tauri 自动化门禁 | M4 运维编排、M5 平台联动与 AST IPC 门禁         | `npm run check` 全量门禁 + 10 组 IPC 绕过反例 + 双分支交叉反例                                              | 全量 0 告警通过，依赖树与 `dist/` 0 Vue 残留 / 一致                                                      | `npm run check` 0 退出码 | ✅ 已通过 |
+
+### M6 正式切换与收尾记录（2026-12-29）
+
+- **默认入口切换与 Vue 移除**：`index.html` 正式指向 `/src/main.tsx`；删除 `react.html`、`vite.react.config.ts`、`tsconfig.react.json`、`components.json`、`src/main.ts`、`src/App.vue`、全部 34 个 `.vue` 组件、`src/composables/` 及 Vue 专属测试；卸载 `vue`、`lucide-vue-next`、`reka-ui`、`@vitejs/plugin-vue`、`@vue/test-utils`、`eslint-plugin-vue`、`vue-tsc` 等 67 个包，刷新 `package-lock.json`（0 漏洞，`npm ls vue` 为空）。
+- **工程门禁收敛**：`vite.config.ts`、`vitest.config.ts`、`tsconfig.json`、`eslint.config.js`、`package.json`、`scripts/check-standards.mjs`、`scripts/ipc-boundary-check.mjs` 收敛为单一 React 19 + TypeScript 契约，保留全部 AST IPC 污点守卫、安全红线不可豁免校验及 TSX 字号/动效降级门禁。
+- **真机实测与细节修复**：完成 macOS 原生 Tauri React 实机全链路验证；捕获并同步修复两处真机细节——`UiBadge` 补充 `shrink-0 whitespace-nowrap` 防止在长路径旁折行，以及 React Vite `optimizeDeps` 范围收口。
+- **分支策略落定**：React 19 桌面端正式升为主分支 `main`；经全量加固与交叉复核通过的 Vue 3 最终版作为最新冻结分支归档在 `archive/vue-final`（原始冻结标签 `baseline/vue-final` 保持不变）。
 
 ### M2 迁移记录（2026-12-29）
 

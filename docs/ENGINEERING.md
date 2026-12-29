@@ -2,7 +2,7 @@
 
 本文档规定 `batch-toolkit` 的目录边界、编码规范、本地检查命令与 CI/CD 集成机制。
 
-桌面端框架切换的分批任务、测试对照与回退步骤见 [React 迁移实施方案](REACT_MIGRATION.md)。切换完成前，主线仍按下述 Vue 工程规范执行。
+桌面端已于 M6 正式完成向 **React 19 + TypeScript + Tailwind CSS v4 + Zustand** 的主线切换；历史迁移过程、真机验收记录与回退基线见 [React 迁移实施方案](REACT_MIGRATION.md)，最新冻结的 Vue 3 维护分支保留在 `archive/vue-final`。
 
 ## 1. 仓库骨架与模块边界
 
@@ -12,32 +12,42 @@ batch-toolkit/
 ├── rustfmt.toml                # Rust 格式化规范
 ├── clippy.toml                 # Rust Clippy 复杂度阈值
 ├── package.json                # 前端依赖与统一检查脚本（npm run check）
-├── eslint.config.js            # ESLint Flat Config（Vue 3 + TypeScript + Prettier）
+├── eslint.config.js            # ESLint Flat Config（React 19 + React Hooks + TypeScript + Prettier）
 ├── .prettierrc.json            # Prettier 格式化规范
 ├── .editorconfig               # 跨编辑器缩进与换行符规范
 ├── .githooks/pre-commit        # 本地提交前检查脚本
 ├── .github/workflows/
 │   ├── ci.yml                  # PR / main 分支自动化质量门禁
 │   └── release.yml             # v* Tag 触发多平台桌面端安装包 + CLI 二进制发布
+├── scripts/
+│   ├── check-standards.mjs     # 工程红线、设计令牌、安全与 Rust 生产安全静态门禁
+│   └── ipc-boundary-check.mjs  # TypeScript AST 污点分析 IPC 边界守卫
 ├── docs/
+│   ├── PRD.md                  # 产品需求规格
 │   ├── ROADMAP.md              # 三阶段实施路线图
+│   ├── RUST_STANDARDS.md       # Rust 流式引擎与安全规范
+│   ├── UI_DESIGN_STANDARDS.md  # UI 设计语言与交互规范
+│   ├── REACT_MIGRATION.md      # React 19 迁移与真机验收记录
 │   └── ENGINEERING.md          # 本工程规范文档
 ├── crates/
 │   ├── core/                   # 纯 Rust 流式引擎（唯一业务逻辑层，禁止依赖 Tauri / UI）
 │   └── cli/                    # 薄 CLI 适配层（仅参数解析、调用 core、格式化输出与退出码）
 ├── src-tauri/                  # Tauri 2 原生壳（仅做 IPC 绑定、对话框/事件桥接）
-└── src/                        # Vue 3 + TypeScript + Tailwind CSS v4 + shadcn-vue 桌面端
-    ├── components/             # UI 组件（shadcn-vue 位于 components/ui/）
-    ├── composables/            # 响应式状态与业务组合式函数
-    ├── lib/                    # 纯工具函数（utils.ts）与 Tauri IPC 封装（ipc.ts）
-    └── types/                  # 与 Rust serde 对齐的 TypeScript 类型定义
+└── src/                        # React 19 + TypeScript + Tailwind CSS v4 + Zustand 桌面端
+    ├── app/                    # App 根壳、Workbench 编排、ModulePanel 与 ErrorBoundary
+    ├── features/               # 按业务域拆分的九大功能模块与平台联动面板
+    ├── components/             # 布局组件（layout/）、全局弹窗与通用基础控件（ui/）
+    ├── hooks/                  # 主题、偏好、快捷键、桌面事件、任务生命周期与 useScopedVersion
+    ├── stores/                 # Zustand 单实例任务队列（taskQueue.ts）
+    ├── lib/                    # 纯工具函数、Tauri IPC 封装层（ipc*.ts）与浏览器按需模拟层
+    └── types/                  # 与 Rust serde 对齐的 TypeScript 类型定义（toolkit/ops/platform）
 ```
 
 ### 架构边界约定
 
 - **核心下沉**：所有文件 IO、流式扫描、摘要计算、分片与转码逻辑必须位于 `crates/core`，且提供单元测试。
 - **薄适配层**：`crates/cli` 与 `src-tauri` 不得编写核心校验算法；`src-tauri` 对外命令命名统一使用 `cmd_*` 前缀。
-- **前端解耦**：Vue 组件禁止直接散落调用 `@tauri-apps/api/core` 的 `invoke(...)`，统一经由 `src/lib/ipc.ts` 调用，类型统一维护在 `src/types/toolkit.ts`。平台相关命令封装可拆分在 IPC 边界层 `src/lib/ipcPlatform.ts`，文件处理相关命令封装可拆分在 `src/lib/ipcFileOps.ts`，并由 `src/lib/ipc.ts` 统一重导出，组件不得直接导入这些内部模块。
+- **前端解耦**：React 组件与 Hook 禁止直接散落调用 `@tauri-apps/*` 任意原生 API 或访问 `__TAURI*` 全局对象，统一经由 `src/lib/ipc.ts` / `src/lib/ipcOps.ts` / `src/lib/ipcPlatform.ts` / `src/lib/ipcFileOps.ts` 封装调用，并由 `scripts/ipc-boundary-check.mjs` 的 AST 污点门禁强制拦截绕过行为；类型统一维护在 `src/types/{toolkit,ops,platform}.ts`。
 - **前后端序列化对齐**：Rust DTO 统一标注 `#[serde(rename_all = "camelCase")]`，与 TypeScript 字段一一对应。
 
 ---
@@ -51,11 +61,12 @@ batch-toolkit/
 - `crates/core` 禁止在生产代码中对外部输入使用 `.unwrap()` / `.expect()`，错误统一通过 `thiserror` 向上传播。
 - 所有文件处理函数必须采用流式缓冲读写（`BufReader` / `BufWriter`），禁止将整文件读入内存。
 
-### 前端（Vue 3 + TypeScript）规范
+### 前端（React 19 + TypeScript）规范
 
-- 严格 TypeScript（`strict: true`），禁止隐式 `any`。
-- 统一使用 `Prettier`（单引号、无分号、100 列宽）与 `ESLint`（Flat Config），提交前零错误、零警告。
-- 样式统一基于 Tailwind CSS v4 + CSS 变量主题令牌与 `shadcn-vue` 组件体系，不使用内联硬编码色值。
+- 严格 TypeScript（`strict: true`），禁止隐式/显式 `any`，禁止 `@ts-ignore` / `@ts-nocheck`。
+- 统一使用 `Prettier`（单引号、无分号、100 列宽）与 `ESLint`（Flat Config + `eslint-plugin-react-hooks`），提交前零错误、零警告。
+- 样式统一基于 Tailwind CSS v4 + CSS 变量主题令牌与 `src/components/ui/` 基础控件，不使用内联硬编码色值，严禁 `dangerouslySetInnerHTML` / `innerHTML`（不可豁免）。
+- 业务面板异步操作必须通过 `useScopedVersion`（文件版本）与执行版本号双守卫，防止切文件、同路径重开或重复执行时的过期结果覆盖与陈旧报告导出。
 
 ### Git Commit 规范
 
@@ -87,17 +98,13 @@ npm run check
 也可按模块拆分执行：
 
 ```bash
-# 前端：格式化 + ESLint + Vue/React 类型检查 + Vitest 单测 + 双入口 Vite 构建
+# 前端：红线/AST IPC 门禁 + 格式化 + ESLint + TypeScript 类型检查 + Vitest 单测 + Vite 构建
 npm run check:fe
-
-# 迁移期 React 独立预览（浏览器访问 react.html，产物输出至 dist-react，不影响默认 Vue 入口）
-npm run dev:react
-npm run build:react
 
 # Rust Core & CLI：fmt + clippy (-D warnings) + cargo test
 npm run check:rs
 
-# Tauri 原生壳：fmt + clippy (-D warnings)
+# Tauri 原生壳：fmt + clippy (-D warnings) + cargo test
 npm run check:tauri
 ```
 

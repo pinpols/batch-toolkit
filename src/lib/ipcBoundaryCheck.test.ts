@@ -39,19 +39,11 @@ describe('IPC boundary AST standards gate', () => {
     const mjsBypass = `
       export { invoke } from '@tauri-apps/api/core'
     `
-    const vueFile = `
-      <template><div /></template>
-      <script setup lang="ts">
-      import { listen } from '@tauri-apps/api/event'
-      void listen('evt', () => {})
-      </script>
-    `
     expect(checkIpcBoundaryAst('src/features/foo/Bad.tsx', directTsx).length).toBeGreaterThan(0)
     expect(checkIpcBoundaryAst('src/features/foo/Bad.tsx', otherSubpath).length).toBeGreaterThan(0)
     expect(checkIpcBoundaryAst('src/features/foo/Bad.tsx', dynamicTsx).length).toBeGreaterThan(0)
     expect(checkIpcBoundaryAst('src/features/foo/Bad.tsx', concatDynamic).length).toBeGreaterThan(0)
     expect(checkIpcBoundaryAst('src/features/foo/bypass.mjs', mjsBypass).length).toBeGreaterThan(0)
-    expect(checkIpcBoundaryAst('src/components/Bad.vue', vueFile).length).toBeGreaterThan(0)
   })
 
   it('rejects multi-line, alias, bind, Object.assign, IIFE, wrapper, dynamic invoke and class extends leaks in bridge files', () => {
@@ -145,14 +137,14 @@ describe('IPC boundary AST standards gate', () => {
     expect(checkIpcBoundaryAst('src/features/a/Bad.tsx', badIdent).length).toBeGreaterThan(0)
   })
 
-  it('forbids standards-allow from bypassing dangerouslySetInnerHTML or v-html security checks', () => {
+  it('forbids standards-allow from bypassing dangerouslySetInnerHTML or innerHTML security checks', () => {
     const tsxBypass = `export const Bad = () => <div dangerouslySetInnerHTML={{ __html: 'x' }} /> // standards-allow`
-    const vueBypass = `<template><div v-html="raw" /><!-- standards-allow --></template>`
+    const domBypass = `export const bad = (el: HTMLElement) => { el.innerHTML = 'x' } // standards-allow`
 
     expect(checkFrontendSourceLines('src/features/a/Bad.tsx', tsxBypass)).toEqual(
       expect.arrayContaining([expect.stringContaining('[fe:security]')]),
     )
-    expect(checkFrontendSourceLines('src/components/Bad.vue', vueBypass)).toEqual(
+    expect(checkFrontendSourceLines('src/features/a/bad.ts', domBypass)).toEqual(
       expect.arrayContaining([expect.stringContaining('[fe:security]')]),
     )
   })

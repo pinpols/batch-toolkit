@@ -1,4 +1,3 @@
-import { parse as parseVueSfc } from '@vue/compiler-sfc'
 import ts from 'typescript'
 
 export const IPC_BRIDGE_FILES = new Set([
@@ -342,25 +341,7 @@ function scriptKindForPath(relPath) {
 }
 
 function extractScripts(relPath, content) {
-  if (!relPath.endsWith('.vue')) {
-    return [{ code: content, lineOffset: 0, kind: scriptKindForPath(relPath) }]
-  }
-  const { descriptor } = parseVueSfc(content, { filename: relPath })
-  const blocks = []
-  for (const block of [descriptor.script, descriptor.scriptSetup]) {
-    if (!block?.content) continue
-    const lang = block.lang || 'js'
-    const kind =
-      lang === 'tsx'
-        ? ts.ScriptKind.TSX
-        : lang === 'ts'
-          ? ts.ScriptKind.TS
-          : lang === 'jsx'
-            ? ts.ScriptKind.JSX
-            : ts.ScriptKind.JS
-    blocks.push({ code: block.content, lineOffset: block.loc.start.line - 1, kind })
-  }
-  return blocks
+  return [{ code: content, lineOffset: 0, kind: scriptKindForPath(relPath) }]
 }
 
 function checkTauriGlobals(relPath, sourceFile, lineOffset, stringConsts, violations) {

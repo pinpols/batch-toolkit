@@ -49,12 +49,11 @@ export function checkFrontendSourceLines(relPath, content) {
   const hexColorRe = /#[0-9a-fA-F]{3,8}\b/
   const unsafeDomRe =
     /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write|dangerouslySetInnerHTML)\b/
-  const isVue = relPath.endsWith('.vue')
   const isTsx = relPath.endsWith('.tsx') || relPath.endsWith('.jsx')
 
   if (lines.length > 600) {
     fileViolations.push(
-      `[fe:size] ${relPath} 共 ${lines.length} 行，超过单文件 600 行上限，请拆分组件或 composable`,
+      `[fe:size] ${relPath} 共 ${lines.length} 行，超过单文件 600 行上限，请拆分组件或 Hook`,
     )
   }
 
@@ -62,7 +61,7 @@ export function checkFrontendSourceLines(relPath, content) {
     const lineNo = idx + 1
 
     // 安全红线不可使用 standards-allow 豁免
-    if (unsafeDomRe.test(line) || (isVue && /\bv-html\b/.test(line))) {
+    if (unsafeDomRe.test(line)) {
       fileViolations.push(
         `[fe:security] ${relPath}:${lineNo} 禁止使用不安全的原生 HTML 注入 API（不可豁免）`,
       )
@@ -112,15 +111,7 @@ export function checkFrontendSourceLines(relPath, content) {
 }
 
 function checkFrontendStandards() {
-  const files = walkFiles(path.join(ROOT, 'src'), [
-    '.vue',
-    '.ts',
-    '.tsx',
-    '.js',
-    '.jsx',
-    '.mjs',
-    '.mts',
-  ])
+  const files = walkFiles(path.join(ROOT, 'src'), ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.mts'])
 
   for (const file of files) {
     if (
