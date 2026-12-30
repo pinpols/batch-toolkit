@@ -592,18 +592,14 @@ impl PlatformClientState {
             .send()
             .map_err(|e| format!("拉取上传目标失败: {e}"))?;
         let mut targets = Vec::new();
-        if t_resp.status().is_success() {
-            if let Ok(body) = t_resp.json::<Value>() {
-                if let Ok(data) = unwrap_data(&body) {
-                    if let Some(arr) = data.as_array() {
-                        for item in arr {
-                            if let Ok(parsed) =
-                                serde_json::from_value::<PlatformUploadTarget>(item.clone())
-                            {
-                                targets.push(parsed);
-                            }
-                        }
-                    }
+        if t_resp.status().is_success()
+            && let Ok(body) = t_resp.json::<Value>()
+            && let Ok(data) = unwrap_data(&body)
+            && let Some(arr) = data.as_array()
+        {
+            for item in arr {
+                if let Ok(parsed) = serde_json::from_value::<PlatformUploadTarget>(item.clone()) {
+                    targets.push(parsed);
                 }
             }
         }
@@ -619,35 +615,34 @@ impl PlatformClientState {
             .send()
             .map_err(|e| format!("拉取文件通道失败: {e}"))?;
         let mut channels = Vec::new();
-        if c_resp.status().is_success() {
-            if let Ok(body) = c_resp.json::<Value>() {
-                if let Ok(data) = unwrap_data(&body) {
-                    let arr = data
-                        .get("records")
-                        .or_else(|| data.get("items"))
-                        .or_else(|| data.get("content"))
-                        .and_then(Value::as_array)
-                        .or_else(|| data.as_array());
-                    if let Some(list) = arr {
-                        for item in list {
-                            let code = item
-                                .get("channelCode")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default();
-                            if code.is_empty() {
-                                continue;
-                            }
-                            channels.push(PlatformChannelSummary {
-                                id: item.get("id").and_then(Value::as_i64).unwrap_or_default(),
-                                channel_code: code.to_string(),
-                                channel_name: item
-                                    .get("channelName")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or(code)
-                                    .to_string(),
-                            });
-                        }
+        if c_resp.status().is_success()
+            && let Ok(body) = c_resp.json::<Value>()
+            && let Ok(data) = unwrap_data(&body)
+        {
+            let arr = data
+                .get("records")
+                .or_else(|| data.get("items"))
+                .or_else(|| data.get("content"))
+                .and_then(Value::as_array)
+                .or_else(|| data.as_array());
+            if let Some(list) = arr {
+                for item in list {
+                    let code = item
+                        .get("channelCode")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if code.is_empty() {
+                        continue;
                     }
+                    channels.push(PlatformChannelSummary {
+                        id: item.get("id").and_then(Value::as_i64).unwrap_or_default(),
+                        channel_code: code.to_string(),
+                        channel_name: item
+                            .get("channelName")
+                            .and_then(Value::as_str)
+                            .unwrap_or(code)
+                            .to_string(),
+                    });
                 }
             }
         }
@@ -769,15 +764,16 @@ fn normalize_base_url(raw: &str) -> Result<String, String> {
 }
 
 fn unwrap_data(json: &Value) -> Result<&Value, String> {
-    if let Some(code) = json.get("code").and_then(Value::as_str) {
-        if code != "0" && !code.eq_ignore_ascii_case("OK") && !code.eq_ignore_ascii_case("SUCCESS")
-        {
-            let msg = json
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("平台返回业务错误");
-            return Err(format!("{msg} ({code})"));
-        }
+    if let Some(code) = json.get("code").and_then(Value::as_str)
+        && code != "0"
+        && !code.eq_ignore_ascii_case("OK")
+        && !code.eq_ignore_ascii_case("SUCCESS")
+    {
+        let msg = json
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("平台返回业务错误");
+        return Err(format!("{msg} ({code})"));
     }
     Ok(json.get("data").unwrap_or(json))
 }
@@ -810,21 +806,16 @@ fn build_login_payload(
         .get(&pub_key_url)
         .timeout(Duration::from_secs(5))
         .send()
+        && resp.status().is_success()
+        && let Ok(body) = resp.json::<Value>()
+        && let Ok(data) = unwrap_data(&body)
+        && let Some(pem) = data
+            .get("publicKeyPem")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     {
-        if resp.status().is_success() {
-            if let Ok(body) = resp.json::<Value>() {
-                if let Ok(data) = unwrap_data(&body) {
-                    if let Some(pem) = data
-                        .get("publicKeyPem")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        return login_crypto::encrypt_login_payload(pem, username, password);
-                    }
-                }
-            }
-        }
+        return login_crypto::encrypt_login_payload(pem, username, password);
     }
     Ok(serde_json::json!({
         "username": username,
@@ -926,12 +917,11 @@ fn format_login_error(status_code: u16, body: &str, base_url: &str) -> String {
 }
 
 fn extract_api_error(body: &str, fallback: &str) -> String {
-    if let Ok(json) = serde_json::from_str::<Value>(body) {
-        if let Some(msg) = json.get("message").and_then(Value::as_str) {
-            if !msg.trim().is_empty() {
-                return msg.to_string();
-            }
-        }
+    if let Ok(json) = serde_json::from_str::<Value>(body)
+        && let Some(msg) = json.get("message").and_then(Value::as_str)
+        && !msg.trim().is_empty()
+    {
+        return msg.to_string();
     }
     fallback.to_string()
 }

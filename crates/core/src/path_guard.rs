@@ -241,18 +241,16 @@ fn canonicalize_deepest_ancestor(path: &Path) -> PathBuf {
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
 
     loop {
-        if let Ok(meta) = fs::symlink_metadata(&cur) {
-            if meta.file_type().is_dir()
+        if let Ok(meta) = fs::symlink_metadata(&cur)
+            && (meta.file_type().is_dir()
                 || meta.file_type().is_file()
-                || meta.file_type().is_symlink()
-            {
-                if let Ok(mut canon) = fs::canonicalize(&cur) {
-                    for seg in tail.into_iter().rev() {
-                        canon.push(seg);
-                    }
-                    return lexical_normalize_path(&canon);
-                }
+                || meta.file_type().is_symlink())
+            && let Ok(mut canon) = fs::canonicalize(&cur)
+        {
+            for seg in tail.into_iter().rev() {
+                canon.push(seg);
             }
+            return lexical_normalize_path(&canon);
         }
         let Some(name) = cur.file_name().map(ToOwned::to_owned) else {
             break;
@@ -298,13 +296,13 @@ fn reject_special_output_path(path: &Path) -> Result<(), InspectError> {
     }
     if ft.is_symlink() {
         // 若符号链接目标为目录或特殊文件，也立即拒绝
-        if let Ok(target_meta) = fs::metadata(path) {
-            if !target_meta.is_file() {
-                return Err(InspectError::InvalidOption(format!(
-                    "输出路径 {} 指向目录或特殊文件，拒绝覆盖",
-                    path.display()
-                )));
-            }
+        if let Ok(target_meta) = fs::metadata(path)
+            && !target_meta.is_file()
+        {
+            return Err(InspectError::InvalidOption(format!(
+                "输出路径 {} 指向目录或特殊文件，拒绝覆盖",
+                path.display()
+            )));
         }
         return Ok(());
     }
@@ -318,17 +316,17 @@ fn reject_special_output_path(path: &Path) -> Result<(), InspectError> {
 }
 
 fn resolve_identity(path: &Path) -> PathIdentity {
-    if let Ok(meta) = fs::metadata(path) {
-        if meta.is_file() {
-            #[cfg(unix)]
-            {
-                return PathIdentity::UnixInode(meta.dev(), meta.ino());
-            }
-            #[cfg(not(unix))]
-            {
-                if let Ok(handle) = Handle::from_path(path) {
-                    return PathIdentity::WindowsHandle(handle);
-                }
+    if let Ok(meta) = fs::metadata(path)
+        && meta.is_file()
+    {
+        #[cfg(unix)]
+        {
+            return PathIdentity::UnixInode(meta.dev(), meta.ino());
+        }
+        #[cfg(not(unix))]
+        {
+            if let Ok(handle) = Handle::from_path(path) {
+                return PathIdentity::WindowsHandle(handle);
             }
         }
     }
@@ -356,10 +354,10 @@ fn resolve_logical_path(path: &Path) -> PathBuf {
             .map(|cwd| cwd.join(path))
             .unwrap_or_else(|_| path.to_path_buf())
     };
-    if let (Some(parent), Some(name)) = (abs.parent(), abs.file_name()) {
-        if let Ok(canon_parent) = fs::canonicalize(parent) {
-            return canon_parent.join(name);
-        }
+    if let (Some(parent), Some(name)) = (abs.parent(), abs.file_name())
+        && let Ok(canon_parent) = fs::canonicalize(parent)
+    {
+        return canon_parent.join(name);
     }
     abs
 }

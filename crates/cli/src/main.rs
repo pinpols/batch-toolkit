@@ -7,6 +7,15 @@ use std::process::ExitCode;
 use args::{Cli, Commands, McpAction, McpDataLevelArg, McpHostArg, McpScopeArg};
 
 use batch_toolkit_core::{
+    BatchRenameOptions, BinFixedConvertOptions, BinFixedDirection, ByteWidthEncoding,
+    ChkGenerateOptions, ColumnMaskRule, ColumnSchemaRule, ColumnSplitOptions, CsvToJsonOptions,
+    DataAccessLevel, DelimitedAlignOptions, FileInspectOptions, FileSearchOptions,
+    FixedConvertDirection, FixedConvertOptions, FixedFieldSpec, FixedWidthOptions,
+    GzipInspectOptions, JsonToCsvOptions, LogAnalyzeOptions, LogTimeSliceOptions,
+    LogTraceExtractOptions, MaskOptions, MaskStrategy, McpConfigScope, McpHost, McpSetupRequest,
+    MergeOptions, MockFormat, MockGenerateOptions, NormalizeOptions, OttokRecipe,
+    OttokSchemaContract, OverflowPolicy, ProfileOptions, ReconcileOptions, RenameCaseMode,
+    RulesValidateOptions, SourceEncoding, SplitOptions, TargetLineEnding, TranscodeOptions,
     align_delimited_file_with_progress, analyze_log_with_progress, apply_mcp_setup,
     check_or_align_fixed_width_with_progress, clean_file_with_progress,
     compress_gzip_with_progress, convert_bin_fixed_with_progress,
@@ -22,16 +31,7 @@ use batch_toolkit_core::{
     search_file_with_progress, slice_log_by_time_with_progress, sniff_file,
     split_by_column_with_progress, split_file_with_progress, transcode_file_with_progress,
     uninstall_mcp_setup, validate_rules_with_progress, validate_with_schema_with_progress,
-    verify_chk_file, verify_directory_chk, BatchRenameOptions, BinFixedConvertOptions,
-    BinFixedDirection, ByteWidthEncoding, ChkGenerateOptions, ColumnMaskRule, ColumnSchemaRule,
-    ColumnSplitOptions, CsvToJsonOptions, DataAccessLevel, DelimitedAlignOptions,
-    FileInspectOptions, FileSearchOptions, FixedConvertDirection, FixedConvertOptions,
-    FixedFieldSpec, FixedWidthOptions, GzipInspectOptions, JsonToCsvOptions, LogAnalyzeOptions,
-    LogTimeSliceOptions, LogTraceExtractOptions, MaskOptions, MaskStrategy, McpConfigScope,
-    McpHost, McpSetupRequest, MergeOptions, MockFormat, MockGenerateOptions, NormalizeOptions,
-    OttokRecipe, OttokSchemaContract, OverflowPolicy, ProfileOptions, ReconcileOptions,
-    RenameCaseMode, RulesValidateOptions, SourceEncoding, SplitOptions, TargetLineEnding,
-    TranscodeOptions,
+    verify_chk_file, verify_directory_chk,
 };
 use clap::Parser;
 use serde::Serialize;
@@ -40,11 +40,11 @@ fn print_json<T: Serialize>(value: &T) -> ExitCode {
     use std::io::Write;
     match serde_json::to_string_pretty(value) {
         Ok(text) => {
-            if let Err(err) = writeln!(std::io::stdout(), "{text}") {
-                if err.kind() != std::io::ErrorKind::BrokenPipe {
-                    eprintln!("error: 写出标准输出失败: {err}");
-                    return ExitCode::from(2);
-                }
+            if let Err(err) = writeln!(std::io::stdout(), "{text}")
+                && err.kind() != std::io::ErrorKind::BrokenPipe
+            {
+                eprintln!("error: 写出标准输出失败: {err}");
+                return ExitCode::from(2);
             }
             ExitCode::SUCCESS
         }
@@ -1007,7 +1007,9 @@ fn run_mcp_action(action: McpAction) -> ExitCode {
                                     "提示: 以上仅为预览，传入 --apply 将自动备份并合并写入配置。"
                                 );
                             } else {
-                                println!("提示: 该宿主不自动写盘，请直接复制上方 JSON 片段粘贴到目标客户端。");
+                                println!(
+                                    "提示: 该宿主不自动写盘，请直接复制上方 JSON 片段粘贴到目标客户端。"
+                                );
                             }
                             ExitCode::SUCCESS
                         }

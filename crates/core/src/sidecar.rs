@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::atomic::{AtomicOutputFile, StagedFile};
-use crate::inspect::{inspect_file_with_progress, FileInspectOptions, InspectError};
+use crate::inspect::{FileInspectOptions, InspectError, inspect_file_with_progress};
 use crate::path_guard::ensure_distinct_io_paths;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 
 /// `batch-platform` 入站 sidecar manifest 协议版本。
 pub const SCHEMA_VERSION_INBOUND: &str = "file-sidecar-manifest-v1";
@@ -457,14 +457,14 @@ where
             expected.size_bytes, actual.size_bytes
         ));
     }
-    if let Some(expected_records) = expected.record_count {
-        if Some(expected_records) != actual.record_count {
-            mismatches.push(format!(
-                "recordCount 不一致: expected={}, actual={}",
-                expected_records,
-                actual.record_count.unwrap_or(0)
-            ));
-        }
+    if let Some(expected_records) = expected.record_count
+        && Some(expected_records) != actual.record_count
+    {
+        mismatches.push(format!(
+            "recordCount 不一致: expected={}, actual={}",
+            expected_records,
+            actual.record_count.unwrap_or(0)
+        ));
     }
 
     Ok(ChkVerifyResult {
@@ -528,24 +528,28 @@ pub fn verify_directory_chk_with_progress(
             let files_ref = &data_files;
             let next_ref = &next_idx;
             let aborted_ref = &aborted;
-            scope.spawn(move || loop {
-                if aborted_ref.load(std::sync::atomic::Ordering::Relaxed) || is_cancelled(cancel) {
-                    aborted_ref.store(true, std::sync::atomic::Ordering::Relaxed);
-                    let _ = tx_worker.send(Err(SidecarError::Inspect(InspectError::Cancelled)));
-                    break;
-                }
-                let idx = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(data_path) = files_ref.get(idx) else {
-                    break;
-                };
-                match verify_single_dir_chk(data_path, cancel) {
-                    Ok(item) => {
-                        let _ = tx_worker.send(Ok((idx, item)));
-                    }
-                    Err(err) => {
+            scope.spawn(move || {
+                loop {
+                    if aborted_ref.load(std::sync::atomic::Ordering::Relaxed)
+                        || is_cancelled(cancel)
+                    {
                         aborted_ref.store(true, std::sync::atomic::Ordering::Relaxed);
-                        let _ = tx_worker.send(Err(err));
+                        let _ = tx_worker.send(Err(SidecarError::Inspect(InspectError::Cancelled)));
                         break;
+                    }
+                    let idx = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(data_path) = files_ref.get(idx) else {
+                        break;
+                    };
+                    match verify_single_dir_chk(data_path, cancel) {
+                        Ok(item) => {
+                            let _ = tx_worker.send(Ok((idx, item)));
+                        }
+                        Err(err) => {
+                            aborted_ref.store(true, std::sync::atomic::Ordering::Relaxed);
+                            let _ = tx_worker.send(Err(err));
+                            break;
+                        }
                     }
                 }
             });

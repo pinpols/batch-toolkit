@@ -4,15 +4,15 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{transcode_file_with_progress, SourceEncoding, TranscodeOptions};
+use crate::encoding::{SourceEncoding, TranscodeOptions, transcode_file_with_progress};
 use crate::gzip::compress_gzip_with_progress;
 use crate::inspect::{FileInspectOptions, InspectError};
-use crate::mask::{mask_file_with_progress, ColumnMaskRule, MaskOptions};
-use crate::progress::{is_cancelled, TaskProgress};
-use crate::sidecar::{generate_chk_file_with_progress, ChkGenerateOptions};
+use crate::mask::{ColumnMaskRule, MaskOptions, mask_file_with_progress};
+use crate::progress::{TaskProgress, is_cancelled};
+use crate::sidecar::{ChkGenerateOptions, generate_chk_file_with_progress};
 use crate::transform::{
-    clean_file_with_progress, normalize_file_with_progress, split_file_with_progress,
-    NormalizeOptions, SplitOptions, TargetLineEnding,
+    NormalizeOptions, SplitOptions, TargetLineEnding, clean_file_with_progress,
+    normalize_file_with_progress, split_file_with_progress,
 };
 
 pub const OTTOK_RECIPE_VERSION: &str = "ottok-recipe-v1";

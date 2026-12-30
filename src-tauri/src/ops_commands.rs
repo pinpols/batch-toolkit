@@ -4,23 +4,24 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use batch_toolkit_core::{
+    BatchRenameExecuteReport, BatchRenameOptions, BatchRenamePreviewReport, BinFixedConvertOptions,
+    BinFixedConvertReport, ColumnSplitOptions, ColumnSplitReport, CsvToJsonOptions,
+    CsvToJsonReport, DEFAULT_DOCTOR_TIMEOUT_MS, DataAccessLevel, DelimitedAlignOptions,
+    DelimitedAlignReport, FixedConvertOptions, FixedConvertReport, FixedWidthOptions,
+    FixedWidthReport, HexDumpReport, JsonToCsvOptions, JsonToCsvReport, LogAnalyzeOptions,
+    LogAnalyzeReport, LogTimeSliceOptions, LogTimeSliceReport, LogTraceExtractOptions,
+    LogTraceExtractReport, McpApplyResult, McpConfigScope, McpDoctorReport, McpHost, McpHostStatus,
+    McpSetupPreview, McpSetupRequest, RenameJournalEntry, TaskProgress,
     align_delimited_file_with_progress, analyze_log_with_progress, apply_mcp_setup,
     check_or_align_fixed_width_with_progress, convert_bin_fixed_with_progress,
     convert_fixed_delimited_with_progress, csv_to_json_with_progress, execute_batch_rename,
     extract_log_trace_with_progress, inspect_mcp_host_statuses, json_to_csv_with_progress,
     preview_batch_rename, preview_hex_dump, preview_mcp_setup, resolve_user_home_dir,
     run_mcp_doctor, slice_log_by_time_with_progress, split_by_column_with_progress,
-    undo_batch_rename, uninstall_mcp_setup, BatchRenameExecuteReport, BatchRenameOptions,
-    BatchRenamePreviewReport, BinFixedConvertOptions, BinFixedConvertReport, ColumnSplitOptions,
-    ColumnSplitReport, CsvToJsonOptions, CsvToJsonReport, DataAccessLevel, DelimitedAlignOptions,
-    DelimitedAlignReport, FixedConvertOptions, FixedConvertReport, FixedWidthOptions,
-    FixedWidthReport, HexDumpReport, JsonToCsvOptions, JsonToCsvReport, LogAnalyzeOptions,
-    LogAnalyzeReport, LogTimeSliceOptions, LogTimeSliceReport, LogTraceExtractOptions,
-    LogTraceExtractReport, McpApplyResult, McpConfigScope, McpDoctorReport, McpHost, McpHostStatus,
-    McpSetupPreview, McpSetupRequest, RenameJournalEntry, TaskProgress, DEFAULT_DOCTOR_TIMEOUT_MS,
+    undo_batch_rename, uninstall_mcp_setup,
 };
-use tauri::ipc::Channel;
 use tauri::State;
+use tauri::ipc::Channel;
 
 use crate::cli_installer::resolve_mcp_binary;
 use crate::history::LocalHistoryStore;

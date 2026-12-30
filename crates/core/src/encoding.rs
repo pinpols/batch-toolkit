@@ -3,15 +3,15 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use encoding_rs::{Encoding, GB18030, GBK, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1252};
+use encoding_rs::{Encoding, GB18030, GBK, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::atomic::{AtomicOutputFile, OutputTransaction};
 use crate::inspect::InspectError;
 use crate::path_guard::ensure_distinct_io_paths;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
-use crate::sidecar::{stage_chk_for_staged_file, ChkGenerateOptions};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
+use crate::sidecar::{ChkGenerateOptions, stage_chk_for_staged_file};
 use crate::transform::TargetLineEnding;
 
 const IO_BUF_SIZE: usize = 64 * 1024;

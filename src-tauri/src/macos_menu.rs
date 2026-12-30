@@ -1,9 +1,9 @@
 //! macOS 原生系统顶部菜单栏（仅在 macOS 编译挂载，Windows/Linux 保持无菜单栏极简标题栏）。
 
 #[cfg(target_os = "macos")]
-use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
-#[cfg(target_os = "macos")]
 use tauri::Emitter;
+#[cfg(target_os = "macos")]
+use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 
 #[cfg(target_os = "macos")]
 pub fn install_macos_menu(app: &tauri::App) -> tauri::Result<()> {

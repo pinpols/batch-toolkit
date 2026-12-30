@@ -12,12 +12,12 @@ mod suite {
     use serde_json::Value;
     use tempfile::tempdir;
 
+    use crate::tool_registry::DataAccessLevel;
     #[cfg(unix)]
     use crate::tool_registry::mcp_analysis_tools;
-    use crate::tool_registry::DataAccessLevel;
 
     use super::super::backup::verify_config_unchanged_before_commit;
-    use super::super::doctor::{spawn_bounded_stderr_reader, MAX_DOCTOR_STDERR_BYTES};
+    use super::super::doctor::{MAX_DOCTOR_STDERR_BYTES, spawn_bounded_stderr_reader};
     use super::super::*;
 
     fn sample_request(host: McpHost, scope: McpConfigScope, allow_dir: &Path) -> McpSetupRequest {
@@ -77,9 +77,10 @@ mod suite {
         let args = updated["mcpServers"]["ottok"]["args"].as_array().unwrap();
         assert_eq!(args[0], "mcp");
         assert_eq!(args[1], "--allow-dir");
-        assert!(args
-            .iter()
-            .all(|v| v.as_str() != Some("--unrestricted-paths")));
+        assert!(
+            args.iter()
+                .all(|v| v.as_str() != Some("--unrestricted-paths"))
+        );
 
         let status = inspect_mcp_host_status(
             McpHost::ClaudeCode,
@@ -298,10 +299,12 @@ mod suite {
             None,
         );
         assert!(!status.configured);
-        assert!(status
-            .parse_error
-            .as_deref()
-            .is_some_and(|e| e.contains("符号链接")));
+        assert!(
+            status
+                .parse_error
+                .as_deref()
+                .is_some_and(|e| e.contains("符号链接"))
+        );
 
         // 确认外部目录零写入
         assert!(!outside.path().join("config.toml").exists());
@@ -744,8 +747,8 @@ mod suite {
 
         let ok_script = home.path().join("fake-ottok-ok.sh");
         let script_body = format!(
-        "#!/bin/sh\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *\"initialize\"*)\n      echo '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":\"2024-11-05\"}}}}'\n      ;;\n    *\"tools/list\"*)\n      echo '{{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{{\"tools\":{tools_json}}}}}'\n      ;;\n  esac\ndone\n"
-    );
+            "#!/bin/sh\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *\"initialize\"*)\n      echo '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":\"2024-11-05\"}}}}'\n      ;;\n    *\"tools/list\"*)\n      echo '{{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{{\"tools\":{tools_json}}}}}'\n      ;;\n  esac\ndone\n"
+        );
         fs::write(&ok_script, script_body).unwrap();
         let mut perms = fs::metadata(&ok_script).unwrap().permissions();
         perms.set_mode(0o755);
@@ -781,10 +784,12 @@ mod suite {
         );
         assert!(!timeout_report.ok);
         assert!(started.elapsed() < Duration::from_secs(3));
-        assert!(timeout_report
-            .checks
-            .iter()
-            .any(|c| c.id == "mcp-initialize" && !c.ok && c.detail.contains("超时")));
+        assert!(
+            timeout_report
+                .checks
+                .iter()
+                .any(|c| c.id == "mcp-initialize" && !c.ok && c.detail.contains("超时"))
+        );
     }
 
     #[test]
@@ -813,10 +818,12 @@ mod suite {
             None,
         );
         assert!(!status.configured);
-        assert!(status
-            .parse_error
-            .as_deref()
-            .is_some_and(|e| e.contains("内联表")));
+        assert!(
+            status
+                .parse_error
+                .as_deref()
+                .is_some_and(|e| e.contains("内联表"))
+        );
     }
 
     #[test]
@@ -992,10 +999,12 @@ mod suite {
             None,
         );
         assert!(!status1.configured);
-        assert!(status1
-            .parse_error
-            .as_deref()
-            .is_some_and(|e| e.contains("重复")));
+        assert!(
+            status1
+                .parse_error
+                .as_deref()
+                .is_some_and(|e| e.contains("重复"))
+        );
 
         let apply_err1 =
             apply_mcp_setup(&req, Path::new("/usr/local/bin/ottok"), home.path()).unwrap_err();
@@ -1024,10 +1033,12 @@ mod suite {
             None,
         );
         assert!(!status2.configured);
-        assert!(status2
-            .parse_error
-            .as_deref()
-            .is_some_and(|e| e.contains("重复")));
+        assert!(
+            status2
+                .parse_error
+                .as_deref()
+                .is_some_and(|e| e.contains("重复"))
+        );
 
         let apply_err2 =
             apply_mcp_setup(&req, Path::new("/usr/local/bin/ottok"), home.path()).unwrap_err();
@@ -1174,14 +1185,16 @@ mod suite {
         assert!(
             apply_mcp_setup(&toml_req, Path::new("/usr/local/bin/ottok"), home.path()).is_err()
         );
-        assert!(uninstall_mcp_setup(
-            McpHost::Codex,
-            McpConfigScope::User,
-            None,
-            None,
-            home.path()
-        )
-        .is_err());
+        assert!(
+            uninstall_mcp_setup(
+                McpHost::Codex,
+                McpConfigScope::User,
+                None,
+                None,
+                home.path()
+            )
+            .is_err()
+        );
         assert_eq!(fs::read_to_string(&codex_cfg).unwrap(), dup_toml);
         let toml_baks: Vec<_> = fs::read_dir(&codex_dir)
             .unwrap()
@@ -1293,14 +1306,16 @@ mod suite {
                 preview.warnings
             );
             assert!(apply_mcp_setup(&req, Path::new("/usr/local/bin/ottok"), home.path()).is_err());
-            assert!(uninstall_mcp_setup(
-                McpHost::Codex,
-                McpConfigScope::User,
-                None,
-                None,
-                home.path()
-            )
-            .is_err());
+            assert!(
+                uninstall_mcp_setup(
+                    McpHost::Codex,
+                    McpConfigScope::User,
+                    None,
+                    None,
+                    home.path()
+                )
+                .is_err()
+            );
             assert_eq!(fs::read_to_string(&codex_cfg).unwrap(), bad_toml);
         }
         let toml_baks: Vec<_> = fs::read_dir(&codex_dir)
@@ -1323,14 +1338,16 @@ mod suite {
                 preview_mcp_setup(&req, Path::new("/usr/local/bin/ottok"), home.path()).unwrap();
             assert!(preview.warnings.iter().any(|w| w.contains("解析问题")));
             assert!(apply_mcp_setup(&req, Path::new("/usr/local/bin/ottok"), home.path()).is_err());
-            assert!(uninstall_mcp_setup(
-                McpHost::ClaudeCode,
-                McpConfigScope::User,
-                None,
-                None,
-                home.path()
-            )
-            .is_err());
+            assert!(
+                uninstall_mcp_setup(
+                    McpHost::ClaudeCode,
+                    McpConfigScope::User,
+                    None,
+                    None,
+                    home.path()
+                )
+                .is_err()
+            );
             assert_eq!(fs::read_to_string(&claude_cfg).unwrap(), bad_json);
         }
         let json_baks: Vec<_> = fs::read_dir(home.path())

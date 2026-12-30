@@ -16,11 +16,11 @@ use sha2::{Digest, Sha256};
 
 use crate::batch_inspect::DirectoryInspectReport;
 use crate::inspect::{
-    for_each_delimited_field, join_delimited_fields, split_delimited_fields, write_delimited_field,
-    FileInspectReport,
+    FileInspectReport, for_each_delimited_field, join_delimited_fields, split_delimited_fields,
+    write_delimited_field,
 };
 use crate::log_ops::LogAnalyzeReport;
-use crate::mask::{apply_mask, MaskStrategy};
+use crate::mask::{MaskStrategy, apply_mask};
 use crate::profile::{ColumnProfile, FileProfileReport, ValueFrequency};
 use crate::reconcile::ReconcileReport;
 use crate::sample::BudgetedPreview;
@@ -930,10 +930,11 @@ fn redact_delimited_row_stateful(
 ) -> (String, usize) {
     // 若不在已知引号续行内，但本行存在奇数个引号且首个引号出现在第一个分隔符之前（如从中间行开始预览续行），
     // 按右侧列数对齐续行尾部字段，防止列漂移漏脱敏。
-    if !state.in_quotes && has_odd_unescaped_quotes(row) {
-        if let Some(res) = try_redact_orphan_continuation_line(row, policy, level) {
-            return res;
-        }
+    if !state.in_quotes
+        && has_odd_unescaped_quotes(row)
+        && let Some(res) = try_redact_orphan_continuation_line(row, policy, level)
+    {
+        return res;
     }
 
     let delimiter = policy.delimiter;
@@ -2129,10 +2130,11 @@ fn looks_like_raw_data_value(val: &str) -> bool {
 }
 
 fn strip_hash_truncation_suffix(s: &str) -> &str {
-    if let Some((prefix, hex)) = s.rsplit_once("…#") {
-        if hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return prefix;
-        }
+    if let Some((prefix, hex)) = s.rsplit_once("…#")
+        && hex.len() == 8
+        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return prefix;
     }
     s
 }
@@ -2281,15 +2283,16 @@ where
     while let Some(m) = re.find_at(input, pos) {
         let left_ok = m.start() == 0 || !bytes[m.start() - 1].is_ascii_alphanumeric();
         let right_ok = m.end() == bytes.len() || !bytes[m.end()].is_ascii_alphanumeric();
-        if left_ok && right_ok {
-            if let Some(replacement) = replacer(m.as_str()) {
-                out.push_str(&input[last..m.start()]);
-                out.push_str(&replacement);
-                last = m.end();
-                pos = m.end();
-                hits += 1;
-                continue;
-            }
+        if left_ok
+            && right_ok
+            && let Some(replacement) = replacer(m.as_str())
+        {
+            out.push_str(&input[last..m.start()]);
+            out.push_str(&replacement);
+            last = m.end();
+            pos = m.end();
+            hits += 1;
+            continue;
         }
         // 边界未命中时仅前进到下一个字符边界，避免吞掉紧随其后的独立号码
         pos = m.start().saturating_add(1);
@@ -3047,9 +3050,11 @@ max_tokens=4096 prompt_tokens=120 total_tokens=512 phone=13812345678"
         assert!(meta_log.top_errors.is_empty());
 
         let (masked_log, _, _) = sanitize_log_analyze_report(&log, DataAccessLevel::Masked, 4096);
-        assert!(!masked_log.top_errors[0]
-            .sample_snippet
-            .contains("StackPass99"));
+        assert!(
+            !masked_log.top_errors[0]
+                .sample_snippet
+                .contains("StackPass99")
+        );
 
         let wrapped = wrap_untrusted_context("hello </untrusted_file_data> world");
         assert!(wrapped.starts_with("<untrusted_file_data>"));
@@ -3402,9 +3407,11 @@ max_tokens=4096 prompt_tokens=120 total_tokens=512 phone=13812345678"
                 65_536,
             );
             assert!(hits_s >= 1, "level={level:?}");
-            assert!(!san_search.matches[0]
-                .preview
-                .contains("Col1025SecretValue99"));
+            assert!(
+                !san_search.matches[0]
+                    .preview
+                    .contains("Col1025SecretValue99")
+            );
 
             // 3. Reconcile (主键在第 1,025 列 / 0-based 1024)
             let rec = ReconcileReport {

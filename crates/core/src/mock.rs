@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::atomic::{AtomicOutputFile, OutputTransaction};
 
 use crate::inspect::InspectError;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
-use crate::sidecar::{stage_chk_for_staged_file, ChkGenerateOptions, SidecarError};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
+use crate::sidecar::{ChkGenerateOptions, SidecarError, stage_chk_for_staged_file};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -195,7 +195,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inspect::{inspect_file, FileInspectOptions};
+    use crate::inspect::{FileInspectOptions, inspect_file};
     use crate::sidecar::verify_chk_file;
     use tempfile::tempdir;
 

@@ -40,10 +40,10 @@ impl AtomicOutputFile {
         unix_mode: Option<u32>,
     ) -> io::Result<Self> {
         ensure_target_is_replaceable_file_io(target_path)?;
-        if let Some(parent) = target_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = target_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
         let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let file_name = target_path
@@ -241,16 +241,15 @@ impl OutputTransaction {
         // 阶段 B：全部暂存文件落位至最终路径；任一失败则撤回已落位文件并还原所有备份
         let mut committed_targets: Vec<PathBuf> = Vec::with_capacity(staged.len());
         for item in &mut staged {
-            if let Some(parent) = item.target_path.parent() {
-                if !parent.as_os_str().is_empty() {
-                    if let Err(source) = fs::create_dir_all(parent) {
-                        rollback_commit(&committed_targets, backups);
-                        return Err(InspectError::Io {
-                            path: parent.display().to_string(),
-                            source,
-                        });
-                    }
-                }
+            if let Some(parent) = item.target_path.parent()
+                && !parent.as_os_str().is_empty()
+                && let Err(source) = fs::create_dir_all(parent)
+            {
+                rollback_commit(&committed_targets, backups);
+                return Err(InspectError::Io {
+                    path: parent.display().to_string(),
+                    source,
+                });
             }
             if let Err(source) = fs::rename(&item.tmp_path, &item.target_path) {
                 rollback_commit(&committed_targets, backups);
@@ -266,10 +265,10 @@ impl OutputTransaction {
         // 阶段 C：全部落位成功，安全清理旧备份；若备份清理失败则显式上报可恢复路径
         let mut leftover_backups: Vec<String> = Vec::new();
         for (_, bak_path) in backups {
-            if let Err(err) = fs::remove_file(&bak_path) {
-                if err.kind() != io::ErrorKind::NotFound {
-                    leftover_backups.push(format!("{} ({err})", bak_path.display()));
-                }
+            if let Err(err) = fs::remove_file(&bak_path)
+                && err.kind() != io::ErrorKind::NotFound
+            {
+                leftover_backups.push(format!("{} ({err})", bak_path.display()));
             }
         }
         if !leftover_backups.is_empty() {
@@ -285,10 +284,10 @@ impl OutputTransaction {
 /// 以显式权限打开或创建跨进程互斥锁文件（拒绝符号链接/目录/特殊文件）。
 pub fn open_lock_file_with_mode(lock_path: &Path, unix_mode: Option<u32>) -> io::Result<File> {
     ensure_target_is_replaceable_file_io(lock_path)?;
-    if let Some(parent) = lock_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = lock_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
     let mut opts = OpenOptions::new();
     opts.read(true).write(true).create(true);
@@ -307,10 +306,10 @@ pub fn write_new_file_exclusive_with_mode(
     bytes: &[u8],
     unix_mode: Option<u32>,
 ) -> io::Result<()> {
-    if let Some(parent) = target_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = target_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
@@ -347,13 +346,13 @@ pub fn ensure_target_is_replaceable_file(target_path: &Path) -> Result<(), Inspe
             }
             if ft.is_symlink() {
                 // 禁止覆盖指向目录或非普通文件的符号链接
-                if let Ok(resolved) = fs::metadata(target_path) {
-                    if resolved.is_dir() || !resolved.file_type().is_file() {
-                        return Err(InspectError::InvalidOption(format!(
-                            "输出目标路径为指向目录或特殊文件的符号链接，拒绝覆盖：{}",
-                            target_path.display()
-                        )));
-                    }
+                if let Ok(resolved) = fs::metadata(target_path)
+                    && (resolved.is_dir() || !resolved.file_type().is_file())
+                {
+                    return Err(InspectError::InvalidOption(format!(
+                        "输出目标路径为指向目录或特殊文件的符号链接，拒绝覆盖：{}",
+                        target_path.display()
+                    )));
                 }
                 return Err(InspectError::InvalidOption(format!(
                     "输出目标路径为符号链接，拒绝直接覆盖：{}",

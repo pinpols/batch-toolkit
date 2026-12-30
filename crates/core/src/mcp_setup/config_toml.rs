@@ -631,15 +631,15 @@ fn split_toml_sections(content: &str) -> Result<Vec<TomlSection>, InspectError> 
         if was_top_level {
             let mut probe_state = state;
             let code = strip_toml_comment_and_advance(raw_line, &mut probe_state);
-            if probe_state == TomlMultilineState::None {
-                if let Some((segs, is_array)) = parse_toml_table_header(&code)? {
-                    sections.push(TomlSection {
-                        header_path: Some(segs),
-                        is_array_table: is_array,
-                        lines: vec![raw_line.to_string()],
-                    });
-                    continue;
-                }
+            if probe_state == TomlMultilineState::None
+                && let Some((segs, is_array)) = parse_toml_table_header(&code)?
+            {
+                sections.push(TomlSection {
+                    header_path: Some(segs),
+                    is_array_table: is_array,
+                    lines: vec![raw_line.to_string()],
+                });
+                continue;
             }
         }
         let _ = scan_toml_line(raw_line, &mut state, Some(&mut bracket_depth));

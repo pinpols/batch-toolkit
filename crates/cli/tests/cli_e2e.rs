@@ -216,9 +216,11 @@ fn end_to_end_v03_align_log_and_rename_cli() {
         .output()
         .unwrap();
     assert!(out.status.success());
-    assert!(std::fs::read_to_string(&trace_out)
-        .unwrap()
-        .contains("App.java:10"));
+    assert!(
+        std::fs::read_to_string(&trace_out)
+            .unwrap()
+            .contains("App.java:10")
+    );
 
     // 3. Batch rename dry-run + apply
     let rename_dir = dir.path().join("ren");

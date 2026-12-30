@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use serde::{Deserialize, Serialize};
 
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
-use crate::inspect::{for_each_delimited_field, InspectError};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
+use crate::inspect::{InspectError, for_each_delimited_field};
 use crate::path_guard::ensure_distinct_io_paths;
 use crate::progress::{ProgressEmitter, TaskProgress};
 use crate::rules::parse_decimal_scaled;

@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::inspect::{inspect_file_with_progress, FileInspectOptions, InspectError};
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::inspect::{FileInspectOptions, InspectError, inspect_file_with_progress};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 use crate::sniff::sniff_file;
 
 /// 目录批量并发巡检的最大工作线程数上限（兼顾多核吞吐与磁盘 I/O 队列稳定性）。
@@ -138,24 +138,26 @@ where
             let files_ref = &files;
             let next_ref = &next_idx;
             let aborted_ref = &aborted;
-            scope.spawn(move || loop {
-                if aborted_ref.load(Ordering::Relaxed) || is_cancelled(cancel) {
-                    aborted_ref.store(true, Ordering::Relaxed);
-                    let _ = tx_worker.send(WorkerEvent::Err(InspectError::Cancelled));
-                    break;
-                }
-                let idx = next_ref.fetch_add(1, Ordering::Relaxed);
-                let Some(path) = files_ref.get(idx) else {
-                    break;
-                };
-                match inspect_single_dir_file(path, cancel) {
-                    Ok(item) => {
-                        let _ = tx_worker.send(WorkerEvent::Done(idx, item));
-                    }
-                    Err(err) => {
+            scope.spawn(move || {
+                loop {
+                    if aborted_ref.load(Ordering::Relaxed) || is_cancelled(cancel) {
                         aborted_ref.store(true, Ordering::Relaxed);
-                        let _ = tx_worker.send(WorkerEvent::Err(err));
+                        let _ = tx_worker.send(WorkerEvent::Err(InspectError::Cancelled));
                         break;
+                    }
+                    let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                    let Some(path) = files_ref.get(idx) else {
+                        break;
+                    };
+                    match inspect_single_dir_file(path, cancel) {
+                        Ok(item) => {
+                            let _ = tx_worker.send(WorkerEvent::Done(idx, item));
+                        }
+                        Err(err) => {
+                            aborted_ref.store(true, Ordering::Relaxed);
+                            let _ = tx_worker.send(WorkerEvent::Err(err));
+                            break;
+                        }
                     }
                 }
             });

@@ -81,11 +81,11 @@ impl LocalHistoryStore {
         drop(file);
 
         // 超过阈值时原子裁剪为最近 MAX_HISTORY_RECORDS 条，防止长期无限膨胀
-        if let Ok(records) = read_jsonl_tolerant(&path) {
-            if records.len() > TRIM_THRESHOLD_LINES {
-                let keep_from = records.len().saturating_sub(MAX_HISTORY_RECORDS);
-                let _ = write_jsonl_atomic(&path, &records[keep_from..]);
-            }
+        if let Ok(records) = read_jsonl_tolerant(&path)
+            && records.len() > TRIM_THRESHOLD_LINES
+        {
+            let keep_from = records.len().saturating_sub(MAX_HISTORY_RECORDS);
+            let _ = write_jsonl_atomic(&path, &records[keep_from..]);
         }
         Ok(())
     }

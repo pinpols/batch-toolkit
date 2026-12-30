@@ -64,18 +64,18 @@ pub fn resolve_target_dir() -> Result<PathBuf, String> {
 fn locate_source_binary() -> Option<PathBuf> {
     let name = bin_name();
     let mut candidates = Vec::new();
-    if let Ok(exe) = env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join(name));
-            // Windows / Linux 安装包内嵌资源目录：<install_dir>/resources/ottok(.exe)
-            candidates.push(dir.join("resources").join(name));
-            // macOS .app/Contents/MacOS/../Resources/(resources/)ottok
-            candidates.push(dir.join("../Resources/resources").join(name));
-            candidates.push(dir.join("../Resources").join(name));
-            // 开发模式：src-tauri/target/debug/batch-toolkit → workspace target/debug/ottok
-            candidates.push(dir.join("../../../target/release").join(name));
-            candidates.push(dir.join("../../../target/debug").join(name));
-        }
+    if let Ok(exe) = env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join(name));
+        // Windows / Linux 安装包内嵌资源目录：<install_dir>/resources/ottok(.exe)
+        candidates.push(dir.join("resources").join(name));
+        // macOS .app/Contents/MacOS/../Resources/(resources/)ottok
+        candidates.push(dir.join("../Resources/resources").join(name));
+        candidates.push(dir.join("../Resources").join(name));
+        // 开发模式：src-tauri/target/debug/batch-toolkit → workspace target/debug/ottok
+        candidates.push(dir.join("../../../target/release").join(name));
+        candidates.push(dir.join("../../../target/debug").join(name));
     }
     if let Ok(cwd) = env::current_dir() {
         candidates.push(cwd.join("target/release").join(name));
@@ -92,10 +92,10 @@ fn locate_source_binary() -> Option<PathBuf> {
 /// 3. 否则回退至预期安装路径 `target_bin`（供 Preview 展示预期路径，Doctor 会在未安装时明确告警）。
 pub fn resolve_mcp_binary() -> PathBuf {
     let target_bin = resolve_target_dir().ok().map(|dir| dir.join(bin_name()));
-    if let Some(ref installed) = target_bin {
-        if installed.is_file() {
-            return installed.clone();
-        }
+    if let Some(ref installed) = target_bin
+        && installed.is_file()
+    {
+        return installed.clone();
     }
     if let Some(source) = locate_source_binary() {
         return source;
@@ -121,10 +121,10 @@ fn is_dir_in_env_path(target_dir: &Path) -> bool {
     {
         if let Ok(home) = env::var("HOME") {
             for profile in unix_shell_profiles(&home) {
-                if let Ok(content) = fs::read_to_string(profile) {
-                    if content.contains(PROFILE_START_MARKER) {
-                        return true;
-                    }
+                if let Ok(content) = fs::read_to_string(profile)
+                    && content.contains(PROFILE_START_MARKER)
+                {
+                    return true;
                 }
             }
         }

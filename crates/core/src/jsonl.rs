@@ -7,9 +7,9 @@ use std::sync::atomic::AtomicBool;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
 use crate::inspect::InspectError;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 
 const IO_BUF_SIZE: usize = 256 * 1024;
 const MAX_TRACKED_KEYS: usize = 256;
@@ -224,9 +224,11 @@ mod tests {
         assert_eq!(report.invalid_lines, 1);
         assert!(!report.healthy);
         assert_eq!(report.issues[0].line_number, 3);
-        assert!(report
-            .keys
-            .iter()
-            .any(|k| k.key == "name" && k.null_count == 1));
+        assert!(
+            report
+                .keys
+                .iter()
+                .any(|k| k.key == "name" && k.null_count == 1)
+        );
     }
 }

@@ -5,7 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// 工具副作用与权限等级。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -585,19 +585,23 @@ mod tests {
 
         let reconcile = find_mcp_tool("ottok_reconcile").unwrap();
         assert_eq!(reconcile.access_level, ToolAccessLevel::ReadWithScratch);
-        assert!(reconcile
-            .input_schema
-            .get("properties")
-            .and_then(|p| p.get("exportDiffPath"))
-            .is_none());
+        assert!(
+            reconcile
+                .input_schema
+                .get("properties")
+                .and_then(|p| p.get("exportDiffPath"))
+                .is_none()
+        );
 
         let search = find_mcp_tool("ottok_search").unwrap();
         assert_eq!(search.access_level, ToolAccessLevel::ReadOnly);
-        assert!(search
-            .input_schema
-            .get("properties")
-            .and_then(|p| p.get("exportPath"))
-            .is_none());
+        assert!(
+            search
+                .input_schema
+                .get("properties")
+                .and_then(|p| p.get("exportPath"))
+                .is_none()
+        );
 
         for forbidden in [
             "ottok_clean",

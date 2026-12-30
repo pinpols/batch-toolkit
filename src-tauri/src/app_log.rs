@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::history::{resolve_data_dir_pub, LocalHistoryStore};
+use crate::history::{LocalHistoryStore, resolve_data_dir_pub};
 
 const DEFAULT_MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_ROTATED_FILES: usize = 3;
@@ -85,10 +85,10 @@ impl AppLogger {
             return;
         }
         let path = self.log_file_path();
-        if let Ok(meta) = fs::metadata(&path) {
-            if meta.len() >= self.max_bytes {
-                self.rotate_locked();
-            }
+        if let Ok(meta) = fs::metadata(&path)
+            && meta.len() >= self.max_bytes
+        {
+            self.rotate_locked();
         }
         let ts = format_utc_timestamp();
         let clean = sanitize_log_message(message);

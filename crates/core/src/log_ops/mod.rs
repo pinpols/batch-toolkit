@@ -321,9 +321,11 @@ java.lang.NullPointerException: missing account 9982
         assert_eq!(report.minute_buckets.len(), 2);
         assert_eq!(report.top_errors.len(), 1);
         assert_eq!(report.top_errors[0].count, 2);
-        assert!(report.top_errors[0]
-            .sample_snippet
-            .contains("BatchStep.java:42"));
+        assert!(
+            report.top_errors[0]
+                .sample_snippet
+                .contains("BatchStep.java:42")
+        );
     }
 
     #[test]
