@@ -61,7 +61,7 @@ batch-toolkit/
 | `App → Workbench → ModulePanel` Props 透传 | 9 个模块的 `filePath`、`fileVersion`、任务回调与通知逐层显式下传，依赖清晰、单测易 mock          | 扩展到 15+ 模块或引入多标签页时，将文件上下文与通知总线收敛至轻量 Zustand Store             |
 | 单激活文件模型                             | 全局一次绑定一个活动 `filePath`（对账右侧文件在面板内独立选择）                                  | 需要「多文件 Tab 工作区 / 左右分屏对比」时，升级为 `TabSession[]` 会话模型                  |
 | 前后端 IPC 契约维护                        | `src/lib/ipc*.ts` + `src/types/*.ts` 与 Rust `cmd_*` 手写维护，由 `dto_contract.rs` 守护字段一致 | 若 `cmd_*` 命令数量翻倍且维护成本显著上升，可评估引入 `tauri-specta` 自动生成强类型 TS 绑定 |
-| 前端打包与大列表渲染                       | 生产主包约 613 kB（gzip 165 kB）本地秒开；预览走 Rust 后端流式分页，DOM 轻量                     | 引入大型图表/富编辑器或单页展示上万行差异时，按模块引入 `React.lazy` 拆包或虚拟滚动         |
+| 前端打包与大列表渲染                       | 生产主包约 615 kB（gzip 166 kB）本地秒开；预览走 Rust 后端流式分页，DOM 轻量                     | 引入大型图表/富编辑器或单页展示上万行差异时，按模块引入 `React.lazy` 拆包或虚拟滚动         |
 
 ---
 
@@ -114,6 +114,9 @@ npm run check
 # 前端：红线/AST IPC 门禁 + 格式化 + ESLint + TypeScript 类型检查 + Vitest 单测 + Vite 构建
 npm run check:fe
 
+# TypeScript 7 并行对照（独立私有锁文件，不加入根依赖）
+npm ci --prefix tools/ts7 && npm --prefix tools/ts7 run typecheck
+
 # Rust Core & CLI：fmt + clippy (-D warnings) + cargo test
 npm run check:rs
 
@@ -132,7 +135,7 @@ npm run format && npm run lint:fix && cargo fmt --all && cargo fmt --manifest-pa
 ## 4. CI/CD 集成体系
 
 1. **PR / Push 质量门禁（`.github/workflows/ci.yml`）**
-   - `frontend`：在 Ubuntu 上执行 `npm ci` 与 `npm run check:fe`。
+   - `frontend`：在 Ubuntu 上执行 `npm ci`、`tools/ts7` TypeScript 7 并行检查与 `npm run check:fe`。
    - `rust-core-cli`：在 Ubuntu 上执行 `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`。
    - `tauri-check`：在 Ubuntu（安装 WebKit 系统依赖）与 macOS 上验证 `src-tauri` 的 `fmt` 与 `clippy`。
 2. **版本发布流水线（`.github/workflows/release.yml`）**

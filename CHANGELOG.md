@@ -6,6 +6,7 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ### Changed
 
+- **构建与类型工具链升级**：Node 固定 `26.15.1`（`.node-version` / `.nvmrc`，CI 与 Release 统一读取版本文件），`@types/node` 升至 `26.6.12`；前端成对升级 Vite `8.4.6` 与 `@vitejs/plugin-react` `6.4.0`；根 TypeScript 升至 `6.0.3` 并移除 `tsconfig.json` 已废弃的 `baseUrl`，`typescript-eslint` 升至 `8.79.0`，同时在 `tools/ts7` 独立锁文件固定 TypeScript `7.1.2` 作为 CI 并行类型对照（不加入根依赖）；`lucide-react` 单独升级至 `1.96.0`（现有图标导入无需改名）；Rust 固定 `1.101.0`（`rust-toolchain.toml` 与两条工作流一致，仍保留 Edition 2021）；GitHub Actions `checkout` / `setup-node` 固定至 `v7.0.1` / `v7.2.0` 完整 SHA。
 - **AI 接入架构收敛为纯本地 stdio `ottok mcp`（文档对齐）**：在 `docs/AI_INTEGRATION.md`、`AGENTS.md`、`docs/PRD.md`、`docs/ENGINEERING.md` 与 `README.md` 明确纯本地 stdio `ottok mcp`（A0–A2）为唯一官方 AI 集成路径，记录桌面端不内置 LLM 客户端与模型 API Key 管理的架构决策，并统一桌面端离线优先与单一可选平台开关（`platformEnabled=false`）边界及 Claude Code / Antigravity / 通用 MCP（JSON）与 Codex（TOML / `codex mcp add`）宿主配置示例。
 - **桌面端正式切换至 React 19（M6 收官）**：主分支默认入口 `index.html` 正式切换至 `src/main.tsx`（React 19 + TypeScript + Tailwind CSS v4 + Zustand），彻底移除全部 Vue 3 遗留源码、双入口临时配置及 67 个 Vue 生态依赖包，生产产物 `dist/` 与依赖树零 Vue 残留；同步更新 `AGENTS.md`、`README.md`、`docs/ENGINEERING.md`、`docs/UI_DESIGN_STANDARDS.md` 与 `docs/REACT_MIGRATION.md`。经全量加固的 Vue 3 最终维护版作为最新冻结分支归档在 `archive/vue-final`（原始标签 `baseline/vue-final` 保持不变）。
 - **CI 权限与并发收口**：`ci.yml` 显式声明 `permissions: contents: read`、全 job `timeout-minutes` 与 PR-only `cancel-in-progress`，并关闭检出凭据持久化。
