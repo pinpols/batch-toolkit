@@ -38,6 +38,14 @@ import type {
   LogTimeSliceReport,
   LogTraceExtractOptions,
   LogTraceExtractReport,
+  McpApplyResult,
+  McpConfigScope,
+  McpDataLevel,
+  McpDoctorReport,
+  McpHost,
+  McpHostStatus,
+  McpSetupPreview,
+  McpSetupRequest,
   RenameJournalEntry,
 } from '@/types/ops'
 import type { TaskProgress } from '@/types/toolkit'
@@ -473,4 +481,55 @@ export async function listenDeepLink(
   } catch {
     return () => {}
   }
+}
+
+export async function getMcpHostStatuses(projectDir?: string | null): Promise<McpHostStatus[]> {
+  if (!isTauriRuntime()) {
+    return (await import('@/lib/mockM3')).mockGetMcpHostStatuses(projectDir ?? null)
+  }
+  return invoke<McpHostStatus[]>('cmd_mcp_host_statuses', { projectDir: projectDir ?? null })
+}
+
+export async function previewMcpSetup(request: McpSetupRequest): Promise<McpSetupPreview> {
+  if (!isTauriRuntime()) {
+    return (await import('@/lib/mockM3')).mockPreviewMcpSetup(request)
+  }
+  return invoke<McpSetupPreview>('cmd_mcp_setup_preview', { request })
+}
+
+export async function applyMcpSetup(request: McpSetupRequest): Promise<McpApplyResult> {
+  if (!isTauriRuntime()) {
+    return (await import('@/lib/mockM3')).mockApplyMcpSetup(request)
+  }
+  return invoke<McpApplyResult>('cmd_mcp_setup_apply', { request })
+}
+
+export async function uninstallMcpSetup(
+  host: McpHost,
+  scope: McpConfigScope,
+  projectDir?: string | null,
+): Promise<McpApplyResult> {
+  if (!isTauriRuntime()) {
+    return (await import('@/lib/mockM3')).mockUninstallMcpSetup(host, scope, projectDir ?? null)
+  }
+  return invoke<McpApplyResult>('cmd_mcp_setup_uninstall', {
+    host,
+    scope,
+    projectDir: projectDir ?? null,
+  })
+}
+
+export async function runMcpDoctor(
+  allowDirs: string[],
+  dataLevel: McpDataLevel,
+  projectDir?: string | null,
+): Promise<McpDoctorReport> {
+  if (!isTauriRuntime()) {
+    return (await import('@/lib/mockM3')).mockRunMcpDoctor(allowDirs, dataLevel, projectDir ?? null)
+  }
+  return invoke<McpDoctorReport>('cmd_mcp_doctor', {
+    allowDirs,
+    dataLevel,
+    projectDir: projectDir ?? null,
+  })
 }

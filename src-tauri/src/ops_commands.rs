@@ -4,22 +4,25 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use batch_toolkit_core::{
-    align_delimited_file_with_progress, analyze_log_with_progress,
+    align_delimited_file_with_progress, analyze_log_with_progress, apply_mcp_setup,
     check_or_align_fixed_width_with_progress, convert_bin_fixed_with_progress,
     convert_fixed_delimited_with_progress, csv_to_json_with_progress, execute_batch_rename,
-    extract_log_trace_with_progress, json_to_csv_with_progress, preview_batch_rename,
-    preview_hex_dump, slice_log_by_time_with_progress, split_by_column_with_progress,
-    undo_batch_rename, BatchRenameExecuteReport, BatchRenameOptions, BatchRenamePreviewReport,
-    BinFixedConvertOptions, BinFixedConvertReport, ColumnSplitOptions, ColumnSplitReport,
-    CsvToJsonOptions, CsvToJsonReport, DelimitedAlignOptions, DelimitedAlignReport,
-    FixedConvertOptions, FixedConvertReport, FixedWidthOptions, FixedWidthReport, HexDumpReport,
-    JsonToCsvOptions, JsonToCsvReport, LogAnalyzeOptions, LogAnalyzeReport, LogTimeSliceOptions,
-    LogTimeSliceReport, LogTraceExtractOptions, LogTraceExtractReport, RenameJournalEntry,
-    TaskProgress,
+    extract_log_trace_with_progress, inspect_mcp_host_statuses, json_to_csv_with_progress,
+    preview_batch_rename, preview_hex_dump, preview_mcp_setup, resolve_user_home_dir,
+    run_mcp_doctor, slice_log_by_time_with_progress, split_by_column_with_progress,
+    undo_batch_rename, uninstall_mcp_setup, BatchRenameExecuteReport, BatchRenameOptions,
+    BatchRenamePreviewReport, BinFixedConvertOptions, BinFixedConvertReport, ColumnSplitOptions,
+    ColumnSplitReport, CsvToJsonOptions, CsvToJsonReport, DataAccessLevel, DelimitedAlignOptions,
+    DelimitedAlignReport, FixedConvertOptions, FixedConvertReport, FixedWidthOptions,
+    FixedWidthReport, HexDumpReport, JsonToCsvOptions, JsonToCsvReport, LogAnalyzeOptions,
+    LogAnalyzeReport, LogTimeSliceOptions, LogTimeSliceReport, LogTraceExtractOptions,
+    LogTraceExtractReport, McpApplyResult, McpConfigScope, McpDoctorReport, McpHost, McpHostStatus,
+    McpSetupPreview, McpSetupRequest, RenameJournalEntry, TaskProgress, DEFAULT_DOCTOR_TIMEOUT_MS,
 };
 use tauri::ipc::Channel;
 use tauri::State;
 
+use crate::cli_installer::resolve_mcp_binary;
 use crate::history::LocalHistoryStore;
 use crate::task_guard::TaskRegistry;
 
@@ -364,6 +367,91 @@ pub async fn cmd_preview_hex(
     .await
     .map_err(|e| format!("任务执行异常: {e}"))?
     .map_err(|e| e.to_string())
+}
+
+fn clean_opt_path(raw: Option<String>) -> Option<PathBuf> {
+    raw.as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+#[tauri::command]
+pub async fn cmd_mcp_host_statuses(
+    project_dir: Option<String>,
+) -> Result<Vec<McpHostStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home_dir = resolve_user_home_dir().map_err(|e| e.to_string())?;
+        let project = clean_opt_path(project_dir);
+        Ok(inspect_mcp_host_statuses(
+            &home_dir,
+            project.as_deref(),
+            None,
+        ))
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+pub async fn cmd_mcp_setup_preview(request: McpSetupRequest) -> Result<McpSetupPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home_dir = resolve_user_home_dir().map_err(|e| e.to_string())?;
+        let ottok_bin = resolve_mcp_binary();
+        preview_mcp_setup(&request, &ottok_bin, &home_dir).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+pub async fn cmd_mcp_setup_apply(request: McpSetupRequest) -> Result<McpApplyResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home_dir = resolve_user_home_dir().map_err(|e| e.to_string())?;
+        let ottok_bin = resolve_mcp_binary();
+        apply_mcp_setup(&request, &ottok_bin, &home_dir).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+pub async fn cmd_mcp_setup_uninstall(
+    host: McpHost,
+    scope: McpConfigScope,
+    project_dir: Option<String>,
+) -> Result<McpApplyResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home_dir = resolve_user_home_dir().map_err(|e| e.to_string())?;
+        let project = clean_opt_path(project_dir);
+        uninstall_mcp_setup(host, scope, project.as_deref(), None, &home_dir)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+pub async fn cmd_mcp_doctor(
+    allow_dirs: Vec<String>,
+    data_level: DataAccessLevel,
+    project_dir: Option<String>,
+) -> Result<McpDoctorReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home_dir = resolve_user_home_dir().map_err(|e| e.to_string())?;
+        let ottok_bin = resolve_mcp_binary();
+        let project = clean_opt_path(project_dir);
+        Ok(run_mcp_doctor(
+            &ottok_bin,
+            &allow_dirs,
+            data_level,
+            &home_dir,
+            project.as_deref(),
+            DEFAULT_DOCTOR_TIMEOUT_MS,
+        ))
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[cfg(test)]

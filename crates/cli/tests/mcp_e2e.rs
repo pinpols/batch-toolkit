@@ -2103,3 +2103,681 @@ fn round4_boundary_regressions_cols_1025_and_257_byte_password_headers() {
         assert!(client.wait_exit(Duration::from_secs(5)).success());
     }
 }
+
+#[test]
+fn mcp_setup_uninstall_status_and_doctor_cli_e2e() {
+    let root = tempdir().unwrap();
+    let fake_home = root.path().join("home");
+    let data_dir = root.path().join("batch_data");
+    fs::create_dir_all(&fake_home).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+
+    let run_ottok = |args: &[&str]| {
+        Command::new(ottok_bin())
+            .args(args)
+            .env("HOME", &fake_home)
+            .env("USERPROFILE", &fake_home)
+            .output()
+            .expect("run ottok mcp subcommand")
+    };
+
+    // 1. Claude Code: pre-populate ~/.claude.json with existing unrelated settings
+    let claude_cfg = fake_home.join(".claude.json");
+    fs::write(
+        &claude_cfg,
+        "{\n  \"theme\": \"dark\",\n  \"mcpServers\": {\n    \"other\": { \"command\": \"echo\", \"args\": [\"hi\"] }\n  }\n}\n",
+    )
+    .unwrap();
+
+    // 1a. Dry-run preview must NOT modify ~/.claude.json
+    let out = run_ottok(&[
+        "mcp",
+        "setup",
+        "--host",
+        "claude-code",
+        "--allow-dir",
+        data_dir.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "claude-code setup preview failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let preview: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(preview["host"], "claude-code");
+    assert_eq!(preview["scope"], "user");
+    assert_eq!(preview["format"], "json");
+    assert_eq!(preview["supportsAutoApply"], true);
+    assert_eq!(preview["alreadyConfigured"], false);
+    assert!(preview["snippet"].as_str().unwrap().contains("mcpServers"));
+    let before_apply = fs::read_to_string(&claude_cfg).unwrap();
+    assert!(!before_apply.contains("ottok"));
+
+    // 1b. --apply merges losslessly and creates .bak backup
+    let out = run_ottok(&[
+        "mcp",
+        "setup",
+        "--host",
+        "claude-code",
+        "--allow-dir",
+        data_dir.to_str().unwrap(),
+        "--apply",
+        "--json",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "claude-code setup --apply failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let applied: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(applied["host"], "claude-code");
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["removed"], false);
+    let bak_path = applied["backupPath"].as_str().expect("backupPath expected");
+    assert!(
+        Path::new(bak_path).is_file(),
+        "backup file missing: {bak_path}"
+    );
+
+    let merged_claude: Value =
+        serde_json::from_str(&fs::read_to_string(&claude_cfg).unwrap()).unwrap();
+    assert_eq!(merged_claude["theme"], "dark");
+    assert_eq!(merged_claude["mcpServers"]["other"]["command"], "echo");
+    assert!(merged_claude["mcpServers"]["ottok"]["command"].is_string());
+
+    // 1c. status --json returns exact 4 supported hosts (no cursor) and reflects claude-code configured
+    let out = run_ottok(&["mcp", "status", "--json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let statuses: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(statuses.len(), 4);
+    let host_ids: Vec<&str> = statuses
+        .iter()
+        .map(|s| s["host"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        host_ids,
+        vec!["claude-code", "codex", "antigravity", "generic-json"]
+    );
+    assert_eq!(statuses[0]["configured"], true);
+    assert_eq!(statuses[0]["supportsAutoApply"], true);
+    assert_eq!(statuses[3]["supportsAutoApply"], false);
+    assert_eq!(statuses[3]["supportsProjectScope"], false);
+
+    // 1d. uninstall --apply removes ottok while preserving theme & sibling server
+    let out = run_ottok(&[
+        "mcp",
+        "uninstall",
+        "--host",
+        "claude-code",
+        "--apply",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    let uninstalled: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(uninstalled["removed"], true);
+    let after_uninstall: Value =
+        serde_json::from_str(&fs::read_to_string(&claude_cfg).unwrap()).unwrap();
+    assert_eq!(after_uninstall["theme"], "dark");
+    assert_eq!(after_uninstall["mcpServers"]["other"]["command"], "echo");
+    assert!(after_uninstall["mcpServers"].get("ottok").is_none());
+
+    // 2. Codex TOML merge & uninstall preserving comments and sibling sections
+    let codex_dir = fake_home.join(".codex");
+    fs::create_dir_all(&codex_dir).unwrap();
+    let codex_cfg = codex_dir.join("config.toml");
+    fs::write(
+        &codex_cfg,
+        "# user codex comment\nmodel = \"gpt-5\"\n\n[mcp_servers.other]\ncommand = \"echo\"\nargs = [\"ok\"]\n",
+    )
+    .unwrap();
+
+    let out = run_ottok(&[
+        "mcp",
+        "setup",
+        "--host",
+        "codex",
+        "--allow-dir",
+        data_dir.to_str().unwrap(),
+        "--apply",
+        "--json",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "codex setup --apply failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let codex_applied: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(codex_applied["applied"], true);
+    assert!(codex_applied["backupPath"].is_string());
+    let codex_after_apply = fs::read_to_string(&codex_cfg).unwrap();
+    assert!(codex_after_apply.contains("# user codex comment"));
+    assert!(codex_after_apply.contains("[mcp_servers.other]"));
+    assert!(codex_after_apply.contains("[mcp_servers.ottok]"));
+
+    let out = run_ottok(&["mcp", "uninstall", "--host", "codex", "--apply", "--json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let codex_after_uninstall = fs::read_to_string(&codex_cfg).unwrap();
+    assert!(codex_after_uninstall.contains("# user codex comment"));
+    assert!(codex_after_uninstall.contains("[mcp_servers.other]"));
+    assert!(!codex_after_uninstall.contains("[mcp_servers.ottok]"));
+
+    // 3. GenericJson: preview succeeds with supportsAutoApply: false; --apply refused (non-zero)
+    let out = run_ottok(&[
+        "mcp",
+        "setup",
+        "--host",
+        "generic-json",
+        "--allow-dir",
+        data_dir.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    let gen_preview: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(gen_preview["host"], "generic-json");
+    assert_eq!(gen_preview["supportsAutoApply"], false);
+    assert_eq!(gen_preview["configPath"], "");
+    let snippet_json: Value =
+        serde_json::from_str(gen_preview["snippet"].as_str().unwrap()).unwrap();
+    assert!(snippet_json["mcpServers"]["ottok"]["command"].is_string());
+
+    let out_apply_refused = run_ottok(&[
+        "mcp",
+        "setup",
+        "--host",
+        "generic-json",
+        "--allow-dir",
+        data_dir.to_str().unwrap(),
+        "--apply",
+    ]);
+    assert_ne!(
+        out_apply_refused.status.code(),
+        Some(0),
+        "generic-json --apply must refuse to write"
+    );
+
+    // 4. Doctor: real initialize + tools/list 10-tool handshake with exit code 0
+    let out = run_ottok(&[
+        "mcp",
+        "doctor",
+        "--allow-dir",
+        data_dir.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "mcp doctor failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doctor: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doctor["ok"], true);
+    assert_eq!(doctor["protocolVersion"], "2024-11-05");
+    assert_eq!(doctor["toolCount"], 10);
+    assert_eq!(doctor["expectedToolCount"], 10);
+    assert_eq!(doctor["hostStatuses"].as_array().unwrap().len(), 4);
+    assert!(doctor["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["ok"] == true));
+
+    // Unhealthy doctor (missing allow-dir) returns exit code 1 with ok: false
+    let missing = root.path().join("definitely_missing_dir");
+    let out_bad = run_ottok(&[
+        "mcp",
+        "doctor",
+        "--allow-dir",
+        missing.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(out_bad.status.code(), Some(1));
+    let bad_doctor: Value = serde_json::from_slice(&out_bad.stdout).unwrap();
+    assert_eq!(bad_doctor["ok"], false);
+}
+
+#[test]
+fn mcp_rejects_parent_server_flags_before_subcommand() {
+    let root = tempfile::tempdir().unwrap();
+    let fake_home = root.path().join("home");
+    let data_dir = root.path().join("data");
+    fs::create_dir_all(&fake_home).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+
+    let run_ottok = |args: &[&str]| {
+        Command::new(ottok_bin())
+            .args(args)
+            .env("HOME", &fake_home)
+            .env("USERPROFILE", &fake_home)
+            .output()
+            .expect("failed to execute ottok")
+    };
+
+    let data_dir_str = data_dir.to_str().unwrap();
+
+    // 1. `--allow-dir` placed before `doctor` must fail with exit code 2 instead of silently dropping
+    let out = run_ottok(&["mcp", "--allow-dir", data_dir_str, "doctor", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty(), "stdout should be empty on arg error");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--allow-dir"), "stderr={stderr}");
+    assert!(stderr.contains("doctor"), "stderr={stderr}");
+
+    // 2. `--data-level raw` placed before `setup` must fail with exit code 2
+    let out = run_ottok(&[
+        "mcp",
+        "--data-level",
+        "raw",
+        "setup",
+        "--host",
+        "generic-json",
+        "--allow-dir",
+        data_dir_str,
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty(), "stdout should be empty on arg error");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--data-level"), "stderr={stderr}");
+    assert!(stderr.contains("setup"), "stderr={stderr}");
+
+    // 3. Explicit default `--data-level masked` (or alias `--data-tier`) before `setup` must ALSO fail
+    let out = run_ottok(&[
+        "mcp",
+        "--data-level",
+        "masked",
+        "setup",
+        "--host",
+        "generic-json",
+        "--allow-dir",
+        data_dir_str,
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--data-level"), "stderr={stderr}");
+
+    let out = run_ottok(&["mcp", "--data-tier", "metadata", "status", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--data-level"), "stderr={stderr}");
+
+    // 4. Other parent-only server flags before subcommands must also fail with exit code 2
+    let cases: Vec<(&str, Vec<&str>)> = vec![
+        (
+            "--unrestricted-paths",
+            vec!["mcp", "--unrestricted-paths", "status", "--json"],
+        ),
+        (
+            "--max-response-bytes",
+            vec![
+                "mcp",
+                "--max-response-bytes",
+                "65536",
+                "doctor",
+                "--allow-dir",
+                data_dir_str,
+            ],
+        ),
+        (
+            "--max-session-bytes",
+            vec!["mcp", "--max-session-bytes", "4194304", "status"],
+        ),
+        (
+            "--max-concurrent",
+            vec![
+                "mcp",
+                "--max-concurrent",
+                "4",
+                "uninstall",
+                "--host",
+                "claude-code",
+            ],
+        ),
+        (
+            "--max-input-bytes",
+            vec!["mcp", "--max-input-bytes", "1048576", "status"],
+        ),
+    ];
+    for (expected_flag, args) in cases {
+        let out = run_ottok(&args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit code 2 for {args:?}, stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(expected_flag),
+            "stderr should mention {expected_flag}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn mcp_setup_round6_concurrency_raw_warnings_and_fail_closed_e2e() {
+    let root = tempfile::tempdir().unwrap();
+    let fake_home = root.path().join("home");
+    let data_dir = root.path().join("data");
+    fs::create_dir_all(&fake_home).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+    let data_dir_str = data_dir.to_str().unwrap();
+
+    // 1. Two independent OS processes concurrently applying distinct server names to the same `.claude.json`
+    let claude_cfg = fake_home.join(".claude.json");
+    fs::write(
+        &claude_cfg,
+        r#"{"theme":"dark","mcpServers":{"base":{"command":"echo","args":[]}}}"#,
+    )
+    .unwrap();
+
+    let spawn_apply = |server_name: &str| {
+        Command::new(ottok_bin())
+            .args([
+                "mcp",
+                "setup",
+                "--host",
+                "claude-code",
+                "--allow-dir",
+                data_dir_str,
+                "--server-name",
+                server_name,
+                "--apply",
+                "--json",
+            ])
+            .env("HOME", &fake_home)
+            .env("USERPROFILE", &fake_home)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("failed to spawn ottok setup process")
+    };
+
+    let child_one = spawn_apply("one");
+    let child_two = spawn_apply("two");
+    let out_one = child_one
+        .wait_with_output()
+        .expect("failed to wait for child one");
+    let out_two = child_two
+        .wait_with_output()
+        .expect("failed to wait for child two");
+
+    assert_eq!(
+        out_one.status.code(),
+        Some(0),
+        "concurrent process one failed: {}",
+        String::from_utf8_lossy(&out_one.stderr)
+    );
+    assert_eq!(
+        out_two.status.code(),
+        Some(0),
+        "concurrent process two failed: {}",
+        String::from_utf8_lossy(&out_two.stderr)
+    );
+
+    let res_one: Value = serde_json::from_slice(&out_one.stdout).unwrap();
+    let res_two: Value = serde_json::from_slice(&out_two.stdout).unwrap();
+    let bak_one = res_one["backupPath"].as_str().expect("backupPath one");
+    let bak_two = res_two["backupPath"].as_str().expect("backupPath two");
+    assert_ne!(
+        bak_one, bak_two,
+        "concurrent backups must not overwrite each other"
+    );
+    assert!(Path::new(bak_one).is_file());
+    assert!(Path::new(bak_two).is_file());
+
+    let final_claude: Value =
+        serde_json::from_str(&fs::read_to_string(&claude_cfg).unwrap()).unwrap();
+    assert_eq!(final_claude["theme"], "dark");
+    assert_eq!(final_claude["mcpServers"]["base"]["command"], "echo");
+    assert!(final_claude["mcpServers"]["one"]["command"].is_string());
+    assert!(final_claude["mcpServers"]["two"]["command"].is_string());
+
+    // 2. `--data-level raw --apply` prints Chinese security warning in both plain text and `--json`
+    let raw_text_out = Command::new(ottok_bin())
+        .args([
+            "mcp",
+            "setup",
+            "--host",
+            "claude-code",
+            "--allow-dir",
+            data_dir_str,
+            "--data-level",
+            "raw",
+            "--apply",
+        ])
+        .env("HOME", &fake_home)
+        .env("USERPROFILE", &fake_home)
+        .output()
+        .expect("failed to execute raw text apply");
+    assert_eq!(
+        raw_text_out.status.code(),
+        Some(0),
+        "raw text apply failed: {}",
+        String::from_utf8_lossy(&raw_text_out.stderr)
+    );
+    let raw_stdout = String::from_utf8_lossy(&raw_text_out.stdout);
+    assert!(
+        raw_stdout.contains("警告:"),
+        "expected Chinese warning line in plain-text apply output, got: {raw_stdout}"
+    );
+    assert!(
+        raw_stdout.to_ascii_lowercase().contains("raw"),
+        "expected raw mode mention in warning, got: {raw_stdout}"
+    );
+
+    let raw_json_out = Command::new(ottok_bin())
+        .args([
+            "mcp",
+            "setup",
+            "--host",
+            "claude-code",
+            "--allow-dir",
+            data_dir_str,
+            "--data-level",
+            "raw",
+            "--apply",
+            "--json",
+        ])
+        .env("HOME", &fake_home)
+        .env("USERPROFILE", &fake_home)
+        .output()
+        .expect("failed to execute raw json apply");
+    assert_eq!(raw_json_out.status.code(), Some(0));
+    let raw_json: Value = serde_json::from_slice(&raw_json_out.stdout).unwrap();
+    let warnings = raw_json["warnings"]
+        .as_array()
+        .expect("warnings array expected in McpApplyResult JSON");
+    assert!(
+        !warnings.is_empty(),
+        "expected non-empty warnings for --data-level raw --apply"
+    );
+    assert!(
+        warnings[0]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .contains("raw"),
+        "unexpected warning text: {:?}",
+        warnings
+    );
+
+    // 3. Malformed configs (duplicate TOML target header & non-object JSON target server)
+    //    must fail closed on both `--apply` and `uninstall --apply` without creating `.bak` or modifying bytes.
+    let bad_home = root.path().join("bad_home");
+    let bad_codex_dir = bad_home.join(".codex");
+    fs::create_dir_all(&bad_codex_dir).unwrap();
+
+    let dup_toml_path = bad_codex_dir.join("config.toml");
+    let dup_toml_bytes =
+        b"[mcp_servers.ottok]\ncommand = \"a\"\n\n[mcp_servers.ottok]\ncommand = \"b\"\n".to_vec();
+    fs::write(&dup_toml_path, &dup_toml_bytes).unwrap();
+
+    let bad_claude_path = bad_home.join(".claude.json");
+    let bad_claude_bytes = br#"{"theme":"light","mcpServers":{"ottok":"not-an-object"}}"#.to_vec();
+    fs::write(&bad_claude_path, &bad_claude_bytes).unwrap();
+
+    let run_bad_home = |args: &[&str]| {
+        Command::new(ottok_bin())
+            .args(args)
+            .env("HOME", &bad_home)
+            .env("USERPROFILE", &bad_home)
+            .output()
+            .expect("failed to execute ottok in bad_home")
+    };
+
+    let has_bak_in = |dir: &Path| {
+        fs::read_dir(dir).unwrap().any(|entry| {
+            let name = entry.unwrap().file_name().to_string_lossy().to_string();
+            name.contains(".bak")
+        })
+    };
+
+    // 3a. Duplicate TOML `[mcp_servers.ottok]`
+    let out = run_bad_home(&[
+        "mcp",
+        "setup",
+        "--host",
+        "codex",
+        "--allow-dir",
+        data_dir_str,
+        "--apply",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(fs::read(&dup_toml_path).unwrap(), dup_toml_bytes);
+    assert!(!has_bak_in(&bad_codex_dir));
+
+    let out = run_bad_home(&["mcp", "uninstall", "--host", "codex", "--apply"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(fs::read(&dup_toml_path).unwrap(), dup_toml_bytes);
+    assert!(!has_bak_in(&bad_codex_dir));
+
+    // 3b. Non-object JSON `mcpServers.ottok`
+    let out = run_bad_home(&[
+        "mcp",
+        "setup",
+        "--host",
+        "claude-code",
+        "--allow-dir",
+        data_dir_str,
+        "--apply",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(fs::read(&bad_claude_path).unwrap(), bad_claude_bytes);
+    assert!(!has_bak_in(&bad_home));
+
+    let out = run_bad_home(&["mcp", "uninstall", "--host", "claude-code", "--apply"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(fs::read(&bad_claude_path).unwrap(), bad_claude_bytes);
+    assert!(!has_bak_in(&bad_home));
+
+    // 4. Round-7 unified fail-closed regressions:
+    //    - TOML `command = 123`
+    //    - TOML `args = [123]`
+    //    - Orphan TOML subtable `[mcp_servers.ottok.env]` without `[mcp_servers.ottok]`
+    let round7_cases: [(&str, &[u8], bool); 3] = [
+        (
+            "toml_non_string_command",
+            b"[mcp_servers.ottok]\ncommand = 123\nargs = [\"mcp\"]\n",
+            false,
+        ),
+        (
+            "toml_non_string_args",
+            b"[mcp_servers.ottok]\ncommand = \"ottok\"\nargs = [123]\n",
+            false,
+        ),
+        (
+            "toml_orphan_subtable",
+            b"[mcp_servers.ottok.env]\nFOO = \"bar\"\n",
+            true,
+        ),
+    ];
+
+    for (case_name, original_bytes, expect_configured) in round7_cases {
+        let case_home = root.path().join(case_name);
+        let case_codex_dir = case_home.join(".codex");
+        fs::create_dir_all(&case_codex_dir).unwrap();
+        let cfg_path = case_codex_dir.join("config.toml");
+        fs::write(&cfg_path, original_bytes).unwrap();
+
+        let run_case = |args: &[&str]| {
+            Command::new(ottok_bin())
+                .args(args)
+                .env("HOME", &case_home)
+                .env("USERPROFILE", &case_home)
+                .output()
+                .expect("failed to execute ottok in round7 case")
+        };
+
+        // uninstall dry-run (--json) must report expected configured state and non-null parseError
+        let out_dry_json = run_case(&["mcp", "uninstall", "--host", "codex", "--json"]);
+        assert_eq!(
+            out_dry_json.status.code(),
+            Some(0),
+            "{case_name} uninstall dry-run --json failed: {}",
+            String::from_utf8_lossy(&out_dry_json.stderr)
+        );
+        let dry_status: Value = serde_json::from_slice(&out_dry_json.stdout).unwrap();
+        assert_eq!(
+            dry_status["configured"], expect_configured,
+            "{case_name} expected configured={expect_configured} in dry-run JSON: {dry_status}"
+        );
+        assert!(
+            dry_status["parseError"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty()),
+            "{case_name} expected non-empty parseError in dry-run JSON: {dry_status}"
+        );
+
+        // uninstall dry-run (plain text) must surface parse_error guidance instead of "未配置"
+        let out_dry_text = run_case(&["mcp", "uninstall", "--host", "codex"]);
+        assert_eq!(out_dry_text.status.code(), Some(0));
+        let dry_text = String::from_utf8_lossy(&out_dry_text.stdout);
+        assert!(
+            dry_text.contains("解析异常:"),
+            "{case_name} expected 解析异常 in dry-run text: {dry_text}"
+        );
+        assert!(
+            !dry_text.contains("未配置"),
+            "{case_name} must not report 未配置: {dry_text}"
+        );
+
+        // setup --apply must fail closed (exit 2), no .bak, original bytes intact
+        let out_apply = run_case(&[
+            "mcp",
+            "setup",
+            "--host",
+            "codex",
+            "--allow-dir",
+            data_dir_str,
+            "--apply",
+        ]);
+        assert_eq!(
+            out_apply.status.code(),
+            Some(2),
+            "{case_name} setup --apply must fail closed, stderr={}",
+            String::from_utf8_lossy(&out_apply.stderr)
+        );
+        assert_eq!(fs::read(&cfg_path).unwrap(), original_bytes);
+        assert!(!has_bak_in(&case_codex_dir));
+
+        // uninstall --apply must fail closed (exit 2), no .bak, original bytes intact
+        let out_uninstall = run_case(&["mcp", "uninstall", "--host", "codex", "--apply"]);
+        assert_eq!(
+            out_uninstall.status.code(),
+            Some(2),
+            "{case_name} uninstall --apply must fail closed, stderr={}",
+            String::from_utf8_lossy(&out_uninstall.stderr)
+        );
+        assert_eq!(fs::read(&cfg_path).unwrap(), original_bytes);
+        assert!(!has_bak_in(&case_codex_dir));
+    }
+}

@@ -12,6 +12,7 @@ pub mod inspect;
 pub mod jsonl;
 pub mod log_ops;
 pub mod mask;
+pub mod mcp_setup;
 pub mod mock;
 pub mod path_guard;
 pub mod profile;
@@ -82,6 +83,13 @@ pub use log_ops::{
 };
 pub use mask::{
     apply_mask, mask_file_with_progress, ColumnMaskRule, MaskOptions, MaskReport, MaskStrategy,
+};
+pub use mcp_setup::{
+    apply_mcp_setup, build_mcp_args, inspect_mcp_host_status, inspect_mcp_host_statuses,
+    preview_mcp_setup, resolve_host_config_path, resolve_user_home_dir, run_mcp_doctor,
+    uninstall_mcp_setup, validate_server_name, McpApplyResult, McpConfigFormat, McpConfigScope,
+    McpDoctorCheck, McpDoctorReport, McpHost, McpHostStatus, McpSetupPreview, McpSetupRequest,
+    DEFAULT_DOCTOR_TIMEOUT_MS, DEFAULT_MCP_SERVER_NAME,
 };
 pub use mock::{
     generate_mock_file_with_progress, MockFormat, MockGenerateOptions, MockGenerateReport,

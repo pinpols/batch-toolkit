@@ -7,7 +7,7 @@
 
 ## 1. 架构决策与离线边界
 
-OttoK 是**离线优先、零后端强依赖**的批处理大文件前哨工具箱。Rust Core 负责恒定内存的流式计算、校验、路径围栏与数据脱敏；AI 推理与多轮编排统一交由用户已安装的外部 AI 宿主（Claude Code、Cursor、OpenAI Codex CLI、Antigravity 等）通过纯本地 stdio **MCP（Model Context Protocol）** 调用 `ottok mcp` 完成。
+OttoK 是**离线优先、零后端强依赖**的批处理大文件前哨工具箱。Rust Core 负责恒定内存的流式计算、校验、路径围栏与数据脱敏；AI 推理与多轮编排统一交由用户已安装的外部 AI 宿主（Claude Code、OpenAI Codex CLI、Antigravity，以及 Cherry Studio / Cline / Claude Desktop 等任意标准 stdio MCP 客户端）通过纯本地 stdio **MCP（Model Context Protocol）** 调用 `ottok mcp` 完成。`ottok mcp` 与底层大模型完全解耦，在 Claude Code、Cherry Studio、Cline 等支持本地 MCP 的客户端中接入 DeepSeek 或其他任意模型即可直接调用全部 10 个分析工具。
 
 > **架构决策备忘（明确不做桌面内置 LLM）**：  
 > 经评审决定，OttoK 桌面端**不构建**内置大模型客户端、不引入 LLM 外联开关、不管理模型 API Key，也不规划桌面内置 AI 面板或 Agent 调度器。外部 AI IDE / Agent 宿主已完整覆盖模型选择、上下文管理与多轮推理；放弃桌面内置 LLM 可确保 `OttoK` 桌面端保持纯粹的离线优先边界（零大模型网络通道、零模型凭据面、零额外安全攻击面）。
@@ -182,13 +182,62 @@ ottok mcp --unrestricted-paths --data-level masked
 
 > **其他权威 DTO 说明**：`OttokSchemaContract`（`.ottok-schema.json`）与 `OttokRecipe`（`.ottok-recipe.json`）仍作为离线 CLI 与桌面端契约标准保留在 [`src/types/toolkit.ts`](../src/types/toolkit.ts)；其中写盘/变更类命令（如 `ottok_recipe_run`、`ottok_batch_rename`）仅由用户直接通过离线 CLI 或桌面端执行，不经 MCP 暴露。
 
-### 3.4 宿主配置示例（按宿主格式分别提供）
+### 3.4 一键配置、自检与宿主接入指南
 
-不同 AI 宿主采用不同的配置文件格式，切勿混用单一 JSON：
+除手动编辑宿主配置文件外，OttoK 提供零网络依赖的 CLI 一键配置/自检命令（底层共享引擎位于 `crates/core/src/mcp_setup.rs`）以及桌面端纯离线向导，支持 **Claude Code**（`claude-code`）、**OpenAI Codex CLI**（`codex`）、**Antigravity**（`antigravity`）与 **通用 MCP (JSON)**（`generic-json`，仅生成/复制标准 `mcpServers` JSON，不自动写盘，适用于 Cherry Studio / Cline / Claude Desktop 等可接 DeepSeek 或任意模型的标准 stdio MCP 客户端）。
 
-#### 1) Claude Code（JSON `mcpServers` 或 CLI 注册）
+#### 1) CLI 一键配置与自检（`ottok mcp setup / uninstall / status / doctor`）
 
-写入项目根目录 `.mcp.json`（或 `~/.claude.json`）：
+```bash
+# 1. 默认 dry-run 预览配置片段与目标文件路径（自动填入当前 ottok 绝对路径，不修改磁盘）
+ottok mcp setup --host claude-code --allow-dir /path/to/batch-files
+
+# 2. 显式 --apply 写入配置（先在同目录生成带时间戳的 .bak 备份，再原子合并写入）
+ottok mcp setup --host claude-code --allow-dir /path/to/batch-files --data-level masked --apply
+ottok mcp setup --host codex --allow-dir /path/to/batch-files --scope project --project-dir /path/to/repo --apply
+ottok mcp setup --host antigravity --allow-dir /path/to/batch-files --apply
+
+# 3. 为 Cherry Studio / Cline / Claude Desktop 等任意标准 MCP 客户端生成通用 JSON（仅预览/复制，不支持 --apply）
+ottok mcp setup --host generic-json --allow-dir /path/to/batch-files
+
+# 4. 查看 4 个宿主的接入状态（支持 --project-dir 与 --json）
+ottok mcp status --json
+
+# 5. 运行端到端本地自检（检查二进制与目录可读性，并真实拉起 stdio 校验 2024-11-05 握手与 10/10 工具）
+ottok mcp doctor --allow-dir /path/to/batch-files --data-level masked --json
+
+# 6. 安全卸载指定宿主的 ottok 条目（默认预览，加 --apply 执行；仅删 ottok，保留兄弟配置与注释）
+ottok mcp uninstall --host claude-code --scope user --apply
+```
+
+- **完整参数说明**（与 `ottok mcp <subcmd> --help` 1:1 对齐；父级 `ottok mcp` 选项仅用于无子命令启动 stdio Server，与子命令混用时必须写在子命令之后）：
+  - `ottok mcp setup --host <claude-code|codex|antigravity|generic-json> --allow-dir <DIR>... [--scope user|project] [--project-dir <DIR>] [--data-level masked|metadata|raw] [--server-name <NAME>] [--apply] [--json]`（`--server-name` 默认 `ottok`，严格校验 `^[A-Za-z0-9_-]{1,64}$`；`--data-level` 兼容 `--data-tier` 别名）
+  - `ottok mcp uninstall --host <claude-code|codex|antigravity|generic-json> [--scope user|project] [--project-dir <DIR>] [--server-name <NAME>] [--apply] [--json]`
+  - `ottok mcp status [--project-dir <DIR>] [--server-name <NAME>] [--json]`
+  - `ottok mcp doctor [--allow-dir <DIR>...] [--data-level masked|metadata|raw] [--project-dir <DIR>] [--timeout-ms <MS>] [--json]`（`--timeout-ms` 默认 `5000`；`--project-dir` 用于附带探测项目级宿主状态；`--data-level` 兼容 `--data-tier` 别名）
+- **安全与无损合并红线**：
+  - **最小权限强制**：`--allow-dir` 必须非空，拒绝生成 `--unrestricted-paths`；逐个校验目录存在且为真实目录（拒绝 FIFO/特殊文件）；选择 `--data-level raw` 时显式输出中文安全提示；
+  - **备份与原子替换**：`--apply` 写入既有文件前自动创建同目录带时间戳 `.bak` 备份，再通过同目录临时文件原子替换；
+  - **Fail-Closed 保守合并**：支持自动写入的 JSON 宿主（Claude Code / Antigravity）完整保留 `mcpServers.<name>` 之外的全部字段，遇非法标准 JSON 或 `mcpServers` 非对象直接拒绝覆盖；Codex（TOML）精准更新 `[mcp_servers.<name>]` 并保留其他表与注释，遇 `[mcp_servers]` 下内联表（`ottok = { ... }`）拒绝覆盖并提示手动处理；
+  - **作用域与自动写盘约束**：Antigravity 仅支持 `--scope user`（全局配置 `~/.gemini/config/mcp_config.json`），传入 `--scope project` 时返回明确错误；`generic-json` 仅支持 `--scope user` 生成与复制标准 `mcpServers` JSON 片段（`supportsAutoApply = false`），对其调用 `--apply` 或 `uninstall` 时返回清晰引导，不自动写盘；
+  - **卸载幂等**：目标宿主未配置 `ottok` 时幂等返回 `removed: false`，不破坏其他配置。
+
+#### 2) OttoK 桌面端「设置 → AI 接入 (MCP)」纯离线向导
+
+在 OttoK 桌面端打开「设置」弹窗并切换至 **`AI 接入 (MCP)`** 标签页，可无需手写配置直接完成接入（**纯本地 stdio · 零联网 · 仅只读分析**，桌面端不内置 LLM 或模型 API Key）：
+
+- **一键补齐 CLI**：若本机尚未安装 `ottok` 命令行，向导顶部提供行内一键安装按钮；
+- **可视化选择授权目录与数据等级**：通过系统目录选择器添加/移除 `--allow-dir` 列表（持久化于本机 `localStorage`，执行「清理本地数据」时同步清空），并在 `脱敏 (推荐)`（默认 `MASKED`）、`仅元数据`（`METADATA`）与 `原文 (仍去凭据)`（`RAW`，附醒目安全警告）间切换；
+- **宿主与作用域切换**：支持 `Claude Code` / `Codex` / `Antigravity` / `通用 MCP (JSON)`（已配置宿主带绿色状态徽标）与 `全局用户` / `项目目录` 切换（Antigravity 与 `通用 MCP (JSON)` 自动锁定 `全局用户`）；
+- **实时预览、安全写入与自检**：实时展示目标配置文件路径、JSON/TOML 配置片段与官方 CLI 命令，支持「复制配置」、「一键写入配置」（成功后回显 `.bak` 备份路径；选中 `通用 MCP (JSON)` 时自动隐藏/禁用自动写盘与移除按钮，引导直接复制粘贴）、「移除配置」，以及「运行自检 (Doctor)」展示逐项检查状态与 `10/10` 工具握手结果。
+
+#### 3) 手动宿主配置示例（按宿主格式分别提供）
+
+不同 AI 宿主采用不同的配置文件格式，切勿混用单一 JSON。`ottok mcp` 与模型解耦，在 Claude Code、Cherry Studio、Cline 等支持本地 stdio MCP 的客户端中配置 DeepSeek 或其他模型即可直接调用全部 10 个分析工具：
+
+##### Claude Code（JSON `mcpServers` 或 CLI 注册）
+
+用户级配置 `~/.claude.json` 或项目级配置 `<project>/.mcp.json`：
 
 ```json
 {
@@ -207,9 +256,25 @@ ottok mcp --unrestricted-paths --data-level masked
 claude mcp add ottok -- ottok mcp --allow-dir /path/to/batch-files --data-level masked
 ```
 
-#### 2) Cursor（JSON `mcpServers`）
+##### OpenAI Codex CLI（TOML + `codex mcp add`）
 
-写入项目 `.cursor/mcp.json`（或全局 `~/.cursor/mcp.json`）：
+Codex 使用 **TOML** 配置文件（用户级 `~/.codex/config.toml` 或项目级 `<project>/.codex/config.toml`，非 JSON）：
+
+```toml
+[mcp_servers.ottok]
+command = "ottok"
+args = ["mcp", "--allow-dir", "/path/to/batch-files", "--data-level", "masked"]
+```
+
+或使用官方命令行注册：
+
+```bash
+codex mcp add ottok -- ottok mcp --allow-dir /path/to/batch-files --data-level masked
+```
+
+##### Antigravity（JSON `mcpServers`，仅全局用户级）
+
+全局用户配置文件 `~/.gemini/config/mcp_config.json`（仅支持 `user` 作用域，不支持项目级）：
 
 ```json
 {
@@ -222,20 +287,19 @@ claude mcp add ottok -- ottok mcp --allow-dir /path/to/batch-files --data-level 
 }
 ```
 
-#### 3) OpenAI Codex CLI（TOML + `codex mcp add`）
+##### 通用 MCP (JSON)（`generic-json`，仅生成与复制）
 
-Codex 使用 **TOML** 配置文件 `~/.codex/config.toml`（非 JSON）：
+适用于 **Cherry Studio**、**Cline**、**Claude Desktop** 等支持接入 DeepSeek 或任意模型的标准 stdio MCP 客户端（无固定写盘路径，复制下方 JSON 粘贴至客户端 MCP 设置即可）：
 
-```toml
-[mcp_servers.ottok]
-command = "ottok"
-args = ["mcp", "--allow-dir", "/path/to/batch-files", "--data-level", "masked"]
-```
-
-或使用官方命令行注册：
-
-```bash
-codex mcp add ottok -- ottok mcp --allow-dir /path/to/batch-files --data-level masked
+```json
+{
+  "mcpServers": {
+    "ottok": {
+      "command": "ottok",
+      "args": ["mcp", "--allow-dir", "/path/to/batch-files", "--data-level", "masked"]
+    }
+  }
+}
 ```
 
 ---
