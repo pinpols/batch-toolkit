@@ -26,6 +26,11 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ### Fixed
 
+- **MCP / Core / 桌面端超宽表头、流式画像预算与凭据脱敏解耦加固（PR #21 复审收尾）**：
+  - **超宽表流式画像与错位行统计修复（`crates/core/src/profile.rs`）**：流式字段解析替换每行全量分配并设置 `MAX_PROFILE_COLUMNS = 1024`，70,001 列超宽 CSV 峰值 RSS 由 **61.67 MiB 压降至 7.94 MiB**；修复不规则（jagged）CSV 后置新增列与缺列行的 `emptyCount` / `emptyRate` 漏算，确保全列满足 `emptyCount + nonEmptyCount == totalRows` 不变量。
+  - **资源预算与凭据脱敏彻底解耦（`crates/core/src/ai_context.rs`、`crates/cli/src/mcp/tools.rs`）**：表头分类与行脱敏全部流式化并支持 >1,024 列与 512 KiB 表头探测，表头超限时自动触发 `fail_closed_from_col` 闭环擦除；>256 字节超长表头先对完整未截断表头做凭据/PII 分类再以 SHA-256 短哈希消歧截断，避免同名碰撞与 `Raw`/`Masked` 凭据列漏检。
+  - **线缆响应预算结构化完整性（`crates/cli/src/mcp/mod.rs`）**：字符串截断改为显式自由文本白名单，严禁截断 `sha256` / `checksumValue` / `fileName` 等结构化与密码学字段；完整结构化载荷超出 `--max-response-bytes` 时显式返回 `isError: true`（`RESPONSE_BUDGET_TOO_SMALL`）且线缆帧严格不超限。
+  - **截断画像 DTO 与桌面端局部模板导出拦截（`FileProfileReport`、`src/lib/fileTemplate.ts`、`ProfileTab.tsx`、`InspectExtraTabs.tsx`）**：向 `FileProfileReport` 暴露 `omittedColumns` / `truncatedHeaders`（与 `dto_contract.rs` 对齐），桌面端展示截断告警并禁用不完整 `FileTemplate` 草案导出，同时对规范化后的重复字段名自动消歧。
 - **桌面端异步状态一致性与真机细节修复**：修复跨文件 `A → B → A` 迟到搜索回写、对账 `B → C → B` 路径切回导致旧报告复活、对账重跑失败后仍可导出旧报告、`.chk` 关联数据文件识别失败保留清单元数据、Escape 弹窗层级冒泡、平台空租户徽标显示、`BatchRenamePanel` 预览与执行快照漂移、上传任务独立 `'platform'` 槽位隔离，以及真机实测发现的 `UiBadge` 长路径旁折行问题。
 - **CodeQL 安全告警清零**：固定 `ci.yml` / `release.yml` 全部第三方 GitHub Actions 至完整 commit SHA，并拆分 `usePlatformCredentials.ts` 中的 MFA 目标与密码暂存字段以彻底消除明文凭据污点告警（#3–#10）。
 - **依赖安全升级**：升级 `src-tauri` 的 `rsa` 依赖至 `0.10.0`（消除 Dependabot #5 / RUSTSEC-2023-0071 Marvin Attack 告警并补齐混合加密随机性与非法公钥单测）；通过 `package.json` `overrides` 将传递依赖 `minimatch`（>=11.0.8）与 `glob`（>=14.0.6）升级至修复版本，清零 npm Dependabot #1/#3/#4 告警。

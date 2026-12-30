@@ -11,19 +11,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use batch_toolkit_core::{
-    analyze_log_with_progress, default_chk_path, detect_credential_header_columns,
-    detect_sensitive_header_columns, find_mcp_tool, inspect_directory_bounded,
-    inspect_file_with_progress, looks_like_header_line, mcp_analysis_tools, preview_lines_budgeted,
+    analyze_log_with_progress, default_chk_path, detect_header_mask_strategy, find_mcp_tool,
+    inspect::for_each_delimited_field, inspect_directory_bounded, inspect_file_with_progress,
+    is_credential_header, looks_like_header_line, mcp_analysis_tools, preview_lines_budgeted,
     preview_tail_budgeted, profile_file_with_progress, reconcile_files_with_progress,
     redact_secrets, sanitize_chk_verify_result, sanitize_directory_chk_report,
     sanitize_directory_inspect_report, sanitize_file_label, sanitize_inspect_report,
-    sanitize_log_analyze_report, sanitize_preview_with_header, sanitize_profile_report_with_header,
-    sanitize_reconcile_report_with_header, sanitize_search_report_with_header,
-    sanitize_sniff_result, search_file_with_progress, sniff_file, split_delimited_fields,
-    strip_known_paths_in_text, verify_chk_file_with_progress, verify_directory_chk_bounded,
-    BudgetMeta, DataAccessLevel, DirectoryChkOptions, DirectoryInspectOptions, FileInspectOptions,
-    FileSearchOptions, InspectError, LogAnalyzeOptions, PathJail, ProfileOptions, ReadBudget,
-    ReconcileOptions, SidecarError, TaskProgress, ToolSpec,
+    sanitize_log_analyze_report, sanitize_preview_with_header_hint,
+    sanitize_profile_report_with_header_hint, sanitize_reconcile_report_with_header_hint,
+    sanitize_search_report_with_header_hint, sanitize_sniff_result, search_file_with_progress,
+    sniff_file, strip_known_paths_in_text, verify_chk_file_with_progress,
+    verify_directory_chk_bounded, BudgetMeta, DataAccessLevel, DirectoryChkOptions,
+    DirectoryInspectOptions, FileInspectOptions, FileSearchOptions, HeaderHint, InspectError,
+    LogAnalyzeOptions, PathJail, ProfileOptions, ReadBudget, ReconcileOptions, SidecarError,
+    TaskProgress, ToolSpec,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -43,8 +44,11 @@ const MAX_DIR_SCAN_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// `ottok_inspect` `skipFooterLines` 硬上限（防止大宽行文件 `footer_window` 内存放大）。
 const MAX_SKIP_FOOTER_LINES: usize = 256;
 
-/// 常见分隔符候选（用于未显式传入 `delimiter` 时在 `Masked` 模式下探测敏感表头）。
+/// 常见分隔符候选（用于未显式传入 `delimiter` 时探测敏感表头）。
 const HEADER_SNIFF_DELIMITERS: [char; 4] = [',', '|', '\t', ';'];
+
+/// 首行表头探测最大读取字节数（512 KiB，确保 1,025+ 列超宽表头完整读取，超出则触发 fail-closed 保护）。
+const HEADER_PEEK_MAX_BYTES: usize = 512 * 1024;
 
 /// 工具执行错误（由外层映射为 JSON-RPC `-32800` 或 `tools/call` `isError: true`）。
 #[derive(Debug)]
@@ -326,19 +330,30 @@ impl ToolRuntime {
             profile_file_with_progress(&canonical, &opts, Some(ctx.cancel), ctx.on_progress)
                 .map_err(|e| self.map_inspect_error(e, &[raw_path]))?;
 
-        // 含 Raw 模式在内，当 hasHeader=false 时均探测首行表头提示，确保结构化凭据列在三档等级下均受保护。
-        let header_hint = if !has_header {
-            self.peek_first_line(&canonical, ctx.cancel, raw_path)?
-                .filter(|line| looks_like_header_line(line, delimiter))
+        // 含 Raw 模式在内，当 hasHeader=false 时均以 512 KiB 预算探测首行表头提示，确保结构化凭据列在三档等级下均受保护。
+        let (header_hint, header_truncated) = if !has_header {
+            let (first_line, truncated) = self.peek_first_line(&canonical, ctx.cancel, raw_path)?;
+            let keep = truncated
+                || first_line
+                    .as_deref()
+                    .is_some_and(|line| looks_like_header_line(line, delimiter));
+            if keep {
+                (first_line, truncated)
+            } else {
+                (None, false)
+            }
         } else {
-            None
+            (None, false)
         };
 
-        let (sanitized, budget, redaction_count) = sanitize_profile_report_with_header(
+        let (sanitized, budget, redaction_count) = sanitize_profile_report_with_header_hint(
             &report,
             self.data_level,
-            Some(delimiter),
-            header_hint.as_deref(),
+            HeaderHint {
+                delimiter: Some(delimiter),
+                header_line: header_hint.as_deref(),
+                header_truncated,
+            },
             inner_budget_bytes,
         );
         pack_envelope(
@@ -403,17 +418,15 @@ impl ToolRuntime {
                 .map_err(|e| self.map_inspect_error(e, &[raw_path]))?
         };
 
-        // 在 Masked 与 Raw 模式下均传递首行表头提示：
-        // 1. Masked 模式保护全部敏感 PII 列与凭据列，Raw 模式强制保护结构化凭据列（password/api_key/secret/token 等）；
-        // 2. 即使调用方传入 `hasHeader: false`，也偷看首行防止绕过列级凭据/PII 脱敏；
-        // 3. 在 `mode == "tail"` 且文件短到完整命中首行（`start_line == Some(1)`）时保留首行表头可读。
-        let (effective_delimiter, header_line, first_line_is_header) =
+        // 在 Masked 与 Raw 模式下均以 512 KiB 预算探测完整首行表头并传递 `header_truncated`（fail-closed）：
+        // 1. 覆盖 1,025+ 列超宽表头（避免 4 KiB 预览行截断导致尾部凭据列漏检）；
+        // 2. Masked 模式保护全部敏感 PII 列与凭据列，Raw 模式强制保护结构化凭据列（password/api_key/secret/token 等）；
+        // 3. 即使调用方传入 `hasHeader: false`，也偷看首行防止绕过列级凭据/PII 脱敏；
+        // 4. 在 `mode == "tail"` 且文件短到完整命中首行（`start_line == Some(1)`）时保留首行表头可读。
+        let (effective_delimiter, header_line, header_truncated, first_line_is_header) =
             if self.data_level != DataAccessLevel::Metadata {
-                let first_line_peek = if mode == "head" && start_line == 1 {
-                    preview.lines.first().cloned()
-                } else {
-                    self.peek_first_line(&canonical, ctx.cancel, raw_path)?
-                };
+                let (first_line_peek, peek_truncated) =
+                    self.peek_first_line(&canonical, ctx.cancel, raw_path)?;
                 let detected_delim = delimiter.or_else(|| {
                     first_line_peek
                         .as_deref()
@@ -426,32 +439,41 @@ impl ToolRuntime {
 
                 if has_header {
                     if mode == "head" && start_line == 1 {
-                        (detected_delim, None, true)
+                        (detected_delim, first_line_peek, peek_truncated, true)
                     } else if mode == "tail" {
                         let tail_starts_at_header = preview.start_line == Some(1);
-                        (detected_delim, first_line_peek, tail_starts_at_header)
+                        (
+                            detected_delim,
+                            first_line_peek,
+                            peek_truncated,
+                            tail_starts_at_header,
+                        )
                     } else {
-                        (detected_delim, first_line_peek, false)
+                        (detected_delim, first_line_peek, peek_truncated, false)
                     }
-                } else if peek_has_sensitive_header {
-                    // 阻断 hasHeader=false 绕过：仍按首行表头对所有行执行列脱敏。
-                    (detected_delim, first_line_peek, false)
+                } else if peek_has_sensitive_header || peek_truncated {
+                    // 阻断 hasHeader=false 绕过：仍按首行表头（及超长截断 fail-closed）对所有行执行列脱敏。
+                    (detected_delim, first_line_peek, peek_truncated, false)
                 } else {
-                    (detected_delim, None, false)
+                    (detected_delim, None, false, false)
                 }
             } else {
                 (
                     delimiter,
                     None,
+                    false,
                     has_header && mode == "head" && start_line == 1,
                 )
             };
 
-        let (sanitized, mut budget, redaction_count) = sanitize_preview_with_header(
+        let (sanitized, mut budget, redaction_count) = sanitize_preview_with_header_hint(
             &preview,
             self.data_level,
-            effective_delimiter,
-            header_line.as_deref(),
+            HeaderHint {
+                delimiter: effective_delimiter,
+                header_line: header_line.as_deref(),
+                header_truncated,
+            },
             first_line_is_header,
             inner_budget_bytes,
         );
@@ -503,22 +525,34 @@ impl ToolRuntime {
             search_file_with_progress(&canonical, &opts, Some(ctx.cancel), ctx.on_progress)
                 .map_err(|e| self.map_inspect_error(e, &[raw_path]))?;
 
-        // Masked 与 Raw 模式均传递首行表头提示，确保结构化凭据列在 Raw 模式下也强制擦除。
-        let (eff_delim, header_hint) = if self.data_level != DataAccessLevel::Metadata {
-            let first_line = self.peek_first_line(&canonical, ctx.cancel, raw_path)?;
+        // Masked 与 Raw 模式均以 512 KiB 预算探测首行表头并透传 header_truncated，确保超宽表头凭据列在 Raw 下也强制擦除。
+        let (eff_delim, header_hint, header_truncated) = if self.data_level
+            != DataAccessLevel::Metadata
+        {
+            let (first_line, truncated) = self.peek_first_line(&canonical, ctx.cancel, raw_path)?;
             let d = delimiter.or_else(|| first_line.as_deref().and_then(infer_header_delimiter));
-            let hint =
-                first_line.filter(|line| d.is_some_and(|ch| looks_like_header_line(line, ch)));
-            (d, hint)
+            let keep = truncated
+                || first_line
+                    .as_deref()
+                    .zip(d)
+                    .is_some_and(|(line, ch)| looks_like_header_line(line, ch));
+            if keep {
+                (d, first_line, truncated)
+            } else {
+                (d, None, false)
+            }
         } else {
-            (delimiter, None)
+            (delimiter, None, false)
         };
 
-        let (sanitized, budget, redaction_count) = sanitize_search_report_with_header(
+        let (sanitized, budget, redaction_count) = sanitize_search_report_with_header_hint(
             &report,
             self.data_level,
-            eff_delim,
-            header_hint.as_deref(),
+            HeaderHint {
+                delimiter: eff_delim,
+                header_line: header_hint.as_deref(),
+                header_truncated,
+            },
             inner_budget_bytes,
         );
         pack_envelope(
@@ -683,25 +717,37 @@ impl ToolRuntime {
         )
         .map_err(|e| self.map_inspect_error(e, &[raw_left, raw_right]))?;
 
-        // Masked 与 Raw 模式均传递首行表头提示，确保对账差异中的结构化凭据列在 Raw 模式下也强制擦除。
-        let header_hint = if self.data_level != DataAccessLevel::Metadata {
-            let left_first = self.peek_first_line(&canonical_left, ctx.cancel, raw_left)?;
-            let candidate = if left_first.is_some() {
-                left_first
+        // Masked 与 Raw 模式均以 512 KiB 预算探测首行表头并透传 header_truncated，确保超宽表头对账差异中的凭据列强制擦除。
+        let (header_hint, header_truncated) = if self.data_level != DataAccessLevel::Metadata {
+            let (left_first, left_trunc) =
+                self.peek_first_line(&canonical_left, ctx.cancel, raw_left)?;
+            let (candidate, truncated) = if left_first.is_some() {
+                (left_first, left_trunc)
             } else {
                 self.peek_first_line(&canonical_right, ctx.cancel, raw_right)?
             };
-            candidate.filter(|line| looks_like_header_line(line, delimiter))
+            let keep = truncated
+                || candidate
+                    .as_deref()
+                    .is_some_and(|line| looks_like_header_line(line, delimiter));
+            if keep {
+                (candidate, truncated)
+            } else {
+                (None, false)
+            }
         } else {
-            None
+            (None, false)
         };
 
-        let (sanitized, budget, redaction_count) = sanitize_reconcile_report_with_header(
+        let (sanitized, budget, redaction_count) = sanitize_reconcile_report_with_header_hint(
             &report,
             self.data_level,
             &effective_key_cols,
-            Some(delimiter),
-            header_hint.as_deref(),
+            HeaderHint {
+                delimiter: Some(delimiter),
+                header_line: header_hint.as_deref(),
+                header_truncated,
+            },
             inner_budget_bytes,
         );
         pack_envelope(
@@ -746,21 +792,27 @@ impl ToolRuntime {
         )
     }
 
+    /// 以 512 KiB 预算流式读取首行表头并返回 `(首行文本, 首行是否因超出预算被截断)`。
     fn peek_first_line(
         &self,
         canonical: &Path,
         cancel: &AtomicBool,
         raw_path: &str,
-    ) -> Result<Option<String>, ToolExecutionError> {
+    ) -> Result<(Option<String>, bool), ToolExecutionError> {
         let header_budget = ReadBudget {
             max_lines: 1,
-            max_bytes: 4096,
-            max_line_bytes: 4096,
+            max_bytes: HEADER_PEEK_MAX_BYTES,
+            max_line_bytes: HEADER_PEEK_MAX_BYTES,
             max_duration_ms: 2_000,
         };
         let header_preview = preview_lines_budgeted(canonical, 1, &header_budget, Some(cancel))
             .map_err(|e| self.map_inspect_error(e, &[raw_path]))?;
-        Ok(header_preview.lines.into_iter().next())
+        let line_truncated = header_preview.truncated_lines > 0
+            || matches!(
+                header_preview.truncation_reason.as_deref(),
+                Some("MAX_LINE_BYTES_REACHED" | "MAX_BYTES_REACHED" | "MAX_DURATION_REACHED")
+            );
+        Ok((header_preview.lines.into_iter().next(), line_truncated))
     }
 
     fn validate_file_path(&self, raw_path: &str) -> Result<PathBuf, ToolExecutionError> {
@@ -897,13 +949,19 @@ fn infer_header_delimiter(line: &str) -> Option<char> {
     })
 }
 
+/// 零 `Vec<String>` 分配流式探测首行是否包含至少 2 列且存在任一敏感 PII 或凭据表头。
 fn line_has_sensitive_header(line: &str, delimiter: char) -> bool {
-    let fields = split_delimited_fields(line, delimiter, true);
-    if fields.len() < 2 {
-        return false;
-    }
-    !detect_sensitive_header_columns(&fields).is_empty()
-        || !detect_credential_header_columns(&fields).is_empty()
+    let mut field_count = 0usize;
+    let mut has_sensitive = false;
+    for_each_delimited_field(line, delimiter, true, |_idx, cell| {
+        field_count += 1;
+        if !has_sensitive
+            && (is_credential_header(cell) || detect_header_mask_strategy(cell).is_some())
+        {
+            has_sensitive = true;
+        }
+    });
+    field_count >= 2 && has_sensitive
 }
 
 fn to_core_data_level(arg: McpDataLevelArg) -> DataAccessLevel {

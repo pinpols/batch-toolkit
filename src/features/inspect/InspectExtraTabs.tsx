@@ -5,7 +5,12 @@ import { ProfileTab } from '@/features/inspect/ProfileTab'
 import { SchemaContractTab } from '@/features/inspect/SchemaContractTab'
 import type { InspectTaskCallbacks } from '@/features/inspect/types'
 import { buildFileScopeKey, useScopedVersion } from '@/hooks/useScopedVersion'
-import { buildBatchConsoleFileTemplate, buildTenantPackageSchemaPreset } from '@/lib/fileTemplate'
+import {
+  buildBatchConsoleFileTemplate,
+  buildTenantPackageSchemaPreset,
+  describeProfileTruncation,
+  isProfileReportTruncated,
+} from '@/lib/fileTemplate'
 import { formatBytes } from '@/lib/format'
 import {
   createTaskId,
@@ -182,10 +187,23 @@ export function InspectExtraTabs({
 
   async function handleExportFileTemplateFromProfile() {
     if (!profileReport) return
+    if (isProfileReportTruncated(profileReport)) {
+      onNotify(
+        'error',
+        `列级画像已截断（${describeProfileTruncation(profileReport)}），已阻止导出不完整的 FileTemplate 草案`,
+      )
+      return
+    }
     const requestPath = filePath
     const requestVersion = captureVersion()
     const snapshotSeq = profileSeqRef.current
-    const draft = buildBatchConsoleFileTemplate(profileReport, delimiter || ',')
+    let draft: ReturnType<typeof buildBatchConsoleFileTemplate>
+    try {
+      draft = buildBatchConsoleFileTemplate(profileReport, delimiter || ',')
+    } catch (error) {
+      onNotify('error', error instanceof Error ? error.message : String(error))
+      return
+    }
     const target = await pickSavePath(`${draft.templateName}.file-template.json`)
     if (
       !target ||
@@ -269,7 +287,10 @@ export function InspectExtraTabs({
         },
         (progress) => onTaskProgress(taskId, progress),
       )
-      const summary = `画像完成：${report.columnCount} 列 / ${report.totalRows.toLocaleString()} 行`
+      const truncationSuffix = isProfileReportTruncated(report)
+        ? `（${describeProfileTruncation(report)}）`
+        : ''
+      const summary = `画像完成：${report.columnCount} 列 / ${report.totalRows.toLocaleString()} 行${truncationSuffix}`
       outcome = { status: 'success', summary }
       if (
         !isVersionCurrent(requestVersion) ||

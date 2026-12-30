@@ -320,4 +320,172 @@ describe('InspectPanel (React)', () => {
     expect(screen.queryByText(`SHA-256: ${'2'.repeat(64)}`)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /导出 MD/ })).not.toBeInTheDocument()
   })
+
+  it('shows truncation warning banner and disables FileTemplate draft export for truncated profile reports', async () => {
+    mocks.profileFile.mockResolvedValueOnce({
+      filePath: '/tmp/wide.csv',
+      totalRows: 42,
+      columnCount: 1025,
+      omittedColumns: 1023,
+      truncatedHeaders: 2,
+      elapsedMs: 16,
+      columns: [
+        {
+          columnIndex: 0,
+          name: 'col_0',
+          nonEmptyCount: 42,
+          emptyCount: 0,
+          emptyRate: 0,
+          minByteLen: 1,
+          maxByteLen: 4,
+          numericCount: 0,
+          numericMin: null,
+          numericMax: null,
+          numericSum: null,
+          distinctCapped: false,
+          topValues: [],
+        },
+        {
+          columnIndex: 1,
+          name: 'col_1',
+          nonEmptyCount: 42,
+          emptyCount: 0,
+          emptyRate: 0,
+          minByteLen: 1,
+          maxByteLen: 4,
+          numericCount: 0,
+          numericMin: null,
+          numericMax: null,
+          numericSum: null,
+          distinctCapped: false,
+          topValues: [],
+        },
+      ],
+    })
+
+    const onNotify = vi.fn()
+    renderInspect({
+      filePath: '/tmp/wide.csv',
+      sniff: sniffFixture({ fileName: 'wide.csv', byteSize: 30_000_000 }),
+      onNotify,
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: '列级画像' }))
+    fireEvent.click(screen.getByRole('button', { name: /开始统计/ }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('画像已截断')
+    expect(alert).toHaveTextContent('2 / 1025')
+    expect(alert).toHaveTextContent('已省略 1023 列')
+    expect(alert).toHaveTextContent('2 个超长表头已截断')
+
+    const exportBtn = screen.getByRole('button', { name: /导出模板草案/ })
+    expect(exportBtn).toBeDisabled()
+    expect(exportBtn).toHaveAttribute('title', expect.stringContaining('2 / 1025'))
+    expect(exportBtn).toHaveAttribute('title', expect.stringContaining('2 个超长表头已截断'))
+    fireEvent.click(exportBtn)
+    expect(mocks.pickSavePath).not.toHaveBeenCalled()
+  })
+
+  it('disables export on truncatedHeaders-only report and allows export on complete profile report', async () => {
+    mocks.profileFile
+      .mockResolvedValueOnce({
+        filePath: '/tmp/header_trunc.csv',
+        totalRows: 10,
+        columnCount: 1,
+        omittedColumns: 0,
+        truncatedHeaders: 1,
+        elapsedMs: 5,
+        columns: [
+          {
+            columnIndex: 0,
+            name: 'very_long_header…#12345678',
+            nonEmptyCount: 10,
+            emptyCount: 0,
+            emptyRate: 0,
+            minByteLen: 1,
+            maxByteLen: 4,
+            numericCount: 0,
+            numericMin: null,
+            numericMax: null,
+            numericSum: null,
+            distinctCapped: false,
+            topValues: [],
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        filePath: '/tmp/header_trunc.csv',
+        totalRows: 10,
+        columnCount: 2,
+        omittedColumns: 0,
+        truncatedHeaders: 0,
+        elapsedMs: 4,
+        columns: [
+          {
+            columnIndex: 0,
+            name: 'order_id',
+            nonEmptyCount: 10,
+            emptyCount: 0,
+            emptyRate: 0,
+            minByteLen: 4,
+            maxByteLen: 8,
+            numericCount: 0,
+            numericMin: null,
+            numericMax: null,
+            numericSum: null,
+            distinctCapped: false,
+            topValues: [],
+          },
+          {
+            columnIndex: 1,
+            name: 'order_id',
+            nonEmptyCount: 10,
+            emptyCount: 0,
+            emptyRate: 0,
+            minByteLen: 4,
+            maxByteLen: 8,
+            numericCount: 0,
+            numericMin: null,
+            numericMax: null,
+            numericSum: null,
+            distinctCapped: false,
+            topValues: [],
+          },
+        ],
+      })
+    mocks.pickSavePath.mockResolvedValueOnce('/tmp/header_trunc.file-template.json')
+    mocks.writeTextFile.mockResolvedValueOnce(undefined)
+
+    const onNotify = vi.fn()
+    renderInspect({
+      filePath: '/tmp/header_trunc.csv',
+      sniff: sniffFixture({ fileName: 'header_trunc.csv', byteSize: 30_000_000 }),
+      onNotify,
+    })
+
+    fireEvent.click(screen.getByRole('tab', { name: '列级画像' }))
+    fireEvent.click(screen.getByRole('button', { name: /开始统计/ }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('含 1 个超长表头已截断')
+
+    const exportBtn = screen.getByRole('button', { name: /导出模板草案/ })
+    expect(exportBtn).toBeDisabled()
+    expect(exportBtn).toHaveAttribute('title', expect.stringContaining('1 个超长表头已截断'))
+    expect(mocks.pickSavePath).not.toHaveBeenCalled()
+
+    // 重新统计返回完整报告后，告警消失且导出恢复可用（含重名列自动去重）
+    fireEvent.click(screen.getByRole('button', { name: /开始统计/ }))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+
+    const enabledExportBtn = screen.getByRole('button', { name: /导出模板草案/ })
+    expect(enabledExportBtn).toBeEnabled()
+    fireEvent.click(enabledExportBtn)
+
+    await waitFor(() => expect(mocks.writeTextFile).toHaveBeenCalledTimes(1))
+    const [, writtenJson] = mocks.writeTextFile.mock.calls[0] as [string, string]
+    expect(writtenJson).toContain('"fieldName": "order_id"')
+    expect(writtenJson).toContain('"fieldName": "order_id_2"')
+  })
 })

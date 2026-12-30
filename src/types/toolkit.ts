@@ -477,6 +477,8 @@ export interface FileProfileReport {
   filePath: string
   totalRows: number
   columnCount: number
+  omittedColumns?: number
+  truncatedHeaders?: number
   columns: ColumnProfile[]
   elapsedMs: number
 }
