@@ -1,4 +1,5 @@
 mod args;
+mod mcp;
 
 use std::process::ExitCode;
 
@@ -839,5 +840,28 @@ fn run_cli() -> ExitCode {
             Ok(report) => print_json(&report),
             Err(err) => fail_err(err),
         },
+        Commands::Mcp {
+            allow_dir,
+            unrestricted_paths,
+            data_level,
+            max_response_bytes,
+            max_session_bytes,
+            max_concurrent,
+            max_input_bytes,
+        } => {
+            let config = mcp::McpServerConfig {
+                allowed_dirs: allow_dir,
+                unrestricted_paths,
+                data_level,
+                max_response_bytes,
+                max_session_bytes,
+                max_concurrent,
+                max_input_bytes,
+            };
+            match mcp::run_mcp_server(config) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => fail_err(err),
+            }
+        }
     }
 }

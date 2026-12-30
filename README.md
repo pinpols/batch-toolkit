@@ -1,6 +1,6 @@
 # <img src="assets/app-icon.png" alt="OttoK" width="32" height="32" align="absmiddle" /> OttoK (`batch-toolkit`)
 
-**OttoK**（仓库 `batch-toolkit`，CLI 命令 `ottok`）是纯离线、零后端依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + React 19 + Vite + TypeScript + Tailwind CSS v4 + Zustand**），隶属 **OtterFlow** 产品家族，与 [`batch-platform`](https://github.com/pinpols/batch-platform) / [`batch-console`](https://github.com/pinpols/batch-console) 完全解耦，通过独立 GitHub Releases 分发。
+**OttoK**（仓库 `batch-toolkit`，CLI 命令 `ottok`）是离线优先、零后端强依赖的批处理大文件桌面与 CLI 工具箱（**Rust + Tauri 2 + React 19 + Vite + TypeScript + Tailwind CSS v4 + Zustand**），隶属 **OtterFlow** 产品家族，与 [`batch-platform`](https://github.com/pinpols/batch-platform) / [`batch-console`](https://github.com/pinpols/batch-console) 完全解耦，通过独立 GitHub Releases 分发。
 
 > **分支说明**：主分支 `main` 已正式切换为 **React 19** 桌面端；经全量加固与复核通过的 **Vue 3** 最终维护版已作为最新冻结分支归档在 `archive/vue-final`（原始冻结标签 `baseline/vue-final`）。
 
@@ -41,18 +41,19 @@ OttoK 将批处理运维与研发高频的大文件预检、伴随清单验签�
 
 ### 3. 检索、清洗、转码、分合与造数
 
-| CLI 命令                                       | 能力说明                                                                                 |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `ottok preview` / `search`                     | 流式预览任意行范围或 `--tail` 末尾行；按关键词或指定列检索并可选导出命中行               |
-| `ottok clean` / `normalize` / `align`          | 一键坏行剥离、去 BOM 与统一换行符（LF/CRLF）、分隔符列数对齐修复                         |
-| `ottok fixed-check` / `fixed-convert`          | 定长文件 UTF-8/GBK 精确字节宽检测对齐，以及定长 ↔ 分隔符流式互转                         |
-| `ottok detect-encoding` / `transcode` / `gzip` | 字符集探测、GB18030/GBK/UTF-16/Windows-1252 → UTF-8 流式转码与 `.gz` 压缩解压            |
-| `ottok split` / `split-column` / `merge`       | 按行数/字节数/列值分组拆分（可选保留表头并自动生成 `.chk`）及按序合并                    |
-| `ottok mask` / `mock` / `run-recipe`           | 按列规则离线脱敏、仿真大文件造数（含坏行注入），以及 `.ottok-recipe.json` 多步流水线编排 |
+| CLI 命令                                       | 能力说明                                                                                              |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `ottok preview` / `search`                     | 流式预览任意行范围或 `--tail` 末尾行；按关键词或指定列检索并可选导出命中行                            |
+| `ottok clean` / `normalize` / `align`          | 一键坏行剥离、去 BOM 与统一换行符（LF/CRLF）、分隔符列数对齐修复                                      |
+| `ottok fixed-check` / `fixed-convert`          | 定长文件 UTF-8/GBK 精确字节宽检测对齐，以及定长 ↔ 分隔符流式互转                                      |
+| `ottok detect-encoding` / `transcode` / `gzip` | 字符集探测、GB18030/GBK/UTF-16/Windows-1252 → UTF-8 流式转码与 `.gz` 压缩解压                         |
+| `ottok split` / `split-column` / `merge`       | 按行数/字节数/列值分组拆分（可选保留表头并自动生成 `.chk`）及按序合并                                 |
+| `ottok mask` / `mock` / `run-recipe`           | 按列规则离线脱敏、仿真大文件造数（含坏行注入），以及 `.ottok-recipe.json` 多步流水线编排              |
+| `ottok mcp`                                    | 纯本地 stdio MCP 分析服务（10 个只读/受控临时空间分析工具，强制路径围栏、三级数据脱敏与流式字节预算） |
 
 ## 安全与离线承诺
 
-- **100% 纯离线、零后端依赖**：桌面端与 CLI 全程本机运行，不连接外部服务，不上传任何业务数据或文件元数据。
+- **默认 100% 纯离线、零后端强依赖**：`crates/core` 与 `ottok` CLI（含纯本地 stdio 的 `ottok mcp`）严禁引入任何网络或数据库依赖，可在完全断网环境 100% 运行；桌面端 `src-tauri` 默认零自动外联、零遥测，仅保留用户手动触发的更新检查与单一默认关闭开关 `platformEnabled=false`（可选 OtterFlow 平台联动，会话 Cookie 仅驻内存），不内置 LLM 联网通道或 API Key 管理；AI 接入统一通过纯本地 stdio `ottok mcp`（默认 `--data-level masked`，显式 `--data-level raw` 仍强制脱敏凭据与令牌；详见 [docs/AI_INTEGRATION.md](docs/AI_INTEGRATION.md)）。
 - **恒定内存流式引擎**：大文件巡检、检索、清洗、转码与对账均采用流式分块读取，避免整文件加载导致内存溢出。
 - **原子写入与路径围栏**：写盘操作统一走原子落盘与路径边界校验，降低中途失败导致目标文件损坏或越界覆盖的风险。
 - **与平台协议对齐但零耦合**：原生兼容 `batch-platform` 的 `file-sidecar-manifest-v1` `.chk` 清单格式，独立构建与发版。
@@ -160,15 +161,16 @@ VITE_BATCH_TOOLKIT_DOWNLOAD_URL=https://github.com/pinpols/batch-toolkit/release
 
 ## 文档导航
 
-| 文档                                             | 说明                               |
-| ------------------------------------------------ | ---------------------------------- |
-| [产品需求规格 (PRD)](docs/PRD.md)                | 离线工具箱定位、场景与功能规格     |
-| [业务蓝图与路线图](docs/ROADMAP.md)              | 三阶段演进规划与里程碑             |
-| [Rust 编码规范](docs/RUST_STANDARDS.md)          | 流式处理、错误处理与安全边界规范   |
-| [UI 设计与交互规范](docs/UI_DESIGN_STANDARDS.md) | 桌面端视觉语言与交互范式           |
-| [工程规范与集成指南](docs/ENGINEERING.md)        | CI 门禁、构建与零耦合集成规范      |
-| [React 迁移与验收记录](docs/REACT_MIGRATION.md)  | M0–M6 切换记录、真机实测与回退基线 |
-| [AGENTS.md](AGENTS.md)                           | 开发约定与工程红线                 |
+| 文档                                             | 说明                                            |
+| ------------------------------------------------ | ----------------------------------------------- |
+| [产品需求规格 (PRD)](docs/PRD.md)                | 离线工具箱定位、场景与功能规格                  |
+| [业务蓝图与路线图](docs/ROADMAP.md)              | 三阶段演进规划与里程碑                          |
+| [Rust 编码规范](docs/RUST_STANDARDS.md)          | 流式处理、错误处理与安全边界规范                |
+| [UI 设计与交互规范](docs/UI_DESIGN_STANDARDS.md) | 桌面端视觉语言与交互范式                        |
+| [工程规范与集成指南](docs/ENGINEERING.md)        | CI 门禁、构建与零耦合集成规范                   |
+| [React 迁移与验收记录](docs/REACT_MIGRATION.md)  | M0–M6 切换记录、真机实测与回退基线              |
+| [AI 接入与 MCP 规范](docs/AI_INTEGRATION.md)     | 纯本地 stdio `ottok mcp`（A0–A2）规范与宿主配置 |
+| [AGENTS.md](AGENTS.md)                           | 开发约定与工程红线                              |
 
 ## 版本演进与许可
 

@@ -317,9 +317,9 @@ where
     let mut lf_lines: u64 = 0;
     let mut crlf_lines: u64 = 0;
     let mut state = ValidationState::new(options, max_issues);
-    // 固定长度滑动窗口，用于跳过尾部 skip_footer_lines 行（常数内存）
-    let mut footer_window: VecDeque<PendingLine> =
-        VecDeque::with_capacity(options.skip_footer_lines.saturating_add(1));
+    // 固定长度轻量摘要滑动窗口：仅保存每行 O(1) 校验摘要（零原始行字节缓存），彻底消除 skip_footer_lines 内存放大
+    let mut footer_window: VecDeque<PendingLineSummary> =
+        VecDeque::with_capacity(options.skip_footer_lines.min(1024).saturating_add(1));
 
     loop {
         if line_count.is_multiple_of(256) && is_cancelled(cancel) {
@@ -357,16 +357,14 @@ where
         }
 
         if line_count > options.skip_header_lines {
+            let summary = PendingLineSummary::evaluate(line_count, content_bytes, options);
             if options.skip_footer_lines == 0 {
-                state.validate_bytes(line_count, content_bytes);
+                state.validate_summary(summary);
             } else {
-                footer_window.push_back(PendingLine {
-                    line_number: line_count,
-                    bytes: content_bytes.to_vec(),
-                });
+                footer_window.push_back(summary);
                 if footer_window.len() > options.skip_footer_lines {
                     if let Some(ready) = footer_window.pop_front() {
-                        state.validate_bytes(ready.line_number, &ready.bytes);
+                        state.validate_summary(ready);
                     }
                 }
             }
@@ -417,9 +415,37 @@ where
     Ok((report, sparse_index))
 }
 
-struct PendingLine {
+/// 单行 O(1) 轻量预检摘要：仅占用常数栈空间，绝不缓存原始行字节，避免 `skip_footer_lines` 导致 RSS 放大。
+#[derive(Debug, Clone, Copy)]
+struct PendingLineSummary {
     line_number: u64,
-    bytes: Vec<u8>,
+    byte_len: usize,
+    invalid_utf8_offset: Option<usize>,
+    delimited_cols: Option<usize>,
+}
+
+impl PendingLineSummary {
+    fn evaluate(line_number: u64, content_bytes: &[u8], options: &FileInspectOptions) -> Self {
+        match std::str::from_utf8(content_bytes) {
+            Ok(text) => {
+                let delimited_cols = options
+                    .delimiter
+                    .map(|delim| count_delimited_fields(text, delim, options.csv_quoted));
+                Self {
+                    line_number,
+                    byte_len: content_bytes.len(),
+                    invalid_utf8_offset: None,
+                    delimited_cols,
+                }
+            }
+            Err(err) => Self {
+                line_number,
+                byte_len: content_bytes.len(),
+                invalid_utf8_offset: Some(err.valid_up_to()),
+                delimited_cols: None,
+            },
+        }
+    }
 }
 
 struct ValidationState<'a> {
@@ -443,48 +469,41 @@ impl<'a> ValidationState<'a> {
         }
     }
 
-    fn validate_bytes(&mut self, line_number: u64, content_bytes: &[u8]) {
+    fn validate_summary(&mut self, summary: PendingLineSummary) {
         if let Some(expected_width) = self.options.fixed_byte_width {
-            if content_bytes.len() != expected_width {
+            if summary.byte_len != expected_width {
                 self.format_mismatch_lines += 1;
                 if self.issues.len() < self.max_issues {
                     self.issues.push(LineIssue {
-                        line_number,
+                        line_number: summary.line_number,
                         kind: "FIXED_WIDTH_MISMATCH".to_string(),
                         detail: format!(
                             "期望 {} 字节，实际 {} 字节",
-                            expected_width,
-                            content_bytes.len()
+                            expected_width, summary.byte_len
                         ),
                     });
                 }
             }
         }
 
-        match std::str::from_utf8(content_bytes) {
-            Ok(text) => {
-                if let Some(delim) = self.options.delimiter {
-                    let cols = count_delimited_fields(text, delim, self.options.csv_quoted);
-                    let expected = *self.expected_columns.get_or_insert(cols);
-                    if cols != expected {
-                        self.format_mismatch_lines += 1;
-                        if self.issues.len() < self.max_issues {
-                            self.issues.push(LineIssue {
-                                line_number,
-                                kind: "COLUMN_COUNT_MISMATCH".to_string(),
-                                detail: format!("期望 {} 列，实际 {} 列", expected, cols),
-                            });
-                        }
-                    }
-                }
+        if let Some(offset) = summary.invalid_utf8_offset {
+            self.invalid_utf8_lines += 1;
+            if self.issues.len() < self.max_issues {
+                self.issues.push(LineIssue {
+                    line_number: summary.line_number,
+                    kind: "INVALID_UTF8".to_string(),
+                    detail: format!("偏移 {} 处包含非法 UTF-8 字节", offset),
+                });
             }
-            Err(err) => {
-                self.invalid_utf8_lines += 1;
+        } else if let Some(cols) = summary.delimited_cols {
+            let expected = *self.expected_columns.get_or_insert(cols);
+            if cols != expected {
+                self.format_mismatch_lines += 1;
                 if self.issues.len() < self.max_issues {
                     self.issues.push(LineIssue {
-                        line_number,
-                        kind: "INVALID_UTF8".to_string(),
-                        detail: format!("偏移 {} 处包含非法 UTF-8 字节", err.valid_up_to()),
+                        line_number: summary.line_number,
+                        kind: "COLUMN_COUNT_MISMATCH".to_string(),
+                        detail: format!("期望 {} 列，实际 {} 列", expected, cols),
                     });
                 }
             }
@@ -581,5 +600,50 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, InspectError::Cancelled));
+    }
+
+    #[test]
+    fn skip_footer_lines_validates_wide_lines_in_constant_memory_without_buffering_raw_bytes() {
+        let mut tmp = NamedTempFile::new().unwrap();
+        // 65 行每行 ~1 MiB（第 1 行 3 列，后 64 行作为表尾仅 1 列，应全部被跳过且不缓存 64 MiB 原始字节）
+        let pad = "x".repeat(1024 * 1024);
+        writeln!(tmp, "a,b,{pad}").unwrap();
+        for _ in 0..64 {
+            writeln!(tmp, "FOOTER_{pad}").unwrap();
+        }
+        tmp.flush().unwrap();
+
+        let report = inspect_file(
+            tmp.path(),
+            &FileInspectOptions {
+                delimiter: Some(','),
+                csv_quoted: true,
+                fixed_byte_width: None,
+                max_issues: Some(10),
+                skip_header_lines: 0,
+                skip_footer_lines: 64,
+            },
+        )
+        .unwrap();
+        assert!(report.healthy);
+        assert_eq!(report.line_count, 65);
+        assert_eq!(report.expected_columns, Some(3));
+        assert_eq!(report.format_mismatch_lines, 0);
+
+        // 若所有非表头行都被 skip_footer_lines 跳过，expected_columns 保持 None
+        let all_skipped = inspect_file(
+            tmp.path(),
+            &FileInspectOptions {
+                delimiter: Some(','),
+                csv_quoted: true,
+                fixed_byte_width: None,
+                max_issues: Some(10),
+                skip_header_lines: 1,
+                skip_footer_lines: 64,
+            },
+        )
+        .unwrap();
+        assert!(all_skipped.healthy);
+        assert_eq!(all_skipped.expected_columns, None);
     }
 }

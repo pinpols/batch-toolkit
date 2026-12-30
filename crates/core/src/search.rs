@@ -63,6 +63,14 @@ pub fn search_file_with_progress<F>(
 where
     F: FnMut(TaskProgress),
 {
+    let detected = crate::encoding::detect_encoding(path)?;
+    let non_utf8_enc = match detected.detected.as_str() {
+        "GB18030" => Some(encoding_rs::GB18030),
+        "GBK" => Some(encoding_rs::GBK),
+        "WINDOWS-1252" => Some(encoding_rs::WINDOWS_1252),
+        _ => None,
+    };
+
     let file = File::open(path).map_err(|source| InspectError::Io {
         path: path.display().to_string(),
         source,
@@ -125,7 +133,11 @@ where
         line_number += 1;
 
         let trimmed = trim_crlf(&buf);
-        let text = String::from_utf8_lossy(trimmed);
+        let text: std::borrow::Cow<'_, str> = if let Some(enc) = non_utf8_enc {
+            enc.decode_without_bom_handling(trimmed).0
+        } else {
+            String::from_utf8_lossy(trimmed)
+        };
         let matched = if needle.is_empty() {
             false
         } else if let (Some(col_idx), Some(delim)) = (options.column_index, options.delimiter) {
@@ -305,5 +317,55 @@ mod tests {
 
         assert!(matches!(err, InspectError::Cancelled));
         assert_eq!(fs::read_to_string(&export).unwrap(), "PRESERVED_CONTENT\n");
+    }
+
+    #[test]
+    fn searches_gb18030_chinese_csv_without_mojibake() {
+        let dir = tempdir().unwrap();
+        let data = dir.path().join("gbk_orders.csv");
+        let (encoded, _, _) = encoding_rs::GB18030.encode(
+            "交易号,姓名,手机号,金额,备注\r\nTX001,张三丰,13812345678,100.50,正常入账\r\nTX002,李四,13912345678,200.00,退款\r\n",
+        );
+        fs::write(&data, encoded).unwrap();
+
+        let by_cn = search_file_with_progress(
+            &data,
+            &FileSearchOptions {
+                query: "张三丰".to_string(),
+                case_sensitive: false,
+                column_index: None,
+                delimiter: None,
+                csv_quoted: true,
+                max_matches: Some(10),
+                export_path: None,
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(by_cn.total_matches, 1);
+        assert_eq!(by_cn.matches[0].line_number, 2);
+        assert!(by_cn.matches[0].preview.contains("张三丰"));
+        assert!(by_cn.matches[0].preview.contains("正常入账"));
+        assert!(!by_cn.matches[0].preview.contains('\u{FFFD}'));
+
+        let by_id = search_file_with_progress(
+            &data,
+            &FileSearchOptions {
+                query: "TX001".to_string(),
+                case_sensitive: false,
+                column_index: Some(0),
+                delimiter: Some(','),
+                csv_quoted: true,
+                max_matches: Some(10),
+                export_path: None,
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(by_id.total_matches, 1);
+        assert!(by_id.matches[0].preview.contains("张三丰"));
+        assert!(!by_id.matches[0].preview.contains('\u{FFFD}'));
     }
 }

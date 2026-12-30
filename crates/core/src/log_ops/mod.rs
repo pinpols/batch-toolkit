@@ -243,14 +243,16 @@ fn detect_log_level(line: &str) -> LogLevel {
     }
 }
 
-/// 归一化异常消息/堆栈首行，去除数字、UUID、十六进制地址，生成稳定指纹。
+/// 归一化异常消息/堆栈首行，先擦除凭据/密钥再去除数字，生成稳定且不泄露凭据的指纹。
 fn build_error_fingerprint(first_line: &str, exception_line: Option<&str>) -> String {
     let raw = exception_line.unwrap_or(first_line);
+    // 先擦除 Bearer / JWT / API Key / token= / password= 等凭据，防止数字归一化破坏密钥匹配导致半截泄露
+    let (redacted_raw, _) = crate::ai_context::redact_secrets(raw);
     // 去掉行首时间戳与常见方括号线程信息
-    let trimmed = if raw.len() > 24 && extract_line_timestamp(raw).is_some() {
-        raw[19..].trim_start()
+    let trimmed = if redacted_raw.len() > 24 && extract_line_timestamp(&redacted_raw).is_some() {
+        redacted_raw[19..].trim_start()
     } else {
-        raw.trim()
+        redacted_raw.trim()
     };
 
     let mut out = String::with_capacity(trimmed.len().min(140));
@@ -322,6 +324,25 @@ java.lang.NullPointerException: missing account 9982
         assert!(report.top_errors[0]
             .sample_snippet
             .contains("BatchStep.java:42"));
+    }
+
+    #[test]
+    fn error_fingerprint_redacts_secrets_before_digit_normalization() {
+        let dir = tempdir().unwrap();
+        let log = dir.path().join("auth.log");
+        fs::write(
+            &log,
+            "2026-12-29 10:00:01 ERROR [main] AuthException: Bearer ab1SecretTokenXYZ key=sk-a1bcdefghij token=URL_TOK_99\n",
+        )
+        .unwrap();
+
+        let report =
+            analyze_log_with_progress(&log, &LogAnalyzeOptions::default(), None, |_| {}).unwrap();
+        assert_eq!(report.top_errors.len(), 1);
+        let fp = &report.top_errors[0].fingerprint;
+        assert!(!fp.contains("SecretTokenXYZ"), "fingerprint leaked: {fp}");
+        assert!(!fp.contains("bcdefghij"), "fingerprint leaked: {fp}");
+        assert!(!fp.contains("URL_TOK"), "fingerprint leaked: {fp}");
     }
 
     #[test]

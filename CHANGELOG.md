@@ -6,6 +6,7 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ### Changed
 
+- **AI 接入架构收敛为纯本地 stdio `ottok mcp`（文档对齐）**：在 `docs/AI_INTEGRATION.md`、`AGENTS.md`、`docs/PRD.md`、`docs/ENGINEERING.md` 与 `README.md` 明确纯本地 stdio `ottok mcp`（A0–A2）为唯一官方 AI 集成路径，记录桌面端不内置 LLM 客户端与模型 API Key 管理的架构决策，并统一桌面端离线优先与单一可选平台开关（`platformEnabled=false`）边界及 Claude Code / Cursor（JSON）与 Codex（TOML / `codex mcp add`）宿主配置示例。
 - **桌面端正式切换至 React 19（M6 收官）**：主分支默认入口 `index.html` 正式切换至 `src/main.tsx`（React 19 + TypeScript + Tailwind CSS v4 + Zustand），彻底移除全部 Vue 3 遗留源码、双入口临时配置及 67 个 Vue 生态依赖包，生产产物 `dist/` 与依赖树零 Vue 残留；同步更新 `AGENTS.md`、`README.md`、`docs/ENGINEERING.md`、`docs/UI_DESIGN_STANDARDS.md` 与 `docs/REACT_MIGRATION.md`。经全量加固的 Vue 3 最终维护版作为最新冻结分支归档在 `archive/vue-final`（原始标签 `baseline/vue-final` 保持不变）。
 - **CI 权限与并发收口**：`ci.yml` 显式声明 `permissions: contents: read`、全 job `timeout-minutes` 与 PR-only `cancel-in-progress`，并关闭检出凭据持久化。
 - **自动合并与分支保护**：`main` 分支 Ruleset 升级为强制 PR + Squash + 状态检查保护，并配置仅限仓库所有者触发的自动合并与合并后自动删分支。
@@ -14,6 +15,9 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ### Added
 
+- **纯本地 stdio MCP 服务 `ottok mcp` 与 A0 共享安全基础层（A0–A2）**：
+  - `crates/core` 零网络下沉共享基础原语：新增无存在性 Oracle 的组件级路径围栏 `PathJail` 与特殊文件打开前拦截（`path_guard.rs`）、四级 `ToolAccessLevel` + 强类型 `ArtifactKind` 工具注册表（`tool_registry.rs`，注册全部 17 个核心工具并严格限定 MCP 仅暴露 10 个只读/受控临时空间分析工具）、三级 `DataAccessLevel`（`METADATA`/`MASKED`/`RAW`）统一脱敏与跨平台空格/CJK 路径剥离引擎（`ai_context.rs`，15+ 类凭据/密钥全级别强制擦除、`Masked` 表头感知列掩码与敏感数值统计防还原），以及读时流式预算预览（`preview_lines_budgeted` / `preview_tail_budgeted`）与有界目录扫描（`inspect_directory_bounded` / `verify_directory_chk_bounded`）；同步补齐 `sniff`、`profile`、`search` 对 GB18030/GBK/Windows-1252 中文文件的编码感知解码支持，并将 `BudgetedPreview.start_line` 收敛为 `Option<u64>` 以避免大文件尾读返回误导行号。
+  - `crates/cli` 新增纯标准库零网络依赖的 `ottok mcp` 子命令（`crates/cli/src/mcp/`）：暴露精确 10 个非写盘分析工具（`ottok_sniff`、`ottok_inspect`、`ottok_inspect_dir`、`ottok_profile`、`ottok_preview`、`ottok_search`、`ottok_chk_verify`、`ottok_chk_verify_dir`、`ottok_reconcile`、`ottok_log_analyze`，强制禁止 `exportPath`/`exportDiffPath`），支持 `2024-11-05` 协议协商（兼容 `2025-03-26` 降级）、非阻塞并发工作池、`DeadlineWatchdog` 超时守护、`notifications/cancelled` 与 `stdin` EOF 清理、线缆级 `--max-response-bytes` / 原子 CAS `--max-session-bytes` 配额、输入帧上限与完整端到端测试（`crates/cli/tests/mcp_e2e.rs`）。
 - **桌面端 React 19 工作台全量落地（M0–M5）**：完成工作台根壳与布局、Zustand 单实例并发任务队列、三态主题与快捷键、九大业务模块（文件预检、清单验签、浏览检索、清洗转码、离线对账、脱敏造数、流程编排、大日志分析、批量重命名）及 OtterFlow 平台联动（登录/MFA、钥匙串、租户切换、模板分页、断点分片直投、错误行排障）的完整 React 实现与自动化测试覆盖；浏览器模拟 IPC 按需动态加载，主入口零内联模拟数据。
 - **统一文件版本与执行版本守卫（`useScopedVersion`）**：根层引入递增 `fileVersion` 并统一透传全量文件级面板，确保同路径文件改写后重开立即刷新元数据与预览，切换输入或重跑失败时立即作废旧报告与导出能力；`ReconcilePanel` 增加 `rightFileVersion` 防止重选同路径右侧文件时旧报告复活。
 - **TypeScript AST IPC 边界门禁与安全红线加固**：`scripts/ipc-boundary-check.mjs` 引入 TypeScript AST 污点引擎，全面拦截 `@tauri-apps/*` 间接/动态/绑定/类继承/全局对象绕过；`scripts/check-standards.mjs` 将 `dangerouslySetInnerHTML` / `innerHTML` 设为不可豁免安全红线并增加 TSX 字号（≥ 11px）与 `motion-reduce` 动效门禁。

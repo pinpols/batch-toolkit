@@ -1,6 +1,17 @@
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+
+/// MCP Server 数据暴露等级。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum McpDataLevelArg {
+    /// 仅返回统计与结构元数据，不返回样本行/明细/Top-K
+    Metadata,
+    /// 默认等级：对敏感字段、凭据与 PII 执行脱敏后返回
+    Masked,
+    /// 显式授权返回原始数据（仍强制擦除 Bearer/JWT/API Key 等凭据）
+    Raw,
+}
 
 #[derive(Parser)]
 #[command(
@@ -405,5 +416,29 @@ pub enum Commands {
         offset: u64,
         #[arg(long, default_value_t = 256)]
         bytes: usize,
+    },
+    /// 启动纯本地 stdio MCP Server（仅暴露只读与受控分析工具，零网络依赖）
+    Mcp {
+        /// 允许读取的授权目录白名单（可多次指定）
+        #[arg(long = "allow-dir")]
+        allow_dir: Vec<PathBuf>,
+        /// 显式放弃目录围栏限制（危险选项；未提供 --allow-dir 时必须显式开启）
+        #[arg(long, default_value_t = false)]
+        unrestricted_paths: bool,
+        /// 数据暴露等级（metadata / masked / raw，默认 masked）
+        #[arg(long, alias = "data-tier", value_enum, default_value_t = McpDataLevelArg::Masked)]
+        data_level: McpDataLevelArg,
+        /// 单次工具响应体字节上限（默认 65536 = 64 KiB）
+        #[arg(long, default_value_t = 65_536)]
+        max_response_bytes: usize,
+        /// 单次会话累计响应字节配额（默认 4194304 = 4 MiB）
+        #[arg(long, default_value_t = 4_194_304)]
+        max_session_bytes: u64,
+        /// 最大并发工具执行线程数（默认 4）
+        #[arg(long, default_value_t = 4)]
+        max_concurrent: usize,
+        /// 单条 JSON-RPC stdin 输入帧最大字节数（默认 1048576 = 1 MiB）
+        #[arg(long, default_value_t = 1_048_576)]
+        max_input_bytes: usize,
     },
 }
