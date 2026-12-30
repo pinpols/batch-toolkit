@@ -1040,12 +1040,16 @@ fn execute_tool_job(job: ToolJob, shared: &Arc<ServerShared>) {
 
     match outcome {
         Ok(value) => {
-            let (wire_line, _was_truncated) = enforce_wire_response_budget(
+            let (wire_line, _was_truncated, is_budget_error) = enforce_wire_response_budget_detail(
                 &job.id,
                 value,
                 false,
                 shared.config.max_response_bytes,
             );
+            if is_budget_error {
+                shared.writer.write_raw_line(&wire_line);
+                return;
+            }
             let wire_bytes = wire_line.len() as u64;
             match try_reserve_session_bytes(
                 &shared.session_bytes_used,
@@ -1144,18 +1148,31 @@ fn capture_primary_collection(value: &Value) -> Option<(&'static str, usize)> {
     None
 }
 
-/// 保证最终序列化后的完整 JSON-RPC 线缆帧（含引号转义、JSON-RPC 封套与 `\n`）严格不超过 `max_wire_bytes`，
-/// 必要时结构化裁剪数组与数据长字符串，同步重算 `budget` 与 `data` 中的全部计数元数据，并完整保留关键封套字段。
+/// 保证最终序列化后的完整 JSON-RPC 线缆帧（含引号转义、JSON-RPC 封套与 `\n`）严格不超过 `max_wire_bytes`：
+/// 1. 优先结构化裁剪数组并同步重算 `budget` 与 `data` 中的全部计数元数据；
+/// 2. 仅允许截断显式白名单内的自由文本字段（绝不破坏 `sha256`、`checksumValue`、`fileName` 等结构化/密码学字段）；
+/// 3. 若完整结构化载荷仍超出上限，绝不伪造成功或损坏字段，而是返回显式 `isError: true`（`RESPONSE_BUDGET_TOO_SMALL`）。
 pub fn enforce_wire_response_budget(
+    id: &RequestId,
+    value: Value,
+    is_error: bool,
+    max_wire_bytes: usize,
+) -> (String, bool) {
+    let (wire, truncated, _) =
+        enforce_wire_response_budget_detail(id, value, is_error, max_wire_bytes);
+    (wire, truncated)
+}
+
+fn enforce_wire_response_budget_detail(
     id: &RequestId,
     mut value: Value,
     is_error: bool,
     max_wire_bytes: usize,
-) -> (String, bool) {
+) -> (String, bool, bool) {
     if let Ok(text) = serde_json::to_string(&value) {
         let wire = build_wire_frame(id, &text, is_error);
         if wire.len() <= max_wire_bytes {
-            return (wire, false);
+            return (wire, false, false);
         }
     }
 
@@ -1178,7 +1195,7 @@ pub fn enforce_wire_response_budget(
         if let Ok(text) = serde_json::to_string(&value) {
             let wire = build_wire_frame(id, &text, is_error);
             if wire.len() <= max_wire_bytes {
-                return (wire, true);
+                return (wire, true, false);
             }
         }
         if !shrink_largest_array(&mut value) {
@@ -1192,15 +1209,15 @@ pub fn enforce_wire_response_budget(
         );
     }
 
-    // 2. 若仍超限（如单条字符串或含大量引号转义），按 UTF-8 字符边界逐轮截断非元数据长字符串并重算字节统计。
+    // 2. 仅截断白名单内的自由文本字段（严禁破坏 sha256 / checksumValue / 枚举 / 标识 / 时间戳等结构化字段）。
     for _ in 0..32 {
         if let Ok(text) = serde_json::to_string(&value) {
             let wire = build_wire_frame(id, &text, is_error);
             if wire.len() <= max_wire_bytes {
-                return (wire, true);
+                return (wire, true, false);
             }
         }
-        if !shrink_longest_string(&mut value) {
+        if !shrink_longest_free_text_string(&mut value) {
             break;
         }
         sync_budget_metadata(
@@ -1211,30 +1228,82 @@ pub fn enforce_wire_response_budget(
         );
     }
 
-    // 3. 保留 tool / dataLevel / budget（含精确 omittedItems）元数据的精简摘要兜底。
-    let compact_meta = build_metadata_fallback(&value, initial_primary, initial_omitted);
-    if let Ok(text) = serde_json::to_string(&compact_meta) {
-        let wire = build_wire_frame(id, &text, is_error);
+    let required_bytes = serde_json::to_string(&value)
+        .map(|text| build_wire_frame(id, &text, is_error).len())
+        .unwrap_or(max_wire_bytes.saturating_add(1));
+
+    // 3. 若完整结构化响应仍无法装入 max_wire_bytes：绝不损坏结构化字段或返回假成功，显式返回 isError: true。
+    if !is_error {
+        return (
+            build_budget_too_small_wire(id, required_bytes, max_wire_bytes),
+            true,
+            true,
+        );
+    }
+
+    // 4. 错误帧自身超限时，保留 errorCode 紧凑错误帧并严格保证 <= max_wire_bytes。
+    let err_code = value
+        .get("errorCode")
+        .and_then(Value::as_str)
+        .unwrap_or("TOOL_ERROR");
+    if let Ok(compact_err) = serde_json::to_string(&json!({ "errorCode": err_code })) {
+        let wire = build_wire_frame(id, &compact_err, true);
         if wire.len() <= max_wire_bytes {
-            return (wire, true);
+            return (wire, true, true);
         }
     }
 
-    // 4. 极小预算兜底（保留最小合法 JSON 截断标记，且严格保证线缆长度 <= max_wire_bytes）。
-    let wire_minimal = build_wire_frame(id, MINIMAL_TRUNCATED_TEXT, is_error);
-    if wire_minimal.len() <= max_wire_bytes {
-        return (wire_minimal, true);
-    }
-
-    let wire_empty = build_wire_frame(id, "{}", is_error);
-    if wire_empty.len() <= max_wire_bytes {
-        return (wire_empty, true);
+    let fallback_err = build_wire_frame(id, r#"{"errorCode":"TOOL_ERROR"}"#, true);
+    if fallback_err.len() <= max_wire_bytes {
+        return (fallback_err, true, true);
     }
 
     // 极端纵深兜底：仅当调用方绕过入口校验传入超长 id 时退化为 id=null 错误帧，保证绝对不超过 max_wire_bytes。
     let id_null_fallback =
         "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"response budget exceeded\"}}\n";
-    (id_null_fallback.to_string(), true)
+    (id_null_fallback.to_string(), true, true)
+}
+
+fn build_budget_too_small_wire(
+    id: &RequestId,
+    required_bytes: usize,
+    max_wire_bytes: usize,
+) -> String {
+    let full = json!({
+        "errorCode": "RESPONSE_BUDGET_TOO_SMALL",
+        "message": format!(
+            "结构化响应最小需要 {required_bytes} 字节，超出 --max-response-bytes={max_wire_bytes} 上限，请调大 --max-response-bytes"
+        ),
+        "requiredBytes": required_bytes,
+        "maxResponseBytes": max_wire_bytes,
+    });
+    if let Ok(text) = serde_json::to_string(&full) {
+        let wire = build_wire_frame(id, &text, true);
+        if wire.len() <= max_wire_bytes {
+            return wire;
+        }
+    }
+
+    let compact = json!({
+        "errorCode": "RESPONSE_BUDGET_TOO_SMALL",
+        "requiredBytes": required_bytes,
+        "maxResponseBytes": max_wire_bytes,
+    });
+    if let Ok(text) = serde_json::to_string(&compact) {
+        let wire = build_wire_frame(id, &text, true);
+        if wire.len() <= max_wire_bytes {
+            return wire;
+        }
+    }
+
+    let minimal = r#"{"errorCode":"RESPONSE_BUDGET_TOO_SMALL"}"#;
+    let wire_minimal = build_wire_frame(id, minimal, true);
+    if wire_minimal.len() <= max_wire_bytes {
+        return wire_minimal;
+    }
+
+    "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"response budget too small\"}}\n"
+        .to_string()
 }
 
 /// 裁剪后重算 `data` 与 `budget` 的全部一致性元数据，确保声明值与实际保留数组/字节数严格一致。
@@ -1318,50 +1387,6 @@ fn sync_budget_metadata(
     );
 }
 
-fn build_metadata_fallback(
-    value: &Value,
-    initial_primary: Option<(&'static str, usize)>,
-    initial_omitted: u64,
-) -> Value {
-    let Some(obj) = value.as_object() else {
-        return json!({
-            "truncated": true,
-            "truncationReason": "max_response_bytes",
-        });
-    };
-
-    let mut fallback = serde_json::Map::new();
-    if let Some(code) = obj.get("errorCode") {
-        fallback.insert("errorCode".to_string(), code.clone());
-    }
-    if let Some(tool) = obj.get("tool") {
-        fallback.insert("tool".to_string(), tool.clone());
-    }
-    if let Some(level) = obj.get("dataLevel") {
-        fallback.insert("dataLevel".to_string(), level.clone());
-    }
-    if let Some(budget) = obj.get("budget").and_then(Value::as_object) {
-        let total_omitted =
-            initial_omitted.saturating_add(initial_primary.map_or(0, |(_, n)| n as u64));
-        let mut b = serde_json::Map::new();
-        b.insert("truncated".to_string(), Value::Bool(true));
-        b.insert("returnedBytes".to_string(), json!(0));
-        b.insert("returnedLines".to_string(), json!(0));
-        b.insert("omittedItems".to_string(), json!(total_omitted));
-        if let Some(dl) = budget.get("dataLevel") {
-            b.insert("dataLevel".to_string(), dl.clone());
-        }
-        fallback.insert("budget".to_string(), Value::Object(b));
-    } else {
-        fallback.insert("truncated".to_string(), Value::Bool(true));
-    }
-    fallback.insert(
-        "truncationReason".to_string(),
-        Value::String("max_response_bytes".to_string()),
-    );
-    Value::Object(fallback)
-}
-
 fn shrink_largest_array(root: &mut Value) -> bool {
     let mut best_len = 0usize;
     find_max_array_len(root, &mut best_len);
@@ -1421,47 +1446,64 @@ fn shrink_first_array_of_len(val: &mut Value, target_len: usize) -> bool {
     }
 }
 
-fn is_protected_metadata_key(key: &str) -> bool {
-    matches!(key, "tool" | "dataLevel" | "truncationReason" | "errorCode")
+/// 仅显式白名单内的自由文本字段允许被截断；所有结构化/密码学/枚举/标识/时间戳字段严禁破坏。
+fn is_truncatable_free_text_key(key: &str) -> bool {
+    matches!(
+        key,
+        "lines"
+            | "snippet"
+            | "detail"
+            | "preview"
+            | "sampleSnippet"
+            | "fingerprint"
+            | "message"
+            | "mismatches"
+            | "leftValue"
+            | "rightValue"
+            | "value"
+            | "summary"
+            | "description"
+    )
 }
 
-fn shrink_longest_string(root: &mut Value) -> bool {
+fn shrink_longest_free_text_string(root: &mut Value) -> bool {
     let mut best_len = 0usize;
-    find_max_string_len(root, &mut best_len);
+    find_max_free_text_string_len(root, None, &mut best_len);
     if best_len <= 24 {
         return false;
     }
-    shrink_first_string_of_len(root, best_len)
+    shrink_first_free_text_string_of_len(root, None, best_len)
 }
 
-fn find_max_string_len(val: &Value, best: &mut usize) {
+fn find_max_free_text_string_len(val: &Value, parent_key: Option<&str>, best: &mut usize) {
     match val {
         Value::String(s) => {
-            if s.len() > *best {
+            if parent_key.is_some_and(is_truncatable_free_text_key) && s.len() > *best {
                 *best = s.len();
             }
         }
         Value::Array(arr) => {
             for item in arr {
-                find_max_string_len(item, best);
+                find_max_free_text_string_len(item, parent_key, best);
             }
         }
         Value::Object(map) => {
             for (k, v) in map {
-                if is_protected_metadata_key(k) {
-                    continue;
-                }
-                find_max_string_len(v, best);
+                find_max_free_text_string_len(v, Some(k.as_str()), best);
             }
         }
         _ => {}
     }
 }
 
-fn shrink_first_string_of_len(val: &mut Value, target_len: usize) -> bool {
+fn shrink_first_free_text_string_of_len(
+    val: &mut Value,
+    parent_key: Option<&str>,
+    target_len: usize,
+) -> bool {
     match val {
         Value::String(s) => {
-            if s.len() == target_len {
+            if parent_key.is_some_and(is_truncatable_free_text_key) && s.len() == target_len {
                 let new_limit = (s.len() / 2).max(12);
                 let cut = floor_utf8_boundary(s, new_limit);
                 s.truncate(cut);
@@ -1472,7 +1514,7 @@ fn shrink_first_string_of_len(val: &mut Value, target_len: usize) -> bool {
         }
         Value::Array(arr) => {
             for item in arr.iter_mut() {
-                if shrink_first_string_of_len(item, target_len) {
+                if shrink_first_free_text_string_of_len(item, parent_key, target_len) {
                     return true;
                 }
             }
@@ -1480,10 +1522,7 @@ fn shrink_first_string_of_len(val: &mut Value, target_len: usize) -> bool {
         }
         Value::Object(map) => {
             for (k, v) in map.iter_mut() {
-                if is_protected_metadata_key(k) {
-                    continue;
-                }
-                if shrink_first_string_of_len(v, target_len) {
+                if shrink_first_free_text_string_of_len(v, Some(k.as_str()), target_len) {
                     return true;
                 }
             }
@@ -1653,6 +1692,72 @@ mod tests {
                     assert_eq!(parsed["data"]["hasMore"], true);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn enforce_wire_response_budget_never_truncates_sha256_and_returns_budget_too_small() {
+        let sha = "6e7309dd22422c5315b3a7f902e01540a5b2d7c89f1e2a3b4c5d6e7f8a9b0c1d";
+        let payload = json!({
+            "tool": "ottok_inspect",
+            "dataLevel": "MASKED",
+            "redactionCount": 0,
+            "budget": {
+                "truncated": false,
+                "returnedBytes": 350,
+                "returnedLines": 0,
+                "omittedItems": 0,
+                "dataLevel": "MASKED"
+            },
+            "data": {
+                "fileName": "orders_2026.csv",
+                "byteSize": 1024,
+                "lineCount": 10,
+                "blankLines": 0,
+                "hasUtf8Bom": false,
+                "lineEnding": "LF",
+                "invalidUtf8Lines": 0,
+                "formatMismatchLines": 0,
+                "expectedColumns": 5,
+                "sha256": sha,
+                "healthy": true,
+                "elapsedMs": 1,
+                "issues": []
+            }
+        });
+        let id = RequestId::Int(77);
+
+        // Exact intact wire frame fits at 800 B with full 64-hex sha256 intact
+        let (ok_wire, ok_trunc) = enforce_wire_response_budget(&id, payload.clone(), false, 800);
+        assert!(!ok_trunc);
+        let ok_outer: Value = serde_json::from_str(ok_wire.trim()).unwrap();
+        assert_eq!(ok_outer["result"]["isError"], false);
+        let ok_inner: Value =
+            serde_json::from_str(ok_outer["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(ok_inner["data"]["sha256"], sha);
+
+        // Tighter than intact wire frame (~600 B): must NEVER truncate sha256; return explicit isError: true
+        for cap in [550usize, 400, 256] {
+            let (wire, truncated) = enforce_wire_response_budget(&id, payload.clone(), false, cap);
+            assert!(truncated, "cap={cap} must exceed intact wire size");
+            assert!(
+                wire.len() <= cap,
+                "cap={cap}: wire frame {} exceeded cap: {wire}",
+                wire.len()
+            );
+            let outer: Value = serde_json::from_str(wire.trim()).unwrap();
+            assert_eq!(
+                outer["result"]["isError"], true,
+                "cap={cap}: intact structured response over budget must return isError: true, got {outer}"
+            );
+            let text = outer["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(
+                !text.contains("...[truncated]"),
+                "cap={cap}: structured fields must NEVER be truncated: {text}"
+            );
+            let parsed: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(parsed["errorCode"], "RESPONSE_BUDGET_TOO_SMALL");
         }
     }
 

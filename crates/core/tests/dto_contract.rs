@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use batch_toolkit_core::{
-    BatchRenameExecuteReport, ColumnSplitReport, DelimitedAlignReport, FileSearchReport,
-    JsonToCsvReport, LogAnalyzeReport, MaskReport, ReconcileReport,
+    BatchRenameExecuteReport, ColumnSplitReport, DelimitedAlignReport, FileProfileReport,
+    FileSearchReport, JsonToCsvReport, LogAnalyzeReport, MaskReport, ReconcileReport,
 };
 use serde_json::Value;
 
@@ -152,6 +152,21 @@ fn core_dto_camel_case_fields_stay_in_sync_with_frontend_types() {
     assert_json_keys_exist_in_ts(
         "LogAnalyzeReport",
         serde_json::to_value(log_analyze).unwrap(),
+        &combined_ts,
+    );
+
+    let profile = FileProfileReport {
+        file_path: "data.csv".into(),
+        total_rows: 10,
+        column_count: 1025,
+        columns: vec![],
+        elapsed_ms: 1,
+        omitted_columns: 1,
+        truncated_headers: 0,
+    };
+    assert_json_keys_exist_in_ts(
+        "FileProfileReport",
+        serde_json::to_value(profile).unwrap(),
         &combined_ts,
     );
 }

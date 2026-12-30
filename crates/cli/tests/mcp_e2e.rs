@@ -1771,3 +1771,335 @@ fn pr21_review_regressions_raw_credential_columns_wire_metadata_long_id_and_max_
     assert!(ping_resp["result"].is_object());
     assert!(id_client.wait_exit(Duration::from_secs(5)).success());
 }
+
+#[test]
+fn profile_ultra_wide_jagged_and_wire_budget_sha256_integrity() {
+    let dir = tempdir().unwrap();
+    let allow = dir.path();
+
+    // 1. P1-1: 70,001-column ultra-wide CSV
+    let wide_csv = allow.join("ultra_wide_70001.csv");
+    {
+        let mut f = fs::File::create(&wide_csv).unwrap();
+        let mut header = String::with_capacity(70_001 * 4);
+        let mut row = String::with_capacity(70_001 * 2);
+        for i in 0..70_001usize {
+            if i > 0 {
+                header.push(',');
+                row.push(',');
+            }
+            header.push('c');
+            header.push_str(&i.to_string());
+            row.push('1');
+        }
+        header.push('\n');
+        row.push('\n');
+        f.write_all(header.as_bytes()).unwrap();
+        f.write_all(row.as_bytes()).unwrap();
+        f.flush().unwrap();
+    }
+
+    // 2. P1-2: Jagged CSV (a,b\n1,2\n3,4,5)
+    let jagged_csv = allow.join("jagged.csv");
+    fs::write(&jagged_csv, "a,b\n1,2\n3,4,5\n").unwrap();
+
+    // Check P1-1 in both metadata & masked modes, and P1-2 in masked mode
+    for level in ["metadata", "masked"] {
+        let mut client = McpClient::spawn(&[
+            "--allow-dir",
+            allow.to_str().unwrap(),
+            "--data-level",
+            level,
+        ]);
+        client.initialize("2024-11-05");
+
+        let (is_err, wide_res) = client.call_tool(
+            1001,
+            "ottok_profile",
+            json!({ "path": wide_csv.to_str().unwrap(), "delimiter": "," }),
+        );
+        assert!(!is_err, "ultra-wide profile ({level}) failed: {wide_res}");
+        let cols = wide_res["data"]["columns"].as_array().unwrap();
+        assert!(
+            cols.len() <= 1024,
+            "ultra-wide profile ({level}) columns.len()={} exceeded 1024",
+            cols.len()
+        );
+        assert_eq!(
+            wide_res["budget"]["truncated"], true,
+            "ultra-wide profile ({level}) must set budget.truncated=true: {wide_res}"
+        );
+        assert!(
+            wide_res["budget"]["omittedItems"].as_u64().unwrap_or(0) > 0,
+            "ultra-wide profile ({level}) must report omittedItems > 0: {wide_res}"
+        );
+
+        let (is_err, jag_res) = client.call_tool(
+            1002,
+            "ottok_profile",
+            json!({ "path": jagged_csv.to_str().unwrap(), "delimiter": "," }),
+        );
+        assert!(!is_err, "jagged profile ({level}) failed: {jag_res}");
+        assert_eq!(jag_res["data"]["totalRows"], 2);
+        let jag_cols = jag_res["data"]["columns"].as_array().unwrap();
+        assert_eq!(jag_cols.len(), 3);
+        assert_eq!(jag_cols[2]["emptyCount"], 1);
+        assert_eq!(jag_cols[2]["nonEmptyCount"], 1);
+        assert_eq!(jag_cols[2]["emptyRate"].as_f64(), Some(50.0));
+        for col in jag_cols {
+            let empty = col["emptyCount"].as_u64().unwrap();
+            let non_empty = col["nonEmptyCount"].as_u64().unwrap();
+            assert_eq!(
+                empty + non_empty,
+                2,
+                "invariant emptyCount + nonEmptyCount == totalRows violated: {col}"
+            );
+        }
+
+        assert!(client.wait_exit(Duration::from_secs(5)).success());
+    }
+
+    // 3. P2-1: ottok_inspect under tight --max-response-bytes (650 & 400) MUST NEVER truncate sha256
+    for cap in [650usize, 400] {
+        let cap_str = cap.to_string();
+        let mut client = McpClient::spawn(&[
+            "--allow-dir",
+            allow.to_str().unwrap(),
+            "--max-response-bytes",
+            &cap_str,
+        ]);
+        client.initialize("2024-11-05");
+        client.send(&json!({
+            "jsonrpc": "2.0",
+            "id": 1010,
+            "method": "tools/call",
+            "params": {
+                "name": "ottok_inspect",
+                "arguments": { "path": jagged_csv.to_str().unwrap(), "delimiter": "," }
+            }
+        }));
+        let (raw_line, msg) = client.read_raw_response_for_id(1010);
+        assert!(
+            raw_line.len() <= cap,
+            "cap={cap}: wire frame {} exceeded cap: {raw_line}",
+            raw_line.len()
+        );
+        let is_error = msg["result"]["isError"].as_bool().unwrap();
+        let text = msg["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            !text.contains("...[truncated]"),
+            "cap={cap}: ottok_inspect must NEVER corrupt structured fields like sha256: {text}"
+        );
+        let parsed: Value = serde_json::from_str(text).unwrap();
+        if is_error {
+            assert_eq!(parsed["errorCode"], "RESPONSE_BUDGET_TOO_SMALL");
+        } else {
+            let sha = parsed["data"]["sha256"].as_str().unwrap();
+            assert_eq!(
+                sha.len(),
+                64,
+                "cap={cap}: sha256 must remain full 64 hex chars"
+            );
+            assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+        assert!(client.wait_exit(Duration::from_secs(5)).success());
+    }
+}
+
+#[test]
+fn round4_boundary_regressions_cols_1025_and_257_byte_password_headers() {
+    let dir = tempdir().unwrap();
+    let allow = dir.path();
+
+    // 1. P1-1: 1,025-column CSV with synthetic `password` at column 1,025 (1-based, index 1024)
+    let wide_1025_left = allow.join("cols_1025_left.csv");
+    let wide_1025_right = allow.join("cols_1025_right.csv");
+    {
+        let mut hdr = String::from("id");
+        let mut row_l = String::from("K1");
+        let mut row_r = String::from("K1");
+        for _ in 1..1024 {
+            hdr.push_str(",c");
+            row_l.push_str(",1");
+            row_r.push_str(",1");
+        }
+        hdr.push_str(",password\n");
+        row_l.push_str(",Col1025SecretLeft99\n");
+        row_r.push_str(",Col1025SecretRight88\n");
+        fs::write(&wide_1025_left, format!("{hdr}{row_l}")).unwrap();
+        fs::write(&wide_1025_right, format!("{hdr}{row_r}")).unwrap();
+    }
+
+    // 2. P1-2: 255 / 256 / 257-byte `_password` headers + two distinct 257-byte headers sharing 256-byte prefix
+    let long_hdr_csv = allow.join("long_headers.csv");
+    {
+        let suffix = "_password";
+        let h255 = format!("{}{suffix}", "p".repeat(255 - suffix.len()));
+        let h256 = format!("{}{suffix}", "q".repeat(256 - suffix.len()));
+        let h257 = format!("{}{suffix}", "r".repeat(257 - suffix.len()));
+        let shared_256 = "s".repeat(256);
+        let dup_a = format!("{shared_256}A");
+        let dup_b = format!("{shared_256}B");
+        assert_eq!(h255.len(), 255);
+        assert_eq!(h256.len(), 256);
+        assert_eq!(h257.len(), 257);
+        assert_eq!(dup_a.len(), 257);
+        assert_eq!(dup_b.len(), 257);
+
+        let content = format!(
+            "id,{h255},{h256},{h257},{dup_a},{dup_b}\n\
+             1,Sec255Val,Sec256Val,Sec257Val,ValA,ValB\n\
+             2,Sec255Val,Sec256Val,Sec257Val,ValA2,ValB2\n"
+        );
+        fs::write(&long_hdr_csv, content).unwrap();
+    }
+
+    for level in ["masked", "raw"] {
+        let mut client = McpClient::spawn(&[
+            "--allow-dir",
+            allow.to_str().unwrap(),
+            "--data-level",
+            level,
+        ]);
+        client.initialize("2024-11-05");
+
+        // 1a. ottok_preview (head & startLine=2) on 1,025-col CSV
+        let (is_err, prev_head) = client.call_tool(
+            1101,
+            "ottok_preview",
+            json!({
+                "path": wide_1025_left.to_str().unwrap(),
+                "mode": "head",
+                "startLine": 1,
+                "limit": 5,
+                "maxLineBytes": 4096,
+                "delimiter": ","
+            }),
+        );
+        assert!(
+            !is_err,
+            "1025-col preview head ({level}) failed: {prev_head}"
+        );
+        let prev_head_str = serde_json::to_string(&prev_head).unwrap();
+        assert!(
+            !prev_head_str.contains("Col1025SecretLeft99"),
+            "1025-col preview head ({level}) leaked col 1025 password: {prev_head_str}"
+        );
+        assert!(
+            prev_head_str.contains("[REDACTED_SECRET]") || prev_head_str.contains("***"),
+            "1025-col preview head ({level}) expected redaction marker: {prev_head_str}"
+        );
+
+        let (is_err, prev_row2) = client.call_tool(
+            1102,
+            "ottok_preview",
+            json!({
+                "path": wide_1025_left.to_str().unwrap(),
+                "mode": "head",
+                "startLine": 2,
+                "limit": 5,
+                "maxLineBytes": 4096,
+                "delimiter": ","
+            }),
+        );
+        assert!(
+            !is_err,
+            "1025-col preview row2 ({level}) failed: {prev_row2}"
+        );
+        let prev_row2_str = serde_json::to_string(&prev_row2).unwrap();
+        assert!(
+            !prev_row2_str.contains("Col1025SecretLeft99"),
+            "1025-col preview row2 ({level}) leaked col 1025 password: {prev_row2_str}"
+        );
+
+        // 1b. ottok_search on 1,025-col CSV
+        let (is_err, search_1025) = client.call_tool(
+            1103,
+            "ottok_search",
+            json!({
+                "path": wide_1025_left.to_str().unwrap(),
+                "query": "Col1025SecretLeft99",
+                "delimiter": ","
+            }),
+        );
+        assert!(!is_err, "1025-col search ({level}) failed: {search_1025}");
+        assert_eq!(search_1025["data"]["totalMatches"], 1);
+        let search_str = serde_json::to_string(&search_1025).unwrap();
+        assert!(
+            !search_str.contains("Col1025SecretLeft99"),
+            "1025-col search ({level}) leaked col 1025 password: {search_str}"
+        );
+
+        // 1c. ottok_reconcile on 1,025-col CSV (keyColumn = 1024 -> password column)
+        let (is_err, rec_1025) = client.call_tool(
+            1104,
+            "ottok_reconcile",
+            json!({
+                "leftPath": wide_1025_left.to_str().unwrap(),
+                "rightPath": wide_1025_right.to_str().unwrap(),
+                "keyColumn": 1024,
+                "delimiter": ","
+            }),
+        );
+        assert!(!is_err, "1025-col reconcile ({level}) failed: {rec_1025}");
+        let rec_str = serde_json::to_string(&rec_1025).unwrap();
+        assert!(
+            !rec_str.contains("Col1025SecretLeft99") && !rec_str.contains("Col1025SecretRight88"),
+            "1025-col reconcile ({level}) leaked col 1025 password: {rec_str}"
+        );
+
+        // 2a. ottok_profile on 255/256/257-byte `_password` headers + disambiguated 257-byte prefixes
+        let (is_err, prof_long) = client.call_tool(
+            1105,
+            "ottok_profile",
+            json!({
+                "path": long_hdr_csv.to_str().unwrap(),
+                "delimiter": ",",
+                "topK": 5
+            }),
+        );
+        assert!(!is_err, "long-header profile ({level}) failed: {prof_long}");
+        let prof_str = serde_json::to_string(&prof_long).unwrap();
+        for secret in ["Sec255Val", "Sec256Val", "Sec257Val"] {
+            assert!(
+                !prof_str.contains(secret),
+                "long-header profile ({level}) leaked {secret}: {prof_str}"
+            );
+        }
+        assert!(
+            prof_long["data"]["truncatedHeaders"].as_u64().unwrap_or(0) >= 3,
+            "expected truncatedHeaders >= 3 (h257 + dup_a + dup_b), got: {prof_long}"
+        );
+        let cols = prof_long["data"]["columns"].as_array().unwrap();
+        assert_eq!(cols.len(), 6);
+        let dup_a_name = cols[4]["name"].as_str().unwrap();
+        let dup_b_name = cols[5]["name"].as_str().unwrap();
+        assert_ne!(
+            dup_a_name, dup_b_name,
+            "distinct 257-byte headers sharing 256-byte prefix must not collide: {dup_a_name}"
+        );
+
+        // 2b. ottok_preview on 255/256/257-byte `_password` headers
+        let (is_err, prev_long) = client.call_tool(
+            1106,
+            "ottok_preview",
+            json!({
+                "path": long_hdr_csv.to_str().unwrap(),
+                "mode": "head",
+                "startLine": 2,
+                "limit": 5,
+                "delimiter": ","
+            }),
+        );
+        assert!(!is_err, "long-header preview ({level}) failed: {prev_long}");
+        let prev_long_str = serde_json::to_string(&prev_long).unwrap();
+        for secret in ["Sec255Val", "Sec256Val", "Sec257Val"] {
+            assert!(
+                !prev_long_str.contains(secret),
+                "long-header preview ({level}) leaked {secret}: {prev_long_str}"
+            );
+        }
+
+        assert!(client.wait_exit(Duration::from_secs(5)).success());
+    }
+}

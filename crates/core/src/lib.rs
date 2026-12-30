@@ -34,10 +34,13 @@ pub use ai_context::{
     redact_delimited_row, redact_secrets, redact_text, sanitize_chk_verify_result,
     sanitize_directory_chk_report, sanitize_directory_inspect_report, sanitize_file_label,
     sanitize_inspect_report, sanitize_log_analyze_report, sanitize_preview,
-    sanitize_preview_with_header, sanitize_profile_report, sanitize_profile_report_with_header,
-    sanitize_reconcile_report, sanitize_reconcile_report_with_header, sanitize_search_report,
-    sanitize_search_report_with_header, sanitize_sniff_result, strip_absolute_paths_in_text,
-    strip_known_paths_in_text, truncate_utf8_bytes, wrap_untrusted_context,
+    sanitize_preview_with_header, sanitize_preview_with_header_hint, sanitize_profile_report,
+    sanitize_profile_report_with_header, sanitize_profile_report_with_header_hint,
+    sanitize_reconcile_report, sanitize_reconcile_report_with_header,
+    sanitize_reconcile_report_with_header_hint, sanitize_search_report,
+    sanitize_search_report_with_header, sanitize_search_report_with_header_hint,
+    sanitize_sniff_result, strip_absolute_paths_in_text, strip_known_paths_in_text,
+    truncate_utf8_bytes, wrap_untrusted_context, HeaderHint,
 };
 pub use align::{
     align_delimited_file_with_progress, check_or_align_fixed_width_with_progress,
@@ -86,6 +89,7 @@ pub use mock::{
 pub use path_guard::{ensure_distinct_io_paths, reject_special_input_path, PathJail};
 pub use profile::{
     profile_file_with_progress, ColumnProfile, FileProfileReport, ProfileOptions, ValueFrequency,
+    MAX_PROFILE_COLUMNS,
 };
 pub use progress::{is_cancelled, new_cancel_token, CancelToken, TaskProgress};
 pub use recipe::{
