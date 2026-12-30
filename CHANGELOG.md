@@ -6,6 +6,7 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ### Changed
 
+- **平台模板深链定位（Q5）**：按 `templateCode` 从第一页搜索并高亮匹配模板。已登录服务与深链指定的服务器不同时，不向当前连接发送目标模板编码。
 - **Rust Edition 2024 迁移**：根 workspace（`crates/core`、`crates/cli`）与独立 `src-tauri` 均从 Edition 2021 迁移至 Edition 2024；按 Rust `1.101.0` 的 2024 格式化风格重排导入并应用 clippy 建议的 let-chain 条件合并（无功能语义变更）。两套 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 与 `cargo test` 全部通过，两份 `Cargo.lock` 未修改。
 - **构建与类型工具链升级**：Node 固定 `26.15.1`（`.node-version` / `.nvmrc`，CI 与 Release 统一读取版本文件），`@types/node` 升至 `26.6.12`；前端成对升级 Vite `8.4.6` 与 `@vitejs/plugin-react` `6.4.0`；根 TypeScript 升至 `6.0.3` 并移除 `tsconfig.json` 已废弃的 `baseUrl`，`typescript-eslint` 升至 `8.79.0`，同时在 `tools/ts7` 独立锁文件固定 TypeScript `7.1.2` 作为 CI 并行类型对照（不加入根依赖）；`lucide-react` 单独升级至 `1.96.0`（现有图标导入无需改名）；Rust 固定 `1.101.0`（`rust-toolchain.toml` 与两条工作流一致，仍保留 Edition 2021）；GitHub Actions `checkout` / `setup-node` 固定至 `v7.0.1` / `v7.2.0` 完整 SHA。
 - **AI 接入架构收敛为纯本地 stdio `ottok mcp`（文档对齐）**：在 `docs/AI_INTEGRATION.md`、`AGENTS.md`、`docs/PRD.md`、`docs/ENGINEERING.md` 与 `README.md` 明确纯本地 stdio `ottok mcp`（A0–A2）为唯一官方 AI 集成路径，记录桌面端不内置 LLM 客户端与模型 API Key 管理的架构决策，并统一桌面端离线优先与单一可选平台开关（`platformEnabled=false`）边界及 Claude Code / Antigravity / 通用 MCP（JSON）与 Codex（TOML / `codex mcp add`）宿主配置示例。
