@@ -51,49 +51,64 @@ export function PlatformTemplatesTab({
           </div>
         ) : (
           <div className="min-h-0 flex-1 divide-y divide-[var(--border)]/65 overflow-y-auto rounded-xl border border-[var(--border)]/75 bg-[var(--canvas)]/45">
-            {items.map((tpl) => (
-              <div
-                key={tpl.id}
-                className="group flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-[var(--muted)]/40"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="truncate text-[13px] font-medium text-[var(--foreground)]"
-                      title={tpl.templateName || tpl.templateCode}
-                    >
-                      {tpl.templateName || tpl.templateCode}
-                    </span>
-                    <UiBadge
-                      tone="primary"
-                      className="shrink-0 whitespace-nowrap font-mono text-[11px]"
-                    >
-                      {tpl.charset} · {formatDelimiterLabel(tpl.delimiter)}
-                    </UiBadge>
-                  </div>
-                  <div className="mt-1 flex items-center gap-2 text-[11px] text-[var(--muted-foreground)]">
-                    <span className="shrink-0 rounded bg-[var(--muted)]/75 px-1.5 py-0.5 font-mono text-[11px] text-[var(--foreground)]/80">
-                      {tpl.templateCode}
-                    </span>
-                    {tpl.description && (
-                      <span className="truncate" title={tpl.description}>
-                        {tpl.description}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--primary)] focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50 focus-visible:outline-none"
-                  title="导出本地契约 (.ottok-schema.json)"
-                  aria-label="导出本地契约"
-                  onClick={() => onExportSchema(tpl)}
+            {items.map((tpl) => {
+              const matchedDeepLink =
+                Boolean(keyword.trim()) &&
+                tpl.templateCode.trim().toLowerCase() === keyword.trim().toLowerCase()
+              return (
+                <div
+                  key={tpl.id}
+                  data-selected={matchedDeepLink ? 'true' : undefined}
+                  className={
+                    matchedDeepLink
+                      ? 'group flex items-center justify-between gap-3 bg-[var(--primary)]/8 px-3.5 py-2.5 ring-1 ring-inset ring-[var(--primary)]/35 transition-colors'
+                      : 'group flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-[var(--muted)]/40'
+                  }
                 >
-                  <FileCode2 className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="truncate text-[13px] font-medium text-[var(--foreground)]"
+                        title={tpl.templateName || tpl.templateCode}
+                      >
+                        {tpl.templateName || tpl.templateCode}
+                      </span>
+                      {matchedDeepLink && (
+                        <UiBadge tone="success" className="shrink-0 whitespace-nowrap text-[11px]">
+                          已定位
+                        </UiBadge>
+                      )}
+                      <UiBadge
+                        tone="primary"
+                        className="shrink-0 whitespace-nowrap font-mono text-[11px]"
+                      >
+                        {tpl.charset} · {formatDelimiterLabel(tpl.delimiter)}
+                      </UiBadge>
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 text-[11px] text-[var(--muted-foreground)]">
+                      <span className="shrink-0 rounded bg-[var(--muted)]/75 px-1.5 py-0.5 font-mono text-[11px] text-[var(--foreground)]/80">
+                        {tpl.templateCode}
+                      </span>
+                      {tpl.description && (
+                        <span className="truncate" title={tpl.description}>
+                          {tpl.description}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition hover:bg-[var(--muted)] hover:text-[var(--primary)] focus-visible:ring-2 focus-visible:ring-[var(--primary)]/50 focus-visible:outline-none"
+                    title="导出本地契约 (.ottok-schema.json)"
+                    aria-label="导出本地契约"
+                    onClick={() => onExportSchema(tpl)}
+                  >
+                    <FileCode2 className="h-4 w-4" />
+                  </button>
+                </div>
+              )
+            })}
           </div>
         )}
       </div>

@@ -661,4 +661,111 @@ describe('PlatformLinkModal (React / M5)', () => {
     expect(screen.getByText('operator')).toBeInTheDocument()
     expect(screen.queryByText(/operator\s*@\s*null/)).not.toBeInTheDocument()
   })
+
+  it('不会把其他服务器的深链模板编码发送给当前连接', async () => {
+    render(
+      <PlatformLinkModal
+        {...baseProps({
+          open: true,
+          deepLink: {
+            action: 'template',
+            server: 'http://other-server:18080',
+            channelCode: null,
+            fileId: null,
+            templateCode: 'TPL_OTHER',
+          },
+        })}
+      />,
+    )
+    await waitFor(() => expect(mocks.listTemplates).toHaveBeenCalled())
+    expect(mocks.listTemplates).not.toHaveBeenCalledWith('TPL_OTHER', 1, 15)
+  })
+
+  it('localizes and highlights target template on deepLink templateCode and shows feedback when missing (Q5)', async () => {
+    const allTemplates = [
+      {
+        id: 101,
+        templateCode: 'TPL_ALPHA',
+        templateName: '对账模板 A',
+        charset: 'UTF-8',
+        delimiter: ',',
+        description: 'A',
+      },
+      {
+        id: 102,
+        templateCode: 'TPL_BETA',
+        templateName: '清算模板 B',
+        charset: 'UTF-8',
+        delimiter: '|',
+        description: 'B',
+      },
+    ]
+    mocks.listTemplates.mockImplementation(async (keyword: string) => {
+      const q = keyword.trim().toLowerCase()
+      const items = q
+        ? allTemplates.filter((item) => item.templateCode.toLowerCase().includes(q))
+        : allTemplates
+      return { items, total: items.length, pageNo: 1, pageSize: 15, hasMore: false }
+    })
+
+    // 1. 冷启动深链直达 TPL_ALPHA
+    const { rerender } = render(
+      <PlatformLinkModal
+        {...baseProps({
+          open: true,
+          deepLink: {
+            action: 'template',
+            server: 'http://localhost:18080',
+            channelCode: null,
+            fileId: null,
+            templateCode: 'TPL_ALPHA',
+          },
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(mocks.listTemplates).toHaveBeenCalledWith('TPL_ALPHA', 1, 15))
+    expect(await screen.findByText('对账模板 A')).toBeInTheDocument()
+    expect(screen.getByText('已定位')).toBeInTheDocument()
+    expect(screen.queryByText('清算模板 B')).not.toBeInTheDocument()
+
+    // 2. 再次收到 TPL_BETA 深链：立即切换定位到 TPL_BETA
+    rerender(
+      <PlatformLinkModal
+        {...baseProps({
+          open: true,
+          deepLink: {
+            action: 'template',
+            server: 'http://localhost:18080',
+            channelCode: null,
+            fileId: null,
+            templateCode: 'TPL_BETA',
+          },
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(mocks.listTemplates).toHaveBeenCalledWith('TPL_BETA', 1, 15))
+    expect(await screen.findByText('清算模板 B')).toBeInTheDocument()
+    expect(screen.queryByText('对账模板 A')).not.toBeInTheDocument()
+
+    // 3. 模板不存在时给出明确未找到提示
+    rerender(
+      <PlatformLinkModal
+        {...baseProps({
+          open: true,
+          deepLink: {
+            action: 'template',
+            server: 'http://localhost:18080',
+            channelCode: null,
+            fileId: null,
+            templateCode: 'TPL_MISSING',
+          },
+        })}
+      />,
+    )
+
+    await waitFor(() => expect(mocks.listTemplates).toHaveBeenCalledWith('TPL_MISSING', 1, 15))
+    expect(await screen.findByText('未找到匹配「TPL_MISSING」的文件模板')).toBeInTheDocument()
+  })
 })
