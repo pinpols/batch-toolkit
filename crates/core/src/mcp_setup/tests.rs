@@ -5,12 +5,16 @@ mod suite {
     use std::path::Path;
     #[cfg(unix)]
     use std::process::Command;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    #[cfg(unix)]
+    use std::time::Instant;
 
     use serde_json::Value;
     use tempfile::tempdir;
 
-    use crate::tool_registry::{mcp_analysis_tools, DataAccessLevel};
+    #[cfg(unix)]
+    use crate::tool_registry::mcp_analysis_tools;
+    use crate::tool_registry::DataAccessLevel;
 
     use super::super::backup::verify_config_unchanged_before_commit;
     use super::super::doctor::{spawn_bounded_stderr_reader, MAX_DOCTOR_STDERR_BYTES};
