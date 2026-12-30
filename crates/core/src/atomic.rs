@@ -1,5 +1,7 @@
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -20,10 +22,23 @@ pub struct AtomicOutputFile {
 
 impl AtomicOutputFile {
     pub fn create(target_path: &Path) -> io::Result<Self> {
-        Self::with_capacity(target_path, DEFAULT_BUF_CAPACITY)
+        Self::with_capacity_and_mode(target_path, DEFAULT_BUF_CAPACITY, None)
+    }
+
+    /// 以显式 Unix 权限位（如 `0o600`）在临时文件创建阶段直接设权，避免先 `0644` 再 `chmod` 的短暂权限暴露窗口。
+    pub fn create_with_mode(target_path: &Path, unix_mode: Option<u32>) -> io::Result<Self> {
+        Self::with_capacity_and_mode(target_path, DEFAULT_BUF_CAPACITY, unix_mode)
     }
 
     pub fn with_capacity(target_path: &Path, capacity: usize) -> io::Result<Self> {
+        Self::with_capacity_and_mode(target_path, capacity, None)
+    }
+
+    pub fn with_capacity_and_mode(
+        target_path: &Path,
+        capacity: usize,
+        unix_mode: Option<u32>,
+    ) -> io::Result<Self> {
         ensure_target_is_replaceable_file_io(target_path)?;
         if let Some(parent) = target_path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -40,7 +55,15 @@ impl AtomicOutputFile {
             Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
             _ => PathBuf::from(tmp_name),
         };
-        let file = File::create(&tmp_path)?;
+        let mut open_opts = OpenOptions::new();
+        open_opts.write(true).create_new(true);
+        #[cfg(unix)]
+        if let Some(mode) = unix_mode {
+            open_opts.mode(mode & 0o777);
+        }
+        #[cfg(not(unix))]
+        let _ = unix_mode;
+        let file = open_opts.open(&tmp_path)?;
         Ok(Self {
             target_path: target_path.to_path_buf(),
             tmp_path,
@@ -257,6 +280,53 @@ impl OutputTransaction {
         }
         Ok(())
     }
+}
+
+/// 以显式权限打开或创建跨进程互斥锁文件（拒绝符号链接/目录/特殊文件）。
+pub fn open_lock_file_with_mode(lock_path: &Path, unix_mode: Option<u32>) -> io::Result<File> {
+    ensure_target_is_replaceable_file_io(lock_path)?;
+    if let Some(parent) = lock_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true);
+    #[cfg(unix)]
+    if let Some(mode) = unix_mode {
+        opts.mode(mode & 0o777);
+    }
+    #[cfg(not(unix))]
+    let _ = unix_mode;
+    opts.open(lock_path)
+}
+
+/// 以 OS 排他方式（`create_new(true)` + 显式权限）创建并写入全新文件；若目标已存在直接返回 `AlreadyExists`，绝不覆盖。
+pub fn write_new_file_exclusive_with_mode(
+    target_path: &Path,
+    bytes: &[u8],
+    unix_mode: Option<u32>,
+) -> io::Result<()> {
+    if let Some(parent) = target_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Some(mode) = unix_mode {
+        opts.mode(mode & 0o777);
+    }
+    #[cfg(not(unix))]
+    let _ = unix_mode;
+    let mut file = opts.open(target_path)?;
+    if let Err(err) = file.write_all(bytes).and_then(|()| file.flush()) {
+        drop(file);
+        let _ = fs::remove_file(target_path);
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// 校验输出目标路径不存在或为可安全替换的普通文件；拒绝覆盖目录、指向目录的符号链接及特殊文件。

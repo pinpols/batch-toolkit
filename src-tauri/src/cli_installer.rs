@@ -86,6 +86,23 @@ fn locate_source_binary() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+/// 解析 MCP 配置与自检优先使用的 `ottok` 二进制路径：
+/// 1. 优先已安装的 `target_bin`（存在且为文件）；
+/// 2. 其次应用内嵌或本地构建的 `locate_source_binary()`；
+/// 3. 否则回退至预期安装路径 `target_bin`（供 Preview 展示预期路径，Doctor 会在未安装时明确告警）。
+pub fn resolve_mcp_binary() -> PathBuf {
+    let target_bin = resolve_target_dir().ok().map(|dir| dir.join(bin_name()));
+    if let Some(ref installed) = target_bin {
+        if installed.is_file() {
+            return installed.clone();
+        }
+    }
+    if let Some(source) = locate_source_binary() {
+        return source;
+    }
+    target_bin.unwrap_or_else(|| PathBuf::from(bin_name()))
+}
+
 fn is_dir_in_env_path(target_dir: &Path) -> bool {
     let target_str = target_dir.to_string_lossy();
     if let Ok(path_var) = env::var("PATH") {

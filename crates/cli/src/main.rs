@@ -1,34 +1,37 @@
 mod args;
 mod mcp;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use args::{Cli, Commands};
+use args::{Cli, Commands, McpAction, McpDataLevelArg, McpHostArg, McpScopeArg};
 
 use batch_toolkit_core::{
-    align_delimited_file_with_progress, analyze_log_with_progress,
+    align_delimited_file_with_progress, analyze_log_with_progress, apply_mcp_setup,
     check_or_align_fixed_width_with_progress, clean_file_with_progress,
     compress_gzip_with_progress, convert_bin_fixed_with_progress,
     convert_fixed_delimited_with_progress, csv_to_json_with_progress,
     decompress_gzip_with_progress, detect_encoding, execute_batch_rename,
     extract_log_trace_with_progress, generate_chk_file_with_progress,
     generate_mock_file_with_progress, inspect_directory_with_progress, inspect_file,
-    inspect_gzip_with_progress, inspect_jsonl_with_progress, json_to_csv_with_progress,
-    mask_file_with_progress, merge_files_with_progress, normalize_file_with_progress,
-    preview_batch_rename, preview_hex_dump, preview_lines, preview_tail,
-    profile_file_with_progress, reconcile_files_with_progress, run_recipe_with_progress,
+    inspect_gzip_with_progress, inspect_jsonl_with_progress, inspect_mcp_host_status,
+    inspect_mcp_host_statuses, json_to_csv_with_progress, mask_file_with_progress,
+    merge_files_with_progress, normalize_file_with_progress, preview_batch_rename,
+    preview_hex_dump, preview_lines, preview_mcp_setup, preview_tail, profile_file_with_progress,
+    reconcile_files_with_progress, resolve_user_home_dir, run_mcp_doctor, run_recipe_with_progress,
     search_file_with_progress, slice_log_by_time_with_progress, sniff_file,
     split_by_column_with_progress, split_file_with_progress, transcode_file_with_progress,
-    validate_rules_with_progress, validate_with_schema_with_progress, verify_chk_file,
-    verify_directory_chk, BatchRenameOptions, BinFixedConvertOptions, BinFixedDirection,
-    ByteWidthEncoding, ChkGenerateOptions, ColumnMaskRule, ColumnSchemaRule, ColumnSplitOptions,
-    CsvToJsonOptions, DelimitedAlignOptions, FileInspectOptions, FileSearchOptions,
-    FixedConvertDirection, FixedConvertOptions, FixedFieldSpec, FixedWidthOptions,
-    GzipInspectOptions, JsonToCsvOptions, LogAnalyzeOptions, LogTimeSliceOptions,
-    LogTraceExtractOptions, MaskOptions, MaskStrategy, MergeOptions, MockFormat,
-    MockGenerateOptions, NormalizeOptions, OttokRecipe, OttokSchemaContract, OverflowPolicy,
-    ProfileOptions, ReconcileOptions, RenameCaseMode, RulesValidateOptions, SourceEncoding,
-    SplitOptions, TargetLineEnding, TranscodeOptions,
+    uninstall_mcp_setup, validate_rules_with_progress, validate_with_schema_with_progress,
+    verify_chk_file, verify_directory_chk, BatchRenameOptions, BinFixedConvertOptions,
+    BinFixedDirection, ByteWidthEncoding, ChkGenerateOptions, ColumnMaskRule, ColumnSchemaRule,
+    ColumnSplitOptions, CsvToJsonOptions, DataAccessLevel, DelimitedAlignOptions,
+    FileInspectOptions, FileSearchOptions, FixedConvertDirection, FixedConvertOptions,
+    FixedFieldSpec, FixedWidthOptions, GzipInspectOptions, JsonToCsvOptions, LogAnalyzeOptions,
+    LogTimeSliceOptions, LogTraceExtractOptions, MaskOptions, MaskStrategy, McpConfigScope,
+    McpHost, McpSetupRequest, MergeOptions, MockFormat, MockGenerateOptions, NormalizeOptions,
+    OttokRecipe, OttokSchemaContract, OverflowPolicy, ProfileOptions, ReconcileOptions,
+    RenameCaseMode, RulesValidateOptions, SourceEncoding, SplitOptions, TargetLineEnding,
+    TranscodeOptions,
 };
 use clap::Parser;
 use serde::Serialize;
@@ -841,6 +844,7 @@ fn run_cli() -> ExitCode {
             Err(err) => fail_err(err),
         },
         Commands::Mcp {
+            action,
             allow_dir,
             unrestricted_paths,
             data_level,
@@ -849,18 +853,327 @@ fn run_cli() -> ExitCode {
             max_concurrent,
             max_input_bytes,
         } => {
+            if let Some(sub) = action {
+                // 防止用户把本应传给子命令（或仅适用于 stdio Server）的参数写在子命令之前被静默丢弃
+                let mut misplaced_flags = Vec::new();
+                if !allow_dir.is_empty() {
+                    misplaced_flags.push("--allow-dir");
+                }
+                if unrestricted_paths {
+                    misplaced_flags.push("--unrestricted-paths");
+                }
+                if data_level.is_some() {
+                    misplaced_flags.push("--data-level");
+                }
+                if max_response_bytes.is_some() {
+                    misplaced_flags.push("--max-response-bytes");
+                }
+                if max_session_bytes.is_some() {
+                    misplaced_flags.push("--max-session-bytes");
+                }
+                if max_concurrent.is_some() {
+                    misplaced_flags.push("--max-concurrent");
+                }
+                if max_input_bytes.is_some() {
+                    misplaced_flags.push("--max-input-bytes");
+                }
+                if !misplaced_flags.is_empty() {
+                    let sub_name = match &sub {
+                        McpAction::Setup { .. } => "setup",
+                        McpAction::Uninstall { .. } => "uninstall",
+                        McpAction::Status { .. } => "status",
+                        McpAction::Doctor { .. } => "doctor",
+                    };
+                    return fail_err(format!(
+                        "检测到放在子命令之前的 MCP Server 参数（{}）；这些参数不能写在 `{sub_name}` 子命令之前，请改写为 `ottok mcp {sub_name} ...` 后再重试",
+                        misplaced_flags.join(", ")
+                    ));
+                }
+                return run_mcp_action(sub);
+            }
             let config = mcp::McpServerConfig {
                 allowed_dirs: allow_dir,
                 unrestricted_paths,
-                data_level,
-                max_response_bytes,
-                max_session_bytes,
-                max_concurrent,
-                max_input_bytes,
+                data_level: data_level.unwrap_or(McpDataLevelArg::Masked),
+                max_response_bytes: max_response_bytes.unwrap_or(65_536),
+                max_session_bytes: max_session_bytes.unwrap_or(4_194_304),
+                max_concurrent: max_concurrent.unwrap_or(4),
+                max_input_bytes: max_input_bytes.unwrap_or(1_048_576),
             };
             match mcp::run_mcp_server(config) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => fail_err(err),
+            }
+        }
+    }
+}
+
+fn to_core_host(arg: McpHostArg) -> McpHost {
+    match arg {
+        McpHostArg::ClaudeCode => McpHost::ClaudeCode,
+        McpHostArg::Codex => McpHost::Codex,
+        McpHostArg::Antigravity => McpHost::Antigravity,
+        McpHostArg::GenericJson => McpHost::GenericJson,
+    }
+}
+
+fn to_core_scope(arg: McpScopeArg) -> McpConfigScope {
+    match arg {
+        McpScopeArg::User => McpConfigScope::User,
+        McpScopeArg::Project => McpConfigScope::Project,
+    }
+}
+
+fn to_core_data_level(arg: McpDataLevelArg) -> DataAccessLevel {
+    match arg {
+        McpDataLevelArg::Metadata => DataAccessLevel::Metadata,
+        McpDataLevelArg::Masked => DataAccessLevel::Masked,
+        McpDataLevelArg::Raw => DataAccessLevel::Raw,
+    }
+}
+
+fn current_ottok_bin() -> PathBuf {
+    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ottok"))
+}
+
+fn run_mcp_action(action: McpAction) -> ExitCode {
+    let home_dir = match resolve_user_home_dir() {
+        Ok(dir) => dir,
+        Err(err) => return fail_err(err),
+    };
+    let ottok_bin = current_ottok_bin();
+
+    match action {
+        McpAction::Setup {
+            host,
+            allow_dir,
+            scope,
+            project_dir,
+            data_level,
+            server_name,
+            apply,
+            json,
+        } => {
+            let request = McpSetupRequest {
+                host: to_core_host(host),
+                scope: to_core_scope(scope),
+                project_dir: project_dir.map(|p| p.display().to_string()),
+                allow_dirs: allow_dir.iter().map(|p| p.display().to_string()).collect(),
+                data_level: to_core_data_level(data_level),
+                server_name,
+            };
+            if apply {
+                match apply_mcp_setup(&request, &ottok_bin, &home_dir) {
+                    Ok(res) => {
+                        if json {
+                            print_json(&res)
+                        } else {
+                            println!("{}", res.message);
+                            println!("配置文件: {}", res.config_path);
+                            if let Some(bak) = res.backup_path {
+                                println!("备份文件: {bak}");
+                            }
+                            for w in &res.warnings {
+                                println!("警告: {w}");
+                            }
+                            ExitCode::SUCCESS
+                        }
+                    }
+                    Err(err) => fail_err(err),
+                }
+            } else {
+                match preview_mcp_setup(&request, &ottok_bin, &home_dir) {
+                    Ok(preview) => {
+                        if json {
+                            print_json(&preview)
+                        } else {
+                            println!(
+                                "宿主: {} ({}) [dry-run 预览]",
+                                preview.host.display_name(),
+                                preview.scope.as_str()
+                            );
+                            if !preview.config_path.is_empty() {
+                                println!("目标配置路径: {}", preview.config_path);
+                            }
+                            for w in &preview.warnings {
+                                println!("警告: {w}");
+                            }
+                            println!("\n{}\n", preview.snippet);
+                            if let Some(cmd) = &preview.cli_command {
+                                println!("参考命令: {cmd}");
+                            }
+                            if preview.supports_auto_apply {
+                                println!(
+                                    "提示: 以上仅为预览，传入 --apply 将自动备份并合并写入配置。"
+                                );
+                            } else {
+                                println!("提示: 该宿主不自动写盘，请直接复制上方 JSON 片段粘贴到目标客户端。");
+                            }
+                            ExitCode::SUCCESS
+                        }
+                    }
+                    Err(err) => fail_err(err),
+                }
+            }
+        }
+        McpAction::Uninstall {
+            host,
+            scope,
+            project_dir,
+            server_name,
+            apply,
+            json,
+        } => {
+            let core_host = to_core_host(host);
+            let core_scope = to_core_scope(scope);
+            if apply {
+                match uninstall_mcp_setup(
+                    core_host,
+                    core_scope,
+                    project_dir.as_deref(),
+                    server_name.as_deref(),
+                    &home_dir,
+                ) {
+                    Ok(res) => {
+                        if json {
+                            print_json(&res)
+                        } else {
+                            println!("{}", res.message);
+                            if let Some(bak) = res.backup_path {
+                                println!("备份文件: {bak}");
+                            }
+                            ExitCode::SUCCESS
+                        }
+                    }
+                    Err(err) => fail_err(err),
+                }
+            } else {
+                let status = inspect_mcp_host_status(
+                    core_host,
+                    core_scope,
+                    &home_dir,
+                    project_dir.as_deref(),
+                    server_name.as_deref(),
+                );
+                if json {
+                    print_json(&status)
+                } else {
+                    println!(
+                        "宿主: {} ({}) [dry-run 预览]",
+                        status.display_name,
+                        core_scope.as_str()
+                    );
+                    if !status.config_path.is_empty() {
+                        println!("配置文件: {}", status.config_path);
+                    }
+                    if let Some(err) = &status.parse_error {
+                        if status.configured {
+                            println!(
+                                "当前状态: 存在异常/残留配置（--apply 将安全拒绝，请先手动核对后再操作）"
+                            );
+                        } else {
+                            println!("当前状态: 配置解析异常（--apply 将安全拒绝）");
+                        }
+                        println!("解析异常: {err}");
+                    } else if status.configured {
+                        println!("当前状态: 已配置（传入 --apply 将先备份 .bak 后移除该条目）");
+                    } else {
+                        println!("当前状态: 未配置（无需移除）");
+                    }
+                    ExitCode::SUCCESS
+                }
+            }
+        }
+        McpAction::Status {
+            project_dir,
+            server_name,
+            json,
+        } => {
+            let statuses = inspect_mcp_host_statuses(
+                &home_dir,
+                project_dir.as_deref(),
+                server_name.as_deref(),
+            );
+            if json {
+                print_json(&statuses)
+            } else {
+                for s in &statuses {
+                    let state = if let Some(err) = &s.parse_error {
+                        format!("解析错误: {err}")
+                    } else if !s.supports_auto_apply {
+                        "仅生成/复制 JSON".to_string()
+                    } else if s.configured {
+                        "已配置".to_string()
+                    } else {
+                        "未配置".to_string()
+                    };
+                    let path_note = if s.config_path.is_empty() {
+                        "-".to_string()
+                    } else {
+                        s.config_path.clone()
+                    };
+                    println!(
+                        "{:<18} [{:<11}] {:<12} {}",
+                        s.display_name,
+                        s.host.as_str(),
+                        state,
+                        path_note
+                    );
+                }
+                ExitCode::SUCCESS
+            }
+        }
+        McpAction::Doctor {
+            allow_dir,
+            data_level,
+            project_dir,
+            timeout_ms,
+            json,
+        } => {
+            let allow_dirs: Vec<String> =
+                allow_dir.iter().map(|p| p.display().to_string()).collect();
+            let report = run_mcp_doctor(
+                &ottok_bin,
+                &allow_dirs,
+                to_core_data_level(data_level),
+                &home_dir,
+                project_dir.as_deref(),
+                timeout_ms,
+            );
+            if json {
+                let code = print_json(&report);
+                if code != ExitCode::SUCCESS {
+                    code
+                } else if report.ok {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                }
+            } else {
+                println!(
+                    "OttoK MCP Doctor: {}",
+                    if report.ok {
+                        "健康 (PASS)"
+                    } else {
+                        "存在异常 (FAIL)"
+                    }
+                );
+                println!("二进制路径: {}", report.binary_path);
+                if let Some(ver) = &report.protocol_version {
+                    println!(
+                        "协议版本: {ver} | 工具数量: {}/{}",
+                        report.tool_count, report.expected_tool_count
+                    );
+                }
+                for chk in &report.checks {
+                    let tag = if chk.ok { "PASS" } else { "FAIL" };
+                    println!("  [{tag}] {}: {}", chk.label, chk.detail);
+                }
+                if report.ok {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                }
             }
         }
     }

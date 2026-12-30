@@ -13,6 +13,111 @@ pub enum McpDataLevelArg {
     Raw,
 }
 
+/// MCP 宿主客户端枚举（与 `batch_toolkit_core::McpHost` 保持一致）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum McpHostArg {
+    /// Claude Code（~/.claude.json 或 <project>/.mcp.json）
+    ClaudeCode,
+    /// OpenAI Codex CLI（~/.codex/config.toml 或 <project>/.codex/config.toml）
+    Codex,
+    /// Antigravity（~/.gemini/config/mcp_config.json，仅全局用户级）
+    Antigravity,
+    /// 通用 MCP (JSON)（仅生成/复制标准 mcpServers JSON，不自动写盘）
+    GenericJson,
+}
+
+/// MCP 配置作用域。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum McpScopeArg {
+    /// 当前用户全局配置
+    User,
+    /// 指定项目目录配置
+    Project,
+}
+
+/// `ottok mcp` 配置管理与自检子命令。
+#[derive(Subcommand)]
+pub enum McpAction {
+    /// 预览或一键写入 MCP 宿主配置（默认安全 dry-run，传入 --apply 后先备份 .bak 再原子合并）
+    Setup {
+        /// 目标 MCP 宿主客户端
+        #[arg(long, value_enum)]
+        host: McpHostArg,
+        /// 允许读取的授权目录白名单（必填，可多次指定）
+        #[arg(long = "allow-dir", required = true)]
+        allow_dir: Vec<PathBuf>,
+        /// 配置作用域（user / project，默认 user）
+        #[arg(long, value_enum, default_value_t = McpScopeArg::User)]
+        scope: McpScopeArg,
+        /// 项目目录路径（当 --scope project 时必填）
+        #[arg(long)]
+        project_dir: Option<PathBuf>,
+        /// 数据暴露等级（metadata / masked / raw，默认 masked）
+        #[arg(long, alias = "data-tier", value_enum, default_value_t = McpDataLevelArg::Masked)]
+        data_level: McpDataLevelArg,
+        /// 自定义 MCP Server 名称（默认 ottok）
+        #[arg(long)]
+        server_name: Option<String>,
+        /// 显式执行写入（未传入时仅 dry-run 预览）
+        #[arg(long, default_value_t = false)]
+        apply: bool,
+        /// 以结构化 JSON 格式输出
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// 预览或移除指定宿主中的 OttoK MCP 配置条目（默认 dry-run，传入 --apply 执行）
+    Uninstall {
+        /// 目标 MCP 宿主客户端
+        #[arg(long, value_enum)]
+        host: McpHostArg,
+        /// 配置作用域（user / project，默认 user）
+        #[arg(long, value_enum, default_value_t = McpScopeArg::User)]
+        scope: McpScopeArg,
+        /// 项目目录路径（当 --scope project 时必填）
+        #[arg(long)]
+        project_dir: Option<PathBuf>,
+        /// 自定义 MCP Server 名称（默认 ottok）
+        #[arg(long)]
+        server_name: Option<String>,
+        /// 显式执行卸载（未传入时仅预览当前配置状态）
+        #[arg(long, default_value_t = false)]
+        apply: bool,
+        /// 以结构化 JSON 格式输出
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// 查看全部 4 个受支持 MCP 宿主的当前配置状态
+    Status {
+        /// 可选项目目录路径（用于附带探测项目级配置）
+        #[arg(long)]
+        project_dir: Option<PathBuf>,
+        /// 自定义 MCP Server 名称（默认 ottok）
+        #[arg(long)]
+        server_name: Option<String>,
+        /// 以结构化 JSON 格式输出
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// 运行真实本地 stdio 握手自检（校验二进制、目录可读性及 10 工具 initialize/tools/list 握手）
+    Doctor {
+        /// 允许读取的授权目录白名单（可多次指定）
+        #[arg(long = "allow-dir")]
+        allow_dir: Vec<PathBuf>,
+        /// 数据暴露等级（metadata / masked / raw，默认 masked）
+        #[arg(long, alias = "data-tier", value_enum, default_value_t = McpDataLevelArg::Masked)]
+        data_level: McpDataLevelArg,
+        /// 可选项目目录路径（用于附带返回宿主状态）
+        #[arg(long)]
+        project_dir: Option<PathBuf>,
+        /// 握手超时毫秒数（默认 5000）
+        #[arg(long, default_value_t = 5_000)]
+        timeout_ms: u64,
+        /// 以结构化 JSON 格式输出
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+}
+
 #[derive(Parser)]
 #[command(
     name = "ottok",
@@ -417,28 +522,31 @@ pub enum Commands {
         #[arg(long, default_value_t = 256)]
         bytes: usize,
     },
-    /// 启动纯本地 stdio MCP Server（仅暴露只读与受控分析工具，零网络依赖）
+    /// 启动纯本地 stdio MCP Server，或执行 setup/uninstall/status/doctor 配置与自检子命令
     Mcp {
-        /// 允许读取的授权目录白名单（可多次指定）
+        /// 可选配置管理与自检子命令（缺省时启动纯本地 stdio MCP Server）
+        #[command(subcommand)]
+        action: Option<McpAction>,
+        /// 允许读取的授权目录白名单（可多次指定，仅启动 stdio Server 时生效）
         #[arg(long = "allow-dir")]
         allow_dir: Vec<PathBuf>,
-        /// 显式放弃目录围栏限制（危险选项；未提供 --allow-dir 时必须显式开启）
+        /// 显式放弃目录围栏限制（危险选项；未提供 --allow-dir 时必须显式开启，仅启动 stdio Server 时生效）
         #[arg(long, default_value_t = false)]
         unrestricted_paths: bool,
-        /// 数据暴露等级（metadata / masked / raw，默认 masked）
-        #[arg(long, alias = "data-tier", value_enum, default_value_t = McpDataLevelArg::Masked)]
-        data_level: McpDataLevelArg,
-        /// 单次工具响应体字节上限（默认 65536 = 64 KiB）
-        #[arg(long, default_value_t = 65_536)]
-        max_response_bytes: usize,
-        /// 单次会话累计响应字节配额（默认 4194304 = 4 MiB）
-        #[arg(long, default_value_t = 4_194_304)]
-        max_session_bytes: u64,
-        /// 最大并发工具执行线程数（默认 4）
-        #[arg(long, default_value_t = 4)]
-        max_concurrent: usize,
-        /// 单条 JSON-RPC stdin 输入帧最大字节数（默认 1048576 = 1 MiB）
-        #[arg(long, default_value_t = 1_048_576)]
-        max_input_bytes: usize,
+        /// 数据暴露等级（metadata / masked / raw，默认 masked，仅启动 stdio Server 时生效）
+        #[arg(long, alias = "data-tier", value_enum)]
+        data_level: Option<McpDataLevelArg>,
+        /// 单次工具响应体字节上限（默认 65536 = 64 KiB，仅启动 stdio Server 时生效）
+        #[arg(long)]
+        max_response_bytes: Option<usize>,
+        /// 单次会话累计响应字节配额（默认 4194304 = 4 MiB，仅启动 stdio Server 时生效）
+        #[arg(long)]
+        max_session_bytes: Option<u64>,
+        /// 最大并发工具执行线程数（默认 4，仅启动 stdio Server 时生效）
+        #[arg(long)]
+        max_concurrent: Option<usize>,
+        /// 单条 JSON-RPC stdin 输入帧最大字节数（默认 1048576 = 1 MiB，仅启动 stdio Server 时生效）
+        #[arg(long)]
+        max_input_bytes: Option<usize>,
     },
 }

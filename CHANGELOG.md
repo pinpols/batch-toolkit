@@ -6,7 +6,7 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ### Changed
 
-- **AI 接入架构收敛为纯本地 stdio `ottok mcp`（文档对齐）**：在 `docs/AI_INTEGRATION.md`、`AGENTS.md`、`docs/PRD.md`、`docs/ENGINEERING.md` 与 `README.md` 明确纯本地 stdio `ottok mcp`（A0–A2）为唯一官方 AI 集成路径，记录桌面端不内置 LLM 客户端与模型 API Key 管理的架构决策，并统一桌面端离线优先与单一可选平台开关（`platformEnabled=false`）边界及 Claude Code / Cursor（JSON）与 Codex（TOML / `codex mcp add`）宿主配置示例。
+- **AI 接入架构收敛为纯本地 stdio `ottok mcp`（文档对齐）**：在 `docs/AI_INTEGRATION.md`、`AGENTS.md`、`docs/PRD.md`、`docs/ENGINEERING.md` 与 `README.md` 明确纯本地 stdio `ottok mcp`（A0–A2）为唯一官方 AI 集成路径，记录桌面端不内置 LLM 客户端与模型 API Key 管理的架构决策，并统一桌面端离线优先与单一可选平台开关（`platformEnabled=false`）边界及 Claude Code / Antigravity / 通用 MCP（JSON）与 Codex（TOML / `codex mcp add`）宿主配置示例。
 - **桌面端正式切换至 React 19（M6 收官）**：主分支默认入口 `index.html` 正式切换至 `src/main.tsx`（React 19 + TypeScript + Tailwind CSS v4 + Zustand），彻底移除全部 Vue 3 遗留源码、双入口临时配置及 67 个 Vue 生态依赖包，生产产物 `dist/` 与依赖树零 Vue 残留；同步更新 `AGENTS.md`、`README.md`、`docs/ENGINEERING.md`、`docs/UI_DESIGN_STANDARDS.md` 与 `docs/REACT_MIGRATION.md`。经全量加固的 Vue 3 最终维护版作为最新冻结分支归档在 `archive/vue-final`（原始标签 `baseline/vue-final` 保持不变）。
 - **CI 权限与并发收口**：`ci.yml` 显式声明 `permissions: contents: read`、全 job `timeout-minutes` 与 PR-only `cancel-in-progress`，并关闭检出凭据持久化。
 - **自动合并与分支保护**：`main` 分支 Ruleset 升级为强制 PR + Squash + 状态检查保护，并配置仅限仓库所有者触发的自动合并与合并后自动删分支。
@@ -15,6 +15,10 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ### Added
 
+- **MCP 一键配置、自检与桌面端「AI 接入 (MCP)」离线向导**：
+  - `crates/core/src/mcp_setup.rs` 新增零网络共享配置与自检引擎：支持 **Claude Code**（`claude-code`）、**Codex**（`codex`）、**Antigravity**（`antigravity`，仅用户级 `~/.gemini/config/mcp_config.json`）与 **通用 MCP (JSON)**（`generic-json`，仅生成/复制标准 `mcpServers` JSON，不自动写盘，适用于 Cherry Studio / Cline / Claude Desktop 等可接 DeepSeek 或任意模型的标准客户端），内置最小权限校验（强制非空 `--allow-dir` 拒绝 `--unrestricted-paths`）、安全 `.bak` 备份 + 原子合并（JSON 保留兄弟字段、Codex TOML 保留注释与其他表、遇非法 JSON 或内联 TOML 表 fail-closed 拒绝覆盖）、幂等卸载，以及真实拉起本地 stdio 子进程校验 `2024-11-05` 握手与 10/10 工具清单的 Doctor 自检。
+  - `crates/cli` 新增 `ottok mcp setup`（默认 dry-run 预览、`--apply` 写入）、`ottok mcp uninstall`、`ottok mcp status` 与 `ottok mcp doctor` 子命令（均支持 `--json`）。
+  - 桌面端「设置」弹窗新增纯离线 **`AI 接入 (MCP)`** 标签页（零联网、不内置 LLM）：支持行内一键安装 `ottok` CLI、系统目录选择与本地持久化、三态脱敏等级切换、4 宿主（`Claude Code` / `Codex` / `Antigravity` / `通用 MCP (JSON)`）与作用域实时配置预览、复制、一键写入（回显 `.bak` 路径，`generic-json` 仅复制不写盘）、卸载与 Doctor 自检。
 - **纯本地 stdio MCP 服务 `ottok mcp` 与 A0 共享安全基础层（A0–A2）**：
   - `crates/core` 零网络下沉共享基础原语：新增无存在性 Oracle 的组件级路径围栏 `PathJail` 与特殊文件打开前拦截（`path_guard.rs`）、四级 `ToolAccessLevel` + 强类型 `ArtifactKind` 工具注册表（`tool_registry.rs`，注册全部 17 个核心工具并严格限定 MCP 仅暴露 10 个只读/受控临时空间分析工具）、三级 `DataAccessLevel`（`METADATA`/`MASKED`/`RAW`）统一脱敏与跨平台空格/CJK 路径剥离引擎（`ai_context.rs`，15+ 类凭据/密钥全级别强制擦除、`Masked` 表头感知列掩码与敏感数值统计防还原），以及读时流式预算预览（`preview_lines_budgeted` / `preview_tail_budgeted`）与有界目录扫描（`inspect_directory_bounded` / `verify_directory_chk_bounded`）；同步补齐 `sniff`、`profile`、`search` 对 GB18030/GBK/Windows-1252 中文文件的编码感知解码支持，并将 `BudgetedPreview.start_line` 收敛为 `Option<u64>` 以避免大文件尾读返回误导行号。
   - `crates/cli` 新增纯标准库零网络依赖的 `ottok mcp` 子命令（`crates/cli/src/mcp/`）：暴露精确 10 个非写盘分析工具（`ottok_sniff`、`ottok_inspect`、`ottok_inspect_dir`、`ottok_profile`、`ottok_preview`、`ottok_search`、`ottok_chk_verify`、`ottok_chk_verify_dir`、`ottok_reconcile`、`ottok_log_analyze`，强制禁止 `exportPath`/`exportDiffPath`），支持 `2024-11-05` 协议协商（兼容 `2025-03-26` 降级）、非阻塞并发工作池、`DeadlineWatchdog` 超时守护、`notifications/cancelled` 与 `stdin` EOF 清理、线缆级 `--max-response-bytes` / 原子 CAS `--max-session-bytes` 配额、输入帧上限与完整端到端测试（`crates/cli/tests/mcp_e2e.rs`）。

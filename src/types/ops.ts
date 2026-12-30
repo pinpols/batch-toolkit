@@ -317,3 +317,73 @@ export interface LocalDataCleanupReport {
   platform: string
   message: string
 }
+
+export type McpHost = 'claude-code' | 'codex' | 'antigravity' | 'generic-json'
+export type McpConfigScope = 'user' | 'project'
+export type McpConfigFormat = 'json' | 'toml'
+export type McpDataLevel = 'METADATA' | 'MASKED' | 'RAW'
+
+export interface McpSetupRequest {
+  host: McpHost
+  scope: McpConfigScope
+  projectDir: string | null
+  allowDirs: string[]
+  dataLevel: McpDataLevel
+  serverName?: string | null
+}
+
+export interface McpHostStatus {
+  host: McpHost
+  displayName: string
+  format: McpConfigFormat
+  supportsProjectScope: boolean
+  supportsAutoApply: boolean
+  configPath: string
+  configExists: boolean
+  configured: boolean
+  configuredCommand: string | null
+  configuredArgs: string[]
+  parseError: string | null
+}
+
+export interface McpSetupPreview {
+  host: McpHost
+  scope: McpConfigScope
+  format: McpConfigFormat
+  supportsAutoApply: boolean
+  configPath: string
+  command: string
+  args: string[]
+  snippet: string
+  cliCommand: string | null
+  alreadyConfigured: boolean
+  warnings: string[]
+}
+
+export interface McpApplyResult {
+  host: McpHost
+  scope: McpConfigScope
+  configPath: string
+  backupPath: string | null
+  applied: boolean
+  removed: boolean
+  message: string
+  warnings: string[]
+}
+
+export interface McpDoctorCheck {
+  id: string
+  label: string
+  ok: boolean
+  detail: string
+}
+
+export interface McpDoctorReport {
+  ok: boolean
+  binaryPath: string
+  protocolVersion: string | null
+  toolCount: number
+  expectedToolCount: number
+  checks: McpDoctorCheck[]
+  hostStatuses: McpHostStatus[]
+}

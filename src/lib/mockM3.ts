@@ -462,3 +462,11 @@ export function mockPreviewHexDump(path: string, startOffset = 0, maxBytes = 256
       : 'UTF-8 文本 / CSV 数据'
   return { path, fileSizeBytes, startOffset: safeOffset, bytesRead, magicHint, rows }
 }
+
+export {
+  mockApplyMcpSetup,
+  mockGetMcpHostStatuses,
+  mockPreviewMcpSetup,
+  mockRunMcpDoctor,
+  mockUninstallMcpSetup,
+} from '@/lib/mockMcp'

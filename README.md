@@ -41,15 +41,33 @@ OttoK 将批处理运维与研发高频的大文件预检、伴随清单验签�
 
 ### 3. 检索、清洗、转码、分合与造数
 
-| CLI 命令                                       | 能力说明                                                                                              |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `ottok preview` / `search`                     | 流式预览任意行范围或 `--tail` 末尾行；按关键词或指定列检索并可选导出命中行                            |
-| `ottok clean` / `normalize` / `align`          | 一键坏行剥离、去 BOM 与统一换行符（LF/CRLF）、分隔符列数对齐修复                                      |
-| `ottok fixed-check` / `fixed-convert`          | 定长文件 UTF-8/GBK 精确字节宽检测对齐，以及定长 ↔ 分隔符流式互转                                      |
-| `ottok detect-encoding` / `transcode` / `gzip` | 字符集探测、GB18030/GBK/UTF-16/Windows-1252 → UTF-8 流式转码与 `.gz` 压缩解压                         |
-| `ottok split` / `split-column` / `merge`       | 按行数/字节数/列值分组拆分（可选保留表头并自动生成 `.chk`）及按序合并                                 |
-| `ottok mask` / `mock` / `run-recipe`           | 按列规则离线脱敏、仿真大文件造数（含坏行注入），以及 `.ottok-recipe.json` 多步流水线编排              |
-| `ottok mcp`                                    | 纯本地 stdio MCP 分析服务（10 个只读/受控临时空间分析工具，强制路径围栏、三级数据脱敏与流式字节预算） |
+| CLI 命令                                       | 能力说明                                                                                                                   |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `ottok preview` / `search`                     | 流式预览任意行范围或 `--tail` 末尾行；按关键词或指定列检索并可选导出命中行                                                 |
+| `ottok clean` / `normalize` / `align`          | 一键坏行剥离、去 BOM 与统一换行符（LF/CRLF）、分隔符列数对齐修复                                                           |
+| `ottok fixed-check` / `fixed-convert`          | 定长文件 UTF-8/GBK 精确字节宽检测对齐，以及定长 ↔ 分隔符流式互转                                                           |
+| `ottok detect-encoding` / `transcode` / `gzip` | 字符集探测、GB18030/GBK/UTF-16/Windows-1252 → UTF-8 流式转码与 `.gz` 压缩解压                                              |
+| `ottok split` / `split-column` / `merge`       | 按行数/字节数/列值分组拆分（可选保留表头并自动生成 `.chk`）及按序合并                                                      |
+| `ottok mask` / `mock` / `run-recipe`           | 按列规则离线脱敏、仿真大文件造数（含坏行注入），以及 `.ottok-recipe.json` 多步流水线编排                                   |
+| `ottok mcp`                                    | 纯本地 stdio MCP 分析服务（10 个只读/受控临时空间分析工具，附 `setup` / `uninstall` / `status` / `doctor` 一键配置与自检） |
+
+### 4. MCP 快速接入（Claude Code / Codex / Antigravity / 通用 MCP JSON）
+
+```bash
+# 一键写入宿主配置（默认先 dry-run 预览；加 --apply 自动备份 .bak 并安全合并）
+ottok mcp setup --host claude-code --allow-dir /path/to/batch-files --apply
+ottok mcp setup --host codex --allow-dir /path/to/batch-files --apply
+ottok mcp setup --host antigravity --allow-dir /path/to/batch-files --apply
+
+# 生成通用标准 mcpServers JSON（仅预览/复制，适用 Cherry Studio / Cline / Claude Desktop 等客户端）
+ottok mcp setup --host generic-json --allow-dir /path/to/batch-files
+
+# 运行本地自检（校验二进制、目录可读性与真实 10/10 stdio 工具握手）
+ottok mcp doctor --allow-dir /path/to/batch-files
+```
+
+- `ottok mcp` 与底层模型解耦，在 Claude Code、Cherry Studio、Cline 等支持本地 stdio MCP 的客户端中接入 DeepSeek 或其他模型即可直接调用全部 10 个分析工具。
+- 也可在 **OttoK 桌面端 →「设置」→「AI 接入 (MCP)」** 中通过纯离线图形向导选择授权目录、脱敏等级与目标宿主（`Claude Code` / `Codex` / `Antigravity` / `通用 MCP (JSON)`），完成配置预览、复制、一键写入、卸载与 Doctor 自检（零联网、不内置 LLM，详见 [docs/AI_INTEGRATION.md](docs/AI_INTEGRATION.md)）。
 
 ## 安全与离线承诺
 
