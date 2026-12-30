@@ -521,6 +521,7 @@ mod tests {
     use super::*;
     use crate::progress::new_cancel_token;
     use std::io::Write;
+    use std::sync::Arc;
     use std::sync::atomic::Ordering;
     use tempfile::NamedTempFile;
 
@@ -600,6 +601,59 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, InspectError::Cancelled));
+    }
+
+    #[test]
+    fn cancels_streaming_inspect_mid_scan_after_progress_and_completes_normally_without_cancel() {
+        // 构造 ~9 MiB 合成大文件（超过 4 MiB 进度步长），用于对比“扫描中取消”与“正常完成对照”
+        let mut tmp = NamedTempFile::new().unwrap();
+        tmp.write_all(b"id,payload,amount\n").unwrap();
+        let pad = "x".repeat(900);
+        let total_data_rows = 10_000u64;
+        for i in 1..=total_data_rows {
+            writeln!(tmp, "{i},{pad},100").unwrap();
+        }
+        tmp.flush().unwrap();
+        let total_bytes = tmp.as_file().metadata().unwrap().len();
+        assert!(total_bytes > 8 * 1024 * 1024);
+
+        let token = new_cancel_token();
+        let token_for_cb = Arc::clone(&token);
+        let mut cancelled_progress = Vec::new();
+        let err = inspect_file_with_progress(
+            tmp.path(),
+            &FileInspectOptions::default(),
+            Some(&token),
+            |progress| {
+                cancelled_progress.push(progress);
+                token_for_cb.store(true, Ordering::Relaxed);
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(err, InspectError::Cancelled));
+        assert!(
+            !cancelled_progress.is_empty(),
+            "扫描中取消前应至少触发一次中间进度回调"
+        );
+        assert!(cancelled_progress.iter().all(|p| !p.done));
+        assert!(
+            cancelled_progress[0].bytes_processed < total_bytes,
+            "取消应在扫描完整个文件前中止"
+        );
+
+        // 正常完成对照：同一文件未取消时完整扫完并上报 done=true
+        let mut completed_progress = Vec::new();
+        let (report, _) = inspect_file_with_progress(
+            tmp.path(),
+            &FileInspectOptions::default(),
+            None,
+            |progress| completed_progress.push(progress),
+        )
+        .unwrap();
+        assert!(report.healthy);
+        assert_eq!(report.line_count, total_data_rows + 1);
+        assert_eq!(report.byte_size, total_bytes);
+        assert!(completed_progress.last().is_some_and(|p| p.done));
     }
 
     #[test]

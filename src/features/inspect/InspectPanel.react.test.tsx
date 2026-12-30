@@ -488,4 +488,158 @@ describe('InspectPanel (React)', () => {
     expect(writtenJson).toContain('"fieldName": "order_id"')
     expect(writtenJson).toContain('"fieldName": "order_id_2"')
   })
+
+  it('reports progress and records cancelled outcome without rendering report when scan A is cancelled', async () => {
+    mocks.inspectFile.mockImplementationOnce(
+      (
+        _taskId: string,
+        _filePath: string,
+        _opts: unknown,
+        onProgress?: (p: {
+          bytesProcessed: number
+          totalBytes: number
+          linesProcessed: number
+          throughputMbS: number
+          done: boolean
+        }) => void,
+      ) => {
+        onProgress?.({
+          bytesProcessed: 4_194_304,
+          totalBytes: 30_000_000,
+          linesProcessed: 5000,
+          throughputMbS: 120,
+          done: false,
+        })
+        return Promise.reject(new Error('任务已被用户取消'))
+      },
+    )
+
+    const onTaskProgress = vi.fn()
+    const onTaskEnd = vi.fn()
+    const onNotify = vi.fn()
+    renderInspect({
+      filePath: '/tmp/large-a.csv',
+      sniff: sniffFixture({ fileName: 'large-a.csv', byteSize: 30_000_000 }),
+      onTaskProgress,
+      onTaskEnd,
+      onNotify,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /开始预检/ }))
+    await waitFor(() =>
+      expect(onTaskEnd).toHaveBeenCalledWith('inspect-test', {
+        status: 'cancelled',
+        summary: '任务已被用户取消',
+      }),
+    )
+    expect(onTaskProgress).toHaveBeenCalledWith(
+      'inspect-test',
+      expect.objectContaining({ bytesProcessed: 4_194_304, linesProcessed: 5000, done: false }),
+    )
+    expect(screen.queryByRole('button', { name: /导出 MD/ })).not.toBeInTheDocument()
+  })
+
+  it('clears stale report, drops late result, and aborts stale export on same-path reopen (fileVersion bump) and A -> B switch', async () => {
+    let resolveSavePath!: (target: string | null) => void
+    const savePathPromise = new Promise<string | null>((resolve) => {
+      resolveSavePath = resolve
+    })
+    let resolveLateV1!: (value: FileInspectReport) => void
+    const lateV1Promise = new Promise<FileInspectReport>((resolve) => {
+      resolveLateV1 = resolve
+    })
+    mocks.inspectFile
+      .mockResolvedValueOnce(reportFixture({ fileName: 'a.csv', sha256: 'a'.repeat(64) }))
+      .mockReturnValueOnce(lateV1Promise)
+      .mockResolvedValueOnce(reportFixture({ fileName: 'b.csv', sha256: 'b'.repeat(64) }))
+    mocks.pickSavePath
+      .mockReturnValueOnce(savePathPromise)
+      .mockResolvedValueOnce('/tmp/b.csv.inspect.md')
+    mocks.writeTextFile.mockResolvedValue(undefined)
+
+    const sniffA = sniffFixture({ fileName: 'a.csv', byteSize: 30_000_000 })
+    const { rerenderPanel } = renderInspect({
+      filePath: '/tmp/a.csv',
+      fileVersion: 1,
+      sniff: sniffA,
+    })
+
+    // 1. fileVersion=1 正常完成并点击导出 MD（对话框挂起）
+    fireEvent.click(screen.getByRole('button', { name: /开始预检/ }))
+    await waitFor(() => expect(screen.getByText(`SHA-256: ${'a'.repeat(64)}`)).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /导出 MD/ }))
+    await waitFor(() => expect(mocks.pickSavePath).toHaveBeenCalledTimes(1))
+
+    // 2. 在导出对话框未返回前发起同路径重开（fileVersion 1 -> 2），旧报告立即清空
+    rerenderPanel({ filePath: '/tmp/a.csv', fileVersion: 2, sniff: sniffA })
+    expect(screen.queryByText(`SHA-256: ${'a'.repeat(64)}`)).not.toBeInTheDocument()
+
+    // 旧导出对话框迟到返回路径时，绝不能落盘旧报告
+    await act(async () => {
+      resolveSavePath('/tmp/stale-a.inspect.md')
+      await Promise.resolve()
+    })
+    expect(mocks.writeTextFile).not.toHaveBeenCalled()
+
+    // 3. fileVersion=2 发起扫描期间切换到文件 B：v2 的迟到结果不能覆盖 B，且 B 可正常导出到 B 目标路径
+    fireEvent.click(screen.getByRole('button', { name: /开始预检/ }))
+    await waitFor(() => expect(mocks.inspectFile).toHaveBeenCalledTimes(2))
+    rerenderPanel({
+      filePath: '/tmp/b.csv',
+      fileVersion: 3,
+      sniff: sniffFixture({ fileName: 'b.csv', byteSize: 30_000_000 }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: /开始预检/ }))
+    await waitFor(() => expect(screen.getByText(`SHA-256: ${'b'.repeat(64)}`)).toBeInTheDocument())
+
+    await act(async () => {
+      resolveLateV1(reportFixture({ fileName: 'a.csv', sha256: 'f'.repeat(64) }))
+      await Promise.resolve()
+    })
+    expect(screen.queryByText(`SHA-256: ${'f'.repeat(64)}`)).not.toBeInTheDocument()
+    expect(screen.getByText(`SHA-256: ${'b'.repeat(64)}`)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /导出 MD/ }))
+    await waitFor(() => expect(mocks.writeTextFile).toHaveBeenCalledTimes(1))
+    expect(mocks.writeTextFile.mock.calls[0][0]).toBe('/tmp/b.csv.inspect.md')
+    expect(mocks.writeTextFile.mock.calls[0][1]).toContain('# OttoK 文件预检报告 — b.csv')
+  })
+
+  it('prevents duplicate trigger while busy and drops stale earlier run on rapid re-execution', async () => {
+    let resolveRun1!: (value: FileInspectReport) => void
+    const run1Promise = new Promise<FileInspectReport>((resolve) => {
+      resolveRun1 = resolve
+    })
+    mocks.inspectFile
+      .mockReturnValueOnce(run1Promise)
+      .mockResolvedValueOnce(reportFixture({ fileName: 'dup.csv', sha256: '2'.repeat(64) }))
+
+    const sniffDup = sniffFixture({ fileName: 'dup.csv', byteSize: 30_000_000 })
+    const { rerenderPanel } = renderInspect({
+      filePath: '/tmp/dup.csv',
+      fileVersion: 1,
+      sniff: sniffDup,
+      busy: true,
+    })
+
+    // busy=true 时按钮禁用且不会触发重复扫描
+    const startBtn = screen.getByRole('button', { name: /开始预检/ })
+    expect(startBtn).toBeDisabled()
+    fireEvent.click(startBtn)
+    expect(mocks.inspectFile).not.toHaveBeenCalled()
+
+    // 解除 busy 后连续触发两次：第 2 次先完成，第 1 次迟到完成不得覆盖第 2 次结果
+    rerenderPanel({ busy: false })
+    fireEvent.click(screen.getByRole('button', { name: /开始预检/ }))
+    fireEvent.click(screen.getByRole('button', { name: /开始预检/ }))
+    await waitFor(() => expect(mocks.inspectFile).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByText(`SHA-256: ${'2'.repeat(64)}`)).toBeInTheDocument())
+
+    await act(async () => {
+      resolveRun1(reportFixture({ fileName: 'dup.csv', sha256: '1'.repeat(64) }))
+      await Promise.resolve()
+    })
+    expect(screen.queryByText(`SHA-256: ${'1'.repeat(64)}`)).not.toBeInTheDocument()
+    expect(screen.getByText(`SHA-256: ${'2'.repeat(64)}`)).toBeInTheDocument()
+  })
 })
