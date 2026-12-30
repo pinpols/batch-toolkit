@@ -1,5 +1,6 @@
 //! OttoK 纯本地、零后端耦合的批处理大文件流式引擎核心库（覆盖六大业务模块）。
 
+pub mod ai_context;
 pub mod align;
 pub mod atomic;
 pub mod batch_inspect;
@@ -24,8 +25,19 @@ pub mod schema;
 pub mod search;
 pub mod sidecar;
 pub mod sniff;
+pub mod tool_registry;
 pub mod transform;
 
+pub use ai_context::{
+    compute_payload_digest, detect_header_mask_strategy, detect_sensitive_header_columns,
+    looks_like_header_line, redact_delimited_row, redact_secrets, redact_text,
+    sanitize_chk_verify_result, sanitize_directory_chk_report, sanitize_directory_inspect_report,
+    sanitize_file_label, sanitize_inspect_report, sanitize_log_analyze_report, sanitize_preview,
+    sanitize_preview_with_header, sanitize_profile_report, sanitize_profile_report_with_header,
+    sanitize_reconcile_report, sanitize_reconcile_report_with_header, sanitize_search_report,
+    sanitize_search_report_with_header, sanitize_sniff_result, strip_absolute_paths_in_text,
+    strip_known_paths_in_text, truncate_utf8_bytes, wrap_untrusted_context,
+};
 pub use align::{
     align_delimited_file_with_progress, check_or_align_fixed_width_with_progress,
     convert_fixed_delimited_with_progress, split_by_column_with_progress, ByteWidthEncoding,
@@ -35,7 +47,8 @@ pub use align::{
 };
 pub use atomic::AtomicOutputFile;
 pub use batch_inspect::{
-    inspect_directory_with_progress, DirectoryInspectItem, DirectoryInspectReport,
+    inspect_directory_bounded, inspect_directory_with_progress, BoundedDirectoryInspectReport,
+    DirectoryInspectItem, DirectoryInspectOptions, DirectoryInspectReport,
 };
 pub use encoding::{
     detect_encoding, transcode_file_with_progress, EncodingDetectResult, SourceEncoding,
@@ -69,6 +82,7 @@ pub use mask::{
 pub use mock::{
     generate_mock_file_with_progress, MockFormat, MockGenerateOptions, MockGenerateReport,
 };
+pub use path_guard::{ensure_distinct_io_paths, reject_special_input_path, PathJail};
 pub use profile::{
     profile_file_with_progress, ColumnProfile, FileProfileReport, ProfileOptions, ValueFrequency,
 };
@@ -89,7 +103,10 @@ pub use rules::{
     format_decimal_scaled, parse_decimal_scaled, validate_rules_with_progress, ColumnSchemaRule,
     RulesValidateOptions, RulesValidateReport,
 };
-pub use sample::{preview_lines, preview_lines_with_index, preview_tail, FilePreview};
+pub use sample::{
+    preview_lines, preview_lines_budgeted, preview_lines_with_index, preview_tail,
+    preview_tail_budgeted, BudgetedPreview, FilePreview,
+};
 pub use schema::{
     infer_schema_template, validate_with_schema_with_progress, OttokSchemaContract,
     SchemaValidateReport, TrailerSpec, OTTOK_SCHEMA_VERSION,
@@ -98,12 +115,17 @@ pub use search::{search_file_with_progress, FileSearchOptions, FileSearchReport,
 pub use sidecar::{
     default_chk_path, generate_chk_file, generate_chk_file_with_progress, validate_checksum_type,
     validate_safe_file_name, verify_chk_file, verify_chk_file_with_progress, verify_directory_chk,
-    verify_directory_chk_with_progress, ChkGenerateOptions, ChkManifest, ChkVerifyResult,
-    DirectoryChkItem, DirectoryChkVerifyReport, FileArrivalIntegrityStatus, SidecarError,
-    CHECKSUM_SCOPE_RAW_OBJECT, CHECKSUM_TYPE_SHA256, SCHEMA_VERSION_INBOUND,
+    verify_directory_chk_bounded, verify_directory_chk_with_progress,
+    BoundedDirectoryChkVerifyReport, ChkGenerateOptions, ChkManifest, ChkVerifyResult,
+    DirectoryChkItem, DirectoryChkOptions, DirectoryChkVerifyReport, FileArrivalIntegrityStatus,
+    SidecarError, CHECKSUM_SCOPE_RAW_OBJECT, CHECKSUM_TYPE_SHA256, SCHEMA_VERSION_INBOUND,
     SCHEMA_VERSION_OUTBOUND,
 };
 pub use sniff::{sniff_file, FileSniffResult, LineEndingStyle};
+pub use tool_registry::{
+    all_tools, find_mcp_tool, find_tool, mcp_analysis_tools, ArtifactKind, BudgetMeta,
+    DataAccessLevel, ReadBudget, ToolAccessLevel, ToolSpec,
+};
 pub use transform::{
     clean_file_with_progress, merge_files_with_progress, normalize_file_with_progress,
     split_file_with_progress, CleanFileReport, MergeOptions, MergeReport, NormalizeOptions,

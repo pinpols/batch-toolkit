@@ -2,7 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -10,7 +10,7 @@ use thiserror::Error;
 use crate::atomic::{AtomicOutputFile, StagedFile};
 use crate::inspect::{inspect_file_with_progress, FileInspectOptions, InspectError};
 use crate::path_guard::ensure_distinct_io_paths;
-use crate::progress::{is_cancelled, TaskProgress};
+use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
 
 /// `batch-platform` 入站 sidecar manifest 协议版本。
 pub const SCHEMA_VERSION_INBOUND: &str = "file-sidecar-manifest-v1";
@@ -20,6 +20,10 @@ pub const CHECKSUM_TYPE_SHA256: &str = "SHA-256";
 pub const CHECKSUM_SCOPE_RAW_OBJECT: &str = "RAW_OBJECT";
 /// `.chk` 控制文件大小安全上限（1 MiB），防止误将大文件当作 `.chk` 读取。
 const MAX_CHK_FILE_BYTES: u64 = 1024 * 1024;
+/// 受预算目录 `.chk` 核验硬上限（防止 `u64::MAX` 绕过预算或触发 `Instant` 溢出）。
+const MAX_BOUNDED_CHK_FILES: usize = 500;
+const MAX_BOUNDED_CHK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_BOUNDED_CHK_DURATION_MS: u64 = 60_000;
 
 #[derive(Debug, Error)]
 pub enum SidecarError {
@@ -129,6 +133,35 @@ pub struct DirectoryChkVerifyReport {
     pub failed_count: usize,
     pub all_verified: bool,
     pub items: Vec<DirectoryChkItem>,
+}
+
+/// 受预算约束的目录 `.chk` 核验配置。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryChkOptions {
+    pub max_files: usize,
+    pub max_total_bytes: u64,
+    pub max_duration_ms: u64,
+}
+
+impl Default for DirectoryChkOptions {
+    fn default() -> Self {
+        Self {
+            max_files: 200,
+            max_total_bytes: 2 * 1024 * 1024 * 1024,
+            max_duration_ms: 30_000,
+        }
+    }
+}
+
+/// 受预算与路径围栏约束的目录 `.chk` 核验报告。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoundedDirectoryChkVerifyReport {
+    pub report: DirectoryChkVerifyReport,
+    pub truncated: bool,
+    pub skipped_files: usize,
+    pub truncation_reason: Option<String>,
 }
 
 pub fn default_chk_path(data_file: &Path) -> PathBuf {
@@ -558,6 +591,228 @@ pub fn verify_directory_chk_with_progress(
     })
 }
 
+/// 受预算与路径围栏约束的目录级 `.chk` 核验：
+/// 枚举阶段即强制执行 `max_files` / `max_total_bytes` / `max_duration_ms`，
+/// 并对每个数据文件及其已存在的配对 `.chk` 均调用 `path_filter` 防止符号链接越界或特殊文件阻塞。
+/// 当报告被截断时，`report.all_verified` 恒为 `false`。
+pub fn verify_directory_chk_bounded<P, F>(
+    dir: &Path,
+    options: &DirectoryChkOptions,
+    mut path_filter: P,
+    cancel: Option<&AtomicBool>,
+    on_progress: F,
+) -> Result<BoundedDirectoryChkVerifyReport, SidecarError>
+where
+    P: FnMut(&Path) -> Result<PathBuf, InspectError>,
+    F: FnMut(TaskProgress),
+{
+    if is_cancelled(cancel) {
+        return Err(SidecarError::Inspect(InspectError::Cancelled));
+    }
+
+    let started = Instant::now();
+    let max_duration_ms = options
+        .max_duration_ms
+        .clamp(100, MAX_BOUNDED_CHK_DURATION_MS);
+    let deadline = started.checked_add(Duration::from_millis(max_duration_ms));
+    let max_files = options.max_files.clamp(1, MAX_BOUNDED_CHK_FILES);
+    let max_total_bytes = options.max_total_bytes.clamp(1, MAX_BOUNDED_CHK_BYTES);
+
+    let entries = fs::read_dir(dir).map_err(|source| SidecarError::Io {
+        path: dir.display().to_string(),
+        source,
+    })?;
+
+    let mut selected_files: Vec<(PathBuf, Option<PathBuf>, u64)> = Vec::new();
+    let mut accumulated_bytes: u64 = 0;
+    let mut truncated = false;
+    let mut skipped_files = 0usize;
+    let mut truncation_reason: Option<String> = None;
+
+    for entry_res in entries {
+        if is_cancelled(cancel) {
+            return Err(SidecarError::Inspect(InspectError::Cancelled));
+        }
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            truncated = true;
+            skipped_files += 1;
+            truncation_reason = Some("MAX_DURATION_REACHED".to_string());
+            break;
+        }
+        let entry = entry_res.map_err(|source| SidecarError::Io {
+            path: dir.display().to_string(),
+            source,
+        })?;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name.to_ascii_lowercase().ends_with(".chk") {
+            continue;
+        }
+
+        let sym_meta = fs::symlink_metadata(&path).map_err(|source| SidecarError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+        if sym_meta.file_type().is_dir() {
+            continue;
+        }
+        // 跳过指向子目录的符号链接，避免中断整个目录核验；文件符号链接仍严格走 path_filter
+        if sym_meta.file_type().is_symlink() && fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+
+        // 1. 校验数据文件本身（拦截符号链接逃逸与特殊文件）
+        let canonical_data = path_filter(&path).map_err(SidecarError::Inspect)?;
+
+        // 2. 校验配对 .chk（若存在，哪怕是符号链接或 FIFO，也必须通过路径围栏）
+        let raw_chk = default_chk_path(&path);
+        let validated_chk = if fs::symlink_metadata(&raw_chk).is_ok() {
+            Some(path_filter(&raw_chk).map_err(SidecarError::Inspect)?)
+        } else {
+            let canon_chk = default_chk_path(&canonical_data);
+            if fs::symlink_metadata(&canon_chk).is_ok() {
+                Some(path_filter(&canon_chk).map_err(SidecarError::Inspect)?)
+            } else {
+                None
+            }
+        };
+
+        let file_bytes = fs::metadata(&canonical_data)
+            .map_err(|source| SidecarError::Io {
+                path: canonical_data.display().to_string(),
+                source,
+            })?
+            .len();
+
+        if selected_files.len() >= max_files {
+            truncated = true;
+            skipped_files += 1;
+            truncation_reason = Some("MAX_FILES_REACHED".to_string());
+            break;
+        }
+        if accumulated_bytes.saturating_add(file_bytes) > max_total_bytes {
+            truncated = true;
+            skipped_files += 1;
+            truncation_reason = Some("MAX_TOTAL_BYTES_REACHED".to_string());
+            break;
+        }
+
+        accumulated_bytes = accumulated_bytes.saturating_add(file_bytes);
+        selected_files.push((canonical_data, validated_chk, file_bytes));
+    }
+
+    selected_files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut emitter = ProgressEmitter::new(accumulated_bytes, on_progress);
+    let mut items = Vec::with_capacity(selected_files.len());
+    let mut verified_count = 0usize;
+    let mut missing_chk_count = 0usize;
+    let mut failed_count = 0usize;
+    let mut processed_bytes: u64 = 0;
+
+    for (idx, (data_path, validated_chk, file_bytes)) in selected_files.iter().enumerate() {
+        if is_cancelled(cancel) {
+            return Err(SidecarError::Inspect(InspectError::Cancelled));
+        }
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            truncated = true;
+            skipped_files += selected_files.len().saturating_sub(idx);
+            truncation_reason = Some("MAX_DURATION_REACHED".to_string());
+            break;
+        }
+
+        let item = match validated_chk.as_deref() {
+            Some(chk_path) => verify_single_dir_chk_with_explicit(data_path, chk_path, cancel)?,
+            None => DirectoryChkItem {
+                file_name: data_path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                file_path: data_path.display().to_string(),
+                chk_path: default_chk_path(data_path).display().to_string(),
+                status: FileArrivalIntegrityStatus::MissingChk,
+                size_bytes: Some(*file_bytes),
+                detail: "缺少伴随 .chk 校验文件".to_string(),
+            },
+        };
+
+        match item.status {
+            FileArrivalIntegrityStatus::Verified => verified_count += 1,
+            FileArrivalIntegrityStatus::MissingChk => missing_chk_count += 1,
+            FileArrivalIntegrityStatus::IntegrityFailed => failed_count += 1,
+        }
+        processed_bytes = processed_bytes.saturating_add(*file_bytes);
+        emitter.maybe_emit(processed_bytes, (idx + 1) as u64);
+        items.push(item);
+    }
+
+    emitter.finish(processed_bytes, items.len() as u64);
+    let total_files = items.len();
+
+    Ok(BoundedDirectoryChkVerifyReport {
+        report: DirectoryChkVerifyReport {
+            directory: dir.display().to_string(),
+            total_files,
+            verified_count,
+            missing_chk_count,
+            failed_count,
+            all_verified: !truncated
+                && total_files > 0
+                && missing_chk_count == 0
+                && failed_count == 0,
+            items,
+        },
+        truncated,
+        skipped_files,
+        truncation_reason,
+    })
+}
+
+fn verify_single_dir_chk_with_explicit(
+    data_path: &Path,
+    chk_path: &Path,
+    cancel: Option<&AtomicBool>,
+) -> Result<DirectoryChkItem, SidecarError> {
+    if is_cancelled(cancel) {
+        return Err(SidecarError::Inspect(InspectError::Cancelled));
+    }
+    let file_name = data_path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let size_bytes = fs::metadata(data_path).ok().map(|m| m.len());
+
+    match verify_chk_file_with_progress(data_path, Some(chk_path), cancel, |_| {}) {
+        Ok(res) if res.valid => Ok(DirectoryChkItem {
+            file_name,
+            file_path: data_path.display().to_string(),
+            chk_path: chk_path.display().to_string(),
+            status: FileArrivalIntegrityStatus::Verified,
+            size_bytes: Some(res.actual.size_bytes),
+            detail: "SHA-256、字节数与记录数全部一致".to_string(),
+        }),
+        Ok(res) => Ok(DirectoryChkItem {
+            file_name,
+            file_path: data_path.display().to_string(),
+            chk_path: chk_path.display().to_string(),
+            status: FileArrivalIntegrityStatus::IntegrityFailed,
+            size_bytes: Some(res.actual.size_bytes),
+            detail: res.mismatches.join("；"),
+        }),
+        Err(SidecarError::Inspect(InspectError::Cancelled)) => {
+            Err(SidecarError::Inspect(InspectError::Cancelled))
+        }
+        Err(err) => Ok(DirectoryChkItem {
+            file_name,
+            file_path: data_path.display().to_string(),
+            chk_path: chk_path.display().to_string(),
+            status: FileArrivalIntegrityStatus::IntegrityFailed,
+            size_bytes,
+            detail: err.to_string(),
+        }),
+    }
+}
+
 fn verify_single_dir_chk(
     data_path: &Path,
     cancel: Option<&AtomicBool>,
@@ -779,5 +1034,82 @@ mod tests {
         let err = generate_chk_file(&data, Some(&data)).unwrap_err();
         assert!(err.to_string().contains("同一文件"));
         assert_eq!(fs::read_to_string(&data).unwrap(), original);
+    }
+
+    #[test]
+    fn bounded_directory_chk_enforces_limits_and_validates_paired_chk_jail() {
+        use crate::path_guard::PathJail;
+
+        let root = tempdir().unwrap();
+        let allow = root.path().join("allow");
+        let outside = root.path().join("outside");
+        fs::create_dir_all(&allow).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        let f1 = allow.join("a.csv");
+        let f2 = allow.join("b.csv");
+        fs::write(&f1, "id\n1\n").unwrap();
+        fs::write(&f2, "id\n2\n").unwrap();
+        generate_chk_file(&f1, None).unwrap();
+        generate_chk_file(&f2, None).unwrap();
+
+        let jail = PathJail::new(vec![allow.clone()], false).unwrap();
+        let bounded = verify_directory_chk_bounded(
+            &allow,
+            &DirectoryChkOptions {
+                max_files: 1,
+                max_total_bytes: 1024 * 1024,
+                max_duration_ms: 5_000,
+            },
+            |p| jail.validate_file(p),
+            None,
+            |_| {},
+        )
+        .unwrap();
+
+        assert!(bounded.truncated);
+        assert!(bounded.skipped_files >= 1);
+        assert_eq!(bounded.report.total_files, 1);
+        assert_eq!(bounded.report.verified_count, 1);
+        // 截断报告绝不能宣称全目录 all_verified = true
+        assert!(!bounded.report.all_verified);
+
+        #[cfg(unix)]
+        {
+            // 跳过指向子目录的符号链接且 u64::MAX 不触发溢出
+            let sub = allow.join("nested");
+            fs::create_dir_all(&sub).unwrap();
+            std::os::unix::fs::symlink(&sub, allow.join("nested_link")).unwrap();
+            let ok_all = verify_directory_chk_bounded(
+                &allow,
+                &DirectoryChkOptions {
+                    max_files: 10,
+                    max_total_bytes: u64::MAX,
+                    max_duration_ms: u64::MAX,
+                },
+                |p| jail.validate_file(p),
+                None,
+                |_| {},
+            )
+            .unwrap();
+            assert_eq!(ok_all.report.verified_count, 2);
+            assert!(ok_all.report.all_verified);
+
+            let outside_chk = outside.join("c.csv.chk");
+            fs::write(&outside_chk, "{}").unwrap();
+            let f3 = allow.join("c.csv");
+            fs::write(&f3, "id\n3\n").unwrap();
+            std::os::unix::fs::symlink(&outside_chk, allow.join("c.csv.chk")).unwrap();
+
+            let err = verify_directory_chk_bounded(
+                &allow,
+                &DirectoryChkOptions::default(),
+                |p| jail.validate_file(p),
+                None,
+                |_| {},
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("越权"));
+        }
     }
 }

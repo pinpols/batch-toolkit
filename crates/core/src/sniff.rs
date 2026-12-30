@@ -176,9 +176,12 @@ fn strip_chk_suffix(path: &Path) -> Option<PathBuf> {
 }
 
 fn detect_delimiter(lines: &[&[u8]]) -> (Option<char>, Option<usize>) {
-    let text_lines: Vec<&str> = lines
+    let text_lines: Vec<std::borrow::Cow<'_, str>> = lines
         .iter()
-        .filter_map(|b| std::str::from_utf8(b).ok())
+        .map(|b| match std::str::from_utf8(b) {
+            Ok(s) => std::borrow::Cow::Borrowed(s),
+            Err(_) => encoding_rs::GB18030.decode_without_bom_handling(b).0,
+        })
         .collect();
     if text_lines.is_empty() {
         return (None, None);
@@ -188,7 +191,7 @@ fn detect_delimiter(lines: &[&[u8]]) -> (Option<char>, Option<usize>) {
     for delim in CANDIDATE_DELIMITERS {
         let counts: Vec<usize> = text_lines
             .iter()
-            .map(|line| crate::inspect::count_delimited_fields(line, delim, true))
+            .map(|line| crate::inspect::count_delimited_fields(line.as_ref(), delim, true))
             .collect();
         let first = counts[0];
         if first < 2 {
@@ -257,5 +260,21 @@ mod tests {
             chk_res.paired_data_path.as_deref(),
             Some(fixed.to_string_lossy().as_ref())
         );
+    }
+
+    #[test]
+    fn sniffs_gb18030_crlf_chinese_csv_delimiter_and_columns() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("gbk.csv");
+        let (encoded, _, _) = encoding_rs::GB18030.encode(
+            "交易号,姓名,手机号,金额,备注\r\nTX001,张三丰,13812345678,100.50,正常入账\r\nTX002,李四,13912345678,200.00,退款\r\n",
+        );
+        fs::write(&file, encoded).unwrap();
+
+        let res = sniff_file(&file).unwrap();
+        assert!(!res.has_utf8_bom);
+        assert_eq!(res.line_ending, LineEndingStyle::Crlf);
+        assert_eq!(res.suggested_delimiter, Some(','));
+        assert_eq!(res.estimated_columns, Some(5));
     }
 }

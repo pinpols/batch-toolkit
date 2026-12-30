@@ -28,6 +28,7 @@ batch-toolkit/
 │   ├── RUST_STANDARDS.md       # Rust 流式引擎与安全规范
 │   ├── UI_DESIGN_STANDARDS.md  # UI 设计语言与交互规范
 │   ├── REACT_MIGRATION.md      # React 19 迁移与真机验收记录
+│   ├── AI_INTEGRATION.md       # AI 接入与 ottok mcp 技术实施方案
 │   └── ENGINEERING.md          # 本工程规范文档
 ├── crates/
 │   ├── core/                   # 纯 Rust 流式引擎（唯一业务逻辑层，禁止依赖 Tauri / UI）
@@ -45,7 +46,8 @@ batch-toolkit/
 
 ### 架构边界约定
 
-- **核心下沉**：所有文件 IO、流式扫描、摘要计算、分片与转码逻辑必须位于 `crates/core`，且提供单元测试。
+- **核心下沉与零网络红线**：所有文件 IO、流式扫描、摘要计算、分片、转码、路径围栏（`PathJail`）、MCP 脱敏引擎（`ai_context`）与工具注册（`tool_registry`）必须位于 `crates/core`，且提供单元测试；`crates/core` 与 `crates/cli`（含纯本地 stdio 的 `ottok mcp`）严禁引入任何网络或数据库依赖。
+- **桌面端离线优先与单一可选平台外联边界**：`src-tauri` 默认零自动网络请求，仅允许用户手动触发的应用更新检查（`cmd_check_app_update`）与单一默认关闭开关 `platformEnabled=false`（经 `platform_client` 按需直连 `batch-platform`，会话 Cookie 仅驻内存）；桌面端不内置 LLM 客户端或模型凭据，AI 接入统一走纯本地 stdio `ottok mcp`（默认 `--data-level masked`，显式 `--data-level raw` 仍强制脱敏凭据/令牌；细则见 [AI 接入规范](AI_INTEGRATION.md)）。
 - **薄适配层**：`crates/cli` 与 `src-tauri` 不得编写核心校验算法；`src-tauri` 对外命令命名统一使用 `cmd_*` 前缀。
 - **前端解耦**：React 组件与 Hook 禁止直接散落调用 `@tauri-apps/*` 任意原生 API 或访问 `__TAURI*` 全局对象，统一经由 `src/lib/ipc.ts` / `src/lib/ipcOps.ts` / `src/lib/ipcPlatform.ts` / `src/lib/ipcFileOps.ts` 封装调用，并由 `scripts/ipc-boundary-check.mjs` 的 AST 污点门禁强制拦截绕过行为；类型统一维护在 `src/types/{toolkit,ops,platform}.ts`。
 - **前后端序列化对齐**：Rust DTO 统一标注 `#[serde(rename_all = "camelCase")]`，与 TypeScript 字段一一对应。

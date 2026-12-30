@@ -141,6 +141,14 @@ pub fn profile_file_with_progress<F>(
 where
     F: FnMut(TaskProgress),
 {
+    let detected = crate::encoding::detect_encoding(path)?;
+    let non_utf8_enc = match detected.detected.as_str() {
+        "GB18030" => Some(encoding_rs::GB18030),
+        "GBK" => Some(encoding_rs::GBK),
+        "WINDOWS-1252" => Some(encoding_rs::WINDOWS_1252),
+        _ => None,
+    };
+
     let total_bytes = std::fs::metadata(path)
         .map_err(|source| InspectError::Io {
             path: path.display().to_string(),
@@ -188,9 +196,15 @@ where
         } else {
             trimmed
         };
-        let Ok(text) = std::str::from_utf8(slice) else {
-            continue;
+        let decoded: std::borrow::Cow<'_, str> = if let Some(enc) = non_utf8_enc {
+            enc.decode_without_bom_handling(slice).0
+        } else {
+            let Ok(text) = std::str::from_utf8(slice) else {
+                continue;
+            };
+            std::borrow::Cow::Borrowed(text)
         };
+        let text = decoded.as_ref();
         if text.trim().is_empty() {
             continue;
         }
@@ -314,5 +328,35 @@ mod tests {
         assert_eq!(report.columns[1].empty_count, 1);
         assert_eq!(report.columns[1].top_values[0].value, "PAID");
         assert_eq!(report.columns[2].numeric_sum.as_deref(), Some("35.75"));
+    }
+
+    #[test]
+    fn profiles_gb18030_crlf_chinese_csv_cleanly() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("gbk_profile.csv");
+        let (encoded, _, _) = encoding_rs::GB18030.encode(
+            "交易号,姓名,手机号,金额,备注\r\nTX001,张三丰,13812345678,100.50,正常入账\r\nTX002,李四,13912345678,200.00,正常入账\r\n",
+        );
+        std::fs::write(&file, encoded).unwrap();
+
+        let report = profile_file_with_progress(
+            &file,
+            &ProfileOptions {
+                delimiter: ',',
+                csv_quoted: true,
+                has_header: true,
+                top_k: 5,
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(report.total_rows, 2);
+        assert_eq!(report.column_count, 5);
+        assert_eq!(report.columns[0].name, "交易号");
+        assert_eq!(report.columns[1].name, "姓名");
+        assert_eq!(report.columns[3].numeric_sum.as_deref(), Some("300.50"));
+        assert_eq!(report.columns[4].top_values[0].value, "正常入账");
     }
 }

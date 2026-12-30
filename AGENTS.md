@@ -1,6 +1,6 @@
 # OttoK (`batch-toolkit`) Agent Guide
 
-**OttoK**（桌面端 `OttoK` + 命令行 `ottok`）是 **OtterFlow** 批处理产品家族的纯离线大文件前哨工具箱，采用 **Rust (`crates/core` + `crates/cli`) + Tauri 2 (`src-tauri`) + React 19 + TypeScript + Tailwind CSS v4 + Zustand** 构建，与 `batch-platform` / `batch-console` 零后端耦合，仅通过标准文件交接契约（如 `file-sidecar-manifest-v1` `.chk`）互通。历史 Vue 3 桌面端已作为最新冻结分支归档在 `archive/vue-final`（原始冻结标签 `baseline/vue-final`）。
+**OttoK**（桌面端 `OttoK` + 命令行 `ottok`）是 **OtterFlow** 批处理产品家族的**离线优先**大文件前哨工具箱，采用 **Rust (`crates/core` + `crates/cli`) + Tauri 2 (`src-tauri`) + React 19 + TypeScript + Tailwind CSS v4 + Zustand** 构建，与 `batch-platform` / `batch-console` 零后端强耦合，仅通过标准文件交接契约（如 `file-sidecar-manifest-v1` `.chk`）互通。历史 Vue 3 桌面端已作为最新冻结分支归档在 `archive/vue-final`（原始冻结标签 `baseline/vue-final`）。
 
 > **维护规则**：本文件只保留不能从代码直接推断的不可违约红线、架构边界、常用命令与权威文档索引；详细规范沉淀在 `docs/` 对应文档中，不把临时任务流水账写入本文件。
 
@@ -16,6 +16,7 @@
 | [`docs/UI_DESIGN_STANDARDS.md`](docs/UI_DESIGN_STANDARDS.md) | OtterFlow 家族视觉语言一致性、Apple HIG 桌面端规范、主题令牌与交互范式                            |
 | [`docs/ENGINEERING.md`](docs/ENGINEERING.md)                 | 目录边界、本地校验命令、Git Hooks 与 GitHub Actions CI/Release 流水线                             |
 | [`docs/REACT_MIGRATION.md`](docs/REACT_MIGRATION.md)         | 桌面端 Vue → React 19 迁移实施记录、真机验收证据与 `archive/vue-final` 回退基线                   |
+| [`docs/AI_INTEGRATION.md`](docs/AI_INTEGRATION.md)           | 纯本地 stdio `ottok mcp`（A0–A2，已实现验收）规范、路径围栏、三级数据与四级工具访问控制及流式预算 |
 
 ---
 
@@ -37,7 +38,7 @@
 
 ### 3.1 架构与生态边界
 
-- **离线优先 + 可选平台联动（Offline-First）**：`crates/core` 与 `crates/cli`（`ottok`）**严禁引入任何网络请求或数据库连接依赖**，确保在完全断网的物理隔离环境中 100% 可用；桌面端 `src-tauri` 仅在用户主动开启「连接 OtterFlow 平台」后，才通过独立模块 `platform_client.rs` 按需直连 `batch-platform`（拉取 `FileTemplate` 契约、流式分片直投、下载失败错误行），未连接时 0 网络请求，会话 Cookie 仅驻留内存。
+- **离线优先 + 单一可选平台外联边界（Offline-First）**：`crates/core` 与 `crates/cli`（`ottok`，含纯本地 stdio 的 `ottok mcp`）**严禁引入任何网络请求或数据库连接依赖**，确保在完全断网的物理隔离环境中 100% 可用；桌面端 `src-tauri` 默认零自动外联（0 自动网络请求），仅允许用户手动点击触发的应用更新检查（`cmd_check_app_update`），以及单一默认关闭的显式外联开关 `platformEnabled=false`（用户主动开启「连接 OtterFlow 平台」后，经独立模块 `platform_client` 直连 `batch-platform`，会话 Cookie 仅驻内存）。桌面端**不内置** LLM 客户端或模型 API Key 管理；AI 接入统一通过纯本地 stdio 的 `ottok mcp` 服务外部宿主（Claude Code / Cursor / Codex / Antigravity），默认 `--data-level masked`，显式传入 `--data-level raw` 时仍强制脱敏所有凭据与令牌（细则见 [`docs/AI_INTEGRATION.md`](docs/AI_INTEGRATION.md)）。
 - **单一核心源（Single Core）**：所有文件 IO、流式扫描、摘要计算、分片/合并、转码、对账、脱敏、造数算法**只能写在 `crates/core`**；`crates/cli`（`ottok`）与 `src-tauri` 只允许作为薄适配层（参数解析、进度桥接、错误转字符串）。
 - **`.chk` 协议强约束**：对齐 `batch-platform` 的 `file-sidecar-manifest-v1` / `dispatch-sidecar-manifest-v1`——强制 `SHA-256`（拒绝 `MD5` 作为完整性证据）、严禁 `fileName` 包含 `..` / `/` / `\` 路径穿越。
 
