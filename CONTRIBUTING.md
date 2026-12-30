@@ -4,9 +4,18 @@
 
 ## 开发环境
 
-- **Node.js 22+** & **npm**
-- **Rust stable**（含 `rustfmt`、`clippy`）
+- **Node.js 26.15.1**（精确版本见 `.node-version` / `.nvmrc`）& **npm**
+- **Rust 1.101.0**（含 `rustfmt`、`clippy`，精确版本见 `rust-toolchain.toml`）
 - Tauri 2 桌面端依赖（Linux 需 `libwebkit2gtk-4.1-dev` 等，详见 `.github/workflows/ci.yml`）
+
+## TypeScript 7 并行对照
+
+根项目固定 TypeScript 6，`tools/ts7` 以独立私有锁文件固定 TypeScript 7.1.2，仅用于并行类型检查，不加入根依赖或工作区：
+
+```sh
+npm ci --prefix tools/ts7
+npm --prefix tools/ts7 run typecheck
+```
 
 ## 分支与提交规范
 

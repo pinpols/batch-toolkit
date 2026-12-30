@@ -1,5 +1,6 @@
 /target
 /node_modules
+/tools/ts7/node_modules
 /dist
 /dist-react
 /coverage

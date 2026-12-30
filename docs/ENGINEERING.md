@@ -114,6 +114,9 @@ npm run check
 # 前端：红线/AST IPC 门禁 + 格式化 + ESLint + TypeScript 类型检查 + Vitest 单测 + Vite 构建
 npm run check:fe
 
+# TypeScript 7 并行对照（独立私有锁文件，不加入根依赖）
+npm ci --prefix tools/ts7 && npm --prefix tools/ts7 run typecheck
+
 # Rust Core & CLI：fmt + clippy (-D warnings) + cargo test
 npm run check:rs
 
@@ -132,7 +135,7 @@ npm run format && npm run lint:fix && cargo fmt --all && cargo fmt --manifest-pa
 ## 4. CI/CD 集成体系
 
 1. **PR / Push 质量门禁（`.github/workflows/ci.yml`）**
-   - `frontend`：在 Ubuntu 上执行 `npm ci` 与 `npm run check:fe`。
+   - `frontend`：在 Ubuntu 上执行 `npm ci`、`tools/ts7` TypeScript 7 并行检查与 `npm run check:fe`。
    - `rust-core-cli`：在 Ubuntu 上执行 `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`。
    - `tauri-check`：在 Ubuntu（安装 WebKit 系统依赖）与 macOS 上验证 `src-tauri` 的 `fmt` 与 `clippy`。
 2. **版本发布流水线（`.github/workflows/release.yml`）**
