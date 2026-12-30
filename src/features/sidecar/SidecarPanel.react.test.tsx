@@ -270,4 +270,42 @@ describe('SidecarPanel (React)', () => {
     await waitFor(() => expect(mocks.verifyChk).toHaveBeenCalledTimes(2))
     expect(screen.queryByText('校验通过')).not.toBeInTheDocument()
   })
+
+  it('distinguishes same-size single-byte SHA-256 tamper matching core ChkVerifyResult wire contract', async () => {
+    const validSha = 'dd58eda442395ffd38664584e90c16c4b5ef8ab19a29d8fcde7f99ac1ec957db'
+    const tamperedSha = 'ace9c1ea2f965c249575e9fa9acc0e1ceac602cfc5f52f573194ce20708f1c70'
+    const expected = manifestFixture({
+      fileName: 'pilot_orders.csv',
+      sizeBytes: 2644,
+      checksumValue: validSha,
+      bizDate: '2026-12-30',
+      batchNo: 'PILOT-001',
+      recordCount: 51,
+    })
+    mocks.verifyChk.mockResolvedValueOnce({
+      valid: false,
+      chkPath: '/tmp/tampered/pilot_orders.csv.chk',
+      expected,
+      actual: { ...expected, checksumValue: tamperedSha },
+      mismatches: [`checksumValue(SHA-256) 不一致: expected=${validSha}, actual=${tamperedSha}`],
+    })
+
+    const props = baseProps({ filePath: '/tmp/tampered/pilot_orders.csv' })
+    render(<SidecarPanel {...props} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /核验 \.chk/ }))
+    await waitFor(() => expect(screen.getByText('校验不通过')).toBeInTheDocument())
+    expect(screen.getByText(`SHA-256: ${validSha}`)).toBeInTheDocument()
+    const actualShaEl = screen.getByText(`SHA-256: ${tamperedSha}`)
+    expect(actualShaEl).toBeInTheDocument()
+    expect(actualShaEl.className).toContain('text-[var(--destructive)]')
+    expect(props.onNotify).toHaveBeenCalledWith(
+      'error',
+      `验签失败：checksumValue(SHA-256) 不一致: expected=${validSha}, actual=${tamperedSha}`,
+    )
+    expect(props.onTaskEnd).toHaveBeenCalledWith('chk-verify-test', {
+      status: 'error',
+      summary: `验签失败：checksumValue(SHA-256) 不一致: expected=${validSha}, actual=${tamperedSha}`,
+    })
+  })
 })

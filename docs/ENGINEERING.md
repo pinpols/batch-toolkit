@@ -2,6 +2,8 @@
 
 本文档规定 `batch-toolkit` 的目录边界、编码规范、本地检查命令与 CI/CD 集成机制。
 
+开发工具试点和当前任务见 [OttoK 开发验证试点派工单](PSTACK_PILOT.md)。
+
 桌面端已于 M6 正式完成向 **React 19 + TypeScript + Tailwind CSS v4 + Zustand** 的主线切换；历史迁移过程、真机验收记录与回退基线见 [React 迁移实施方案](REACT_MIGRATION.md)，最新冻结的 Vue 3 维护分支保留在 `archive/vue-final`。
 
 ## 1. 仓库骨架与模块边界

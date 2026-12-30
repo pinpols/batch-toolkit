@@ -17,6 +17,7 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ### Added
 
+- **pstack 验证方法试点与取消/竞态回归（`OT-01`~`OT-04`）**：新增 `docs/PSTACK_PILOT.md` 并在 `docs/ENGINEERING.md` 登记，记录同一合成文件跨 CLI/MCP/Desktop `.chk` 验签证据与维持 0 项目技能的结论；在 `crates/core/src/inspect.rs`、`src/features/inspect/InspectPanel.react.test.tsx` 与 `src/features/sidecar/SidecarPanel.react.test.tsx` 补齐 5 项流式扫描取消与 `useScopedVersion` 切文件防旧结果回写回归测试。
 - **MCP 一键配置、自检与桌面端「AI 接入 (MCP)」离线向导**：
   - `crates/core/src/mcp_setup.rs` 新增零网络共享配置与自检引擎：支持 **Claude Code**（`claude-code`）、**Codex**（`codex`）、**Antigravity**（`antigravity`，仅用户级 `~/.gemini/config/mcp_config.json`）与 **通用 MCP (JSON)**（`generic-json`，仅生成/复制标准 `mcpServers` JSON，不自动写盘，适用于 Cherry Studio / Cline / Claude Desktop 等可接 DeepSeek 或任意模型的标准客户端），内置最小权限校验（强制非空 `--allow-dir` 拒绝 `--unrestricted-paths`）、安全 `.bak` 备份 + 原子合并（JSON 保留兄弟字段、Codex TOML 保留注释与其他表、遇非法 JSON 或内联 TOML 表 fail-closed 拒绝覆盖）、幂等卸载，以及真实拉起本地 stdio 子进程校验 `2024-11-05` 握手与 10/10 工具清单的 Doctor 自检。
   - `crates/cli` 新增 `ottok mcp setup`（默认 dry-run 预览、`--apply` 写入）、`ottok mcp uninstall`、`ottok mcp status` 与 `ottok mcp doctor` 子命令（均支持 `--json`）。
