@@ -86,6 +86,7 @@ export function usePlatformLinkModal(props: PlatformLinkModalProps) {
     setTenants,
     templatesRef,
     setTemplateKeyword,
+    setTemplatePageNo,
     channelCodeRef,
     setChannelCode,
     resumeFileIdRef,
@@ -95,6 +96,7 @@ export function usePlatformLinkModal(props: PlatformLinkModalProps) {
     invalidateRemoteRequests,
     clearTenantScopedData,
     refreshRemoteData,
+    fetchTemplatePage,
   } = remote
 
   const uploadInFlightRef = useRef(false)
@@ -278,15 +280,36 @@ export function usePlatformLinkModal(props: PlatformLinkModalProps) {
     }
     if (deepLink.channelCode) setChannelCode(deepLink.channelCode)
     if (deepLink.fileId) setErrorFileId(String(deepLink.fileId))
+    const nextTemplateCode = deepLink.templateCode?.trim() ?? ''
+    // 编辑框中的地址可能已改变，查询仍会走已登录的会话。
+    const session = statusRef.current
+    const targetServer = deepLink.server?.trim().replace(/\/+$/, '')
+    const matchesSession =
+      !session.connected || !targetServer || targetServer === session.baseUrl?.replace(/\/+$/, '')
+    if (deepLink.action === 'template' && nextTemplateCode && matchesSession) {
+      setTemplateKeyword(nextTemplateCode)
+      setTemplatePageNo(1)
+      // 已连接且已有缓存列表或弹窗已打开时立即按深链模板编码重查；冷启动或未登录时交由后续 refreshRemoteData 自动带入 keyword
+      if (
+        statusRef.current.connected &&
+        (templatesRef.current.length > 0 || (open && prevOpenRef.current))
+      ) {
+        void fetchTemplatePage(1)
+      }
+    }
   }, [
     baseUrl,
     deepLink,
+    fetchTemplatePage,
     hydrateSavedPassword,
     open,
     setBaseUrl,
     setChannelCode,
     setErrorFileId,
+    setTemplateKeyword,
+    setTemplatePageNo,
     statusRef,
+    templatesRef,
   ])
 
   useEffect(() => {

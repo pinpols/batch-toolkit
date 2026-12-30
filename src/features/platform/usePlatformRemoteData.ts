@@ -295,6 +295,7 @@ export function usePlatformRemoteData({
     templatesRef,
     templateTotal,
     templatePageNo,
+    setTemplatePageNo,
     templateHasMore,
     templateKeyword,
     setTemplateKeyword,

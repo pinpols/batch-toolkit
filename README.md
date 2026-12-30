@@ -69,6 +69,10 @@ ottok mcp doctor --allow-dir /path/to/batch-files
 - `ottok mcp` 与底层模型解耦，在 Claude Code、Cherry Studio、Cline 等支持本地 stdio MCP 的客户端中接入 DeepSeek 或其他模型即可直接调用全部 10 个分析工具。
 - 也可在 **OttoK 桌面端 →「设置」→「AI 接入 (MCP)」** 中通过纯离线图形向导选择授权目录、脱敏等级与目标宿主（`Claude Code` / `Codex` / `Antigravity` / `通用 MCP (JSON)`），完成配置预览、复制、一键写入、卸载与 Doctor 自检（零联网、不内置 LLM，详见 [docs/AI_INTEGRATION.md](docs/AI_INTEGRATION.md)）。
 
+### 5. 按模板编码打开平台模板
+
+通过 `ottok://template?templateCode=TPL_ALPHA` 打开模板页。客户端从第一页搜索，编码完全匹配时显示「已定位」，没有搜索结果时显示未找到提示。若深链指定的 `server` 与已登录的服务不同，客户端不会向当前连接发送该模板编码。请先切换连接，再打开链接。
+
 ## 安全与离线承诺
 
 - **默认 100% 纯离线、零后端强依赖**：`crates/core` 与 `ottok` CLI（含纯本地 stdio 的 `ottok mcp`）严禁引入任何网络或数据库依赖，可在完全断网环境 100% 运行；桌面端 `src-tauri` 默认零自动外联、零遥测，仅保留用户手动触发的更新检查与单一默认关闭开关 `platformEnabled=false`（可选 OtterFlow 平台联动，会话 Cookie 仅驻内存），不内置 LLM 联网通道或 API Key 管理；AI 接入统一通过纯本地 stdio `ottok mcp`（默认 `--data-level masked`，显式 `--data-level raw` 仍强制脱敏凭据与令牌；详见 [docs/AI_INTEGRATION.md](docs/AI_INTEGRATION.md)）。

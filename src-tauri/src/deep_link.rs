@@ -157,6 +157,14 @@ mod tests {
             .unwrap();
         assert_eq!(err.action, "errors");
         assert_eq!(err.file_id, Some(2048));
+
+        let tpl = parse_ottok_deep_link(
+            "ottok://template?server=http%3A%2F%2Flocalhost%3A18080&templateCode=TPL_ALPHA",
+        )
+        .unwrap();
+        assert_eq!(tpl.action, "template");
+        assert_eq!(tpl.server.as_deref(), Some("http://localhost:18080"));
+        assert_eq!(tpl.template_code.as_deref(), Some("TPL_ALPHA"));
     }
 
     #[test]
