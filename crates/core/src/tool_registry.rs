@@ -151,11 +151,27 @@ pub struct ToolSpec {
     pub default_budget: Option<ReadBudget>,
 }
 
+/// 为 MCP 分析工具 Schema 统一注入 `maxDurationMs`（`100..=60_000`）超时参数，保持全工具契约一致。
+fn with_max_duration_ms(mut schema: Value) -> Value {
+    if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        props.insert(
+            "maxDurationMs".to_string(),
+            json!({
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 60000,
+                "description": "可选单次执行超时上限（毫秒，范围 100~60000）"
+            }),
+        );
+    }
+    schema
+}
+
 /// 返回 Core 注册的全部工具（含 10 个分析工具与 7 个写盘/变更核心工具，共 17 个）。
 pub fn all_tools() -> Vec<ToolSpec> {
     let default_read_budget = Some(ReadBudget::default());
 
-    vec![
+    let mut tools = vec![
         // ================= 10 个只读/受控临时空间分析工具（MCP 可暴露） =================
         ToolSpec {
             name: "ottok_sniff".to_string(),
@@ -480,7 +496,15 @@ pub fn all_tools() -> Vec<ToolSpec> {
             }),
             default_budget: None,
         },
-    ]
+    ];
+
+    for tool in &mut tools {
+        if tool.access_level.is_mcp_analysis_allowed() {
+            let schema = std::mem::take(&mut tool.input_schema);
+            tool.input_schema = with_max_duration_ms(schema);
+        }
+    }
+    tools
 }
 
 /// 仅返回允许经 MCP 通道暴露的分析工具（严格限定 `ReadOnly` 与 `ReadWithScratch`，共 10 个）。
@@ -549,6 +573,14 @@ mod tests {
                 "MCP tool {} must reject unknown properties",
                 tool.name
             );
+            let max_dur = tool
+                .input_schema
+                .get("properties")
+                .and_then(|p| p.get("maxDurationMs"))
+                .unwrap_or_else(|| panic!("MCP tool {} must declare maxDurationMs", tool.name));
+            assert_eq!(max_dur.get("type").and_then(Value::as_str), Some("integer"));
+            assert_eq!(max_dur.get("minimum").and_then(Value::as_u64), Some(100));
+            assert_eq!(max_dur.get("maximum").and_then(Value::as_u64), Some(60_000));
         }
 
         let reconcile = find_mcp_tool("ottok_reconcile").unwrap();

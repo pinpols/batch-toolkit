@@ -936,13 +936,17 @@ fn trim_incomplete_utf8_tail(bytes: &[u8]) -> &[u8] {
 fn count_newlines_in_chunk(chunk: &[u8], enc: &'static Encoding) -> usize {
     if enc == UTF_16LE {
         chunk
-            .chunks_exact(2)
-            .filter(|pair| pair == &[0x0A, 0x00])
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter(|pair| *pair == &[0x0A, 0x00])
             .count()
     } else if enc == UTF_16BE {
         chunk
-            .chunks_exact(2)
-            .filter(|pair| pair == &[0x00, 0x0A])
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter(|pair| *pair == &[0x00, 0x0A])
             .count()
     } else {
         chunk.iter().filter(|&&b| b == b'\n').count()

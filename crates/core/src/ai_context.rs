@@ -593,21 +593,88 @@ pub fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> &str {
     &text[..end]
 }
 
-/// 根据表头列名推导敏感字段脱敏策略。
+/// 判断表头列名是否为凭据/密钥类字段（此类列在 `Metadata`、`Masked` 与 `Raw` 全部模式下均强制擦除为 `[REDACTED_SECRET]`）。
+/// 显式排除无害计数类字段（如 `max_tokens` / `prompt_tokens` / `total_tokens` / `token_count`）。
+pub fn is_credential_header(header: &str) -> bool {
+    let trimmed = header.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.contains("密码")
+        || trimmed.contains("口令")
+        || trimmed.contains("密钥")
+        || trimmed.contains("秘钥")
+        || trimmed.contains("令牌")
+        || trimmed.contains("凭证")
+    {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let segs: Vec<&str> = lower
+        .split(['_', '-', '.', ' '])
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segs.contains(&"tokens")
+        || lower.ends_with("_count")
+        || lower.ends_with("_limit")
+        || lower.ends_with("_budget")
+        || lower == "max_token"
+    {
+        return false;
+    }
+    if segs.iter().any(|&seg| {
+        matches!(
+            seg,
+            "password"
+                | "passwd"
+                | "pwd"
+                | "secret"
+                | "apikey"
+                | "token"
+                | "auth"
+                | "sessionid"
+                | "jsessionid"
+                | "phpsessid"
+                | "credential"
+                | "credentials"
+                | "passphrase"
+                | "privatekey"
+        )
+    }) {
+        return true;
+    }
+    lower.contains("api_key")
+        || lower.contains("api-key")
+        || lower.contains("access_key")
+        || lower.contains("access-key")
+        || lower.contains("private_key")
+        || lower.contains("private-key")
+        || lower.contains("secret_key")
+        || lower.contains("secret-key")
+        || lower.contains("client_secret")
+        || lower.contains("auth_token")
+        || lower.contains("session_id")
+        || lower.contains("session-id")
+        || lower.contains("x-api-key")
+        || lower.contains("x_api_key")
+}
+
+/// 批量识别分隔符表头中的凭据/密钥列索引。
+pub fn detect_credential_header_columns(headers: &[String]) -> Vec<usize> {
+    headers
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, h)| is_credential_header(h).then_some(idx))
+        .collect()
+}
+
+/// 根据表头列名推导敏感字段脱敏策略（凭据类返回 `MaskStrategy::Redact`，普通 PII 返回对应掩码策略）。
 pub fn detect_header_mask_strategy(header: &str) -> Option<MaskStrategy> {
     let lower = header.trim().to_ascii_lowercase();
     if lower.is_empty() {
         return None;
     }
-    if lower.contains("password")
-        || lower.contains("passwd")
-        || lower.contains("secret")
-        || lower.contains("token")
-        || lower.contains("api_key")
-        || lower.contains("apikey")
-        || header.contains("密码")
-        || header.contains("密钥")
-    {
+    if is_credential_header(header) {
         return Some(MaskStrategy::Redact);
     }
     if lower.contains("cert")
@@ -689,6 +756,7 @@ pub fn looks_like_header_line(line: &str, delimiter: char) -> bool {
 }
 
 /// 对单行分隔符记录执行表头感知列脱敏与内容级 PII/密钥脱敏。
+/// 在 `Raw` 模式下仅强制擦除凭据列（`MaskStrategy::Redact`）与行内密钥，保留普通 PII 原文。
 pub fn redact_delimited_row(
     row: &str,
     delimiter: char,
@@ -698,7 +766,30 @@ pub fn redact_delimited_row(
 ) -> (String, usize) {
     match level {
         DataAccessLevel::Metadata => ("[OMITTED]".to_string(), 1),
-        DataAccessLevel::Raw => redact_secrets(row),
+        DataAccessLevel::Raw => {
+            let has_cred_cols = header_rules
+                .iter()
+                .any(|&(_, strategy)| strategy == MaskStrategy::Redact);
+            if !has_cred_cols {
+                return redact_secrets(row);
+            }
+            let fields = split_delimited_fields(row, delimiter, csv_quoted);
+            let mut total_hits = 0usize;
+            let mut out_fields = Vec::with_capacity(fields.len());
+
+            for (idx, field) in fields.into_iter().enumerate() {
+                if field.is_empty() {
+                    out_fields.push(field);
+                    continue;
+                }
+                let (clean, hits) =
+                    mask_single_cell(&field, idx, header_rules, DataAccessLevel::Raw);
+                total_hits += hits;
+                out_fields.push(clean);
+            }
+
+            (join_delimited_fields(&out_fields, delimiter), total_hits)
+        }
         DataAccessLevel::Masked => {
             let fields = split_delimited_fields(row, delimiter, csv_quoted);
             let mut total_hits = 0usize;
@@ -709,16 +800,10 @@ pub fn redact_delimited_row(
                     out_fields.push(field);
                     continue;
                 }
-                if let Some(&(_, strategy)) = header_rules.iter().find(|&&(c, _)| c == idx) {
-                    let masked = apply_mask(&field, strategy);
-                    let (clean, extra) = redact_secrets(&masked);
-                    total_hits += 1 + extra;
-                    out_fields.push(clean);
-                } else {
-                    let (clean, hits) = redact_text(&field, DataAccessLevel::Masked);
-                    total_hits += hits;
-                    out_fields.push(clean);
-                }
+                let (clean, hits) =
+                    mask_single_cell(&field, idx, header_rules, DataAccessLevel::Masked);
+                total_hits += hits;
+                out_fields.push(clean);
             }
 
             (join_delimited_fields(&out_fields, delimiter), total_hits)
@@ -738,13 +823,14 @@ fn redact_delimited_row_stateful(
     delimiter: char,
     expected_cols: usize,
     header_rules: &[(usize, MaskStrategy)],
+    level: DataAccessLevel,
     state: &mut CsvQuoteState,
 ) -> (String, usize) {
     // 若不在已知引号续行内，但本行存在奇数个引号且首个引号出现在第一个分隔符之前（如从中间行开始预览续行），
     // 按右侧列数对齐续行尾部字段，防止列漂移漏脱敏。
     if !state.in_quotes && has_odd_unescaped_quotes(row) {
         if let Some(res) =
-            try_redact_orphan_continuation_line(row, delimiter, expected_cols, header_rules)
+            try_redact_orphan_continuation_line(row, delimiter, expected_cols, header_rules, level)
         {
             return res;
         }
@@ -770,7 +856,7 @@ fn redact_delimited_row_stateful(
                 }
             }
         } else if ch == delimiter && !in_quotes {
-            let (masked, hits) = mask_single_cell(&cell, col_idx, header_rules);
+            let (masked, hits) = mask_single_cell(&cell, col_idx, header_rules, level);
             total_hits += hits;
             push_csv_cell_preserving_quote(&mut out, &masked, delimiter, cell_was_quoted);
             out.push(delimiter);
@@ -782,7 +868,7 @@ fn redact_delimited_row_stateful(
         }
     }
 
-    let (masked, hits) = mask_single_cell(&cell, col_idx, header_rules);
+    let (masked, hits) = mask_single_cell(&cell, col_idx, header_rules, level);
     total_hits += hits;
     if in_quotes {
         // 本行在引号内结束：保持未闭合引号形态供下行继续
@@ -827,6 +913,7 @@ fn try_redact_orphan_continuation_line(
     delimiter: char,
     expected_cols: usize,
     header_rules: &[(usize, MaskStrategy)],
+    level: DataAccessLevel,
 ) -> Option<(String, usize)> {
     let close_quote_pos = row.find('"')?;
     let after = &row[close_quote_pos + 1..];
@@ -843,12 +930,12 @@ fn try_redact_orphan_continuation_line(
     let start_col = expected_cols.saturating_sub(suffix_fields.len());
     let prefix_col = start_col.saturating_sub(1);
 
-    let (clean_prefix, mut hits) = mask_single_cell(prefix, prefix_col, header_rules);
+    let (clean_prefix, mut hits) = mask_single_cell(prefix, prefix_col, header_rules, level);
     let mut out = format!("{clean_prefix}\"");
     if !suffix_fields.is_empty() {
         let mut out_suffix = Vec::with_capacity(suffix_fields.len());
         for (i, field) in suffix_fields.into_iter().enumerate() {
-            let (clean, h) = mask_single_cell(&field, start_col + i, header_rules);
+            let (clean, h) = mask_single_cell(&field, start_col + i, header_rules, level);
             hits += h;
             out_suffix.push(clean);
         }
@@ -862,17 +949,22 @@ fn mask_single_cell(
     cell: &str,
     col_idx: usize,
     header_rules: &[(usize, MaskStrategy)],
+    level: DataAccessLevel,
 ) -> (String, usize) {
     if cell.is_empty() {
         return (String::new(), 0);
     }
     if let Some(&(_, strategy)) = header_rules.iter().find(|&&(c, _)| c == col_idx) {
-        let masked = apply_mask(cell, strategy);
-        let (clean, extra) = redact_secrets(&masked);
-        (clean, 1 + extra)
-    } else {
-        redact_text(cell, DataAccessLevel::Masked)
+        if strategy == MaskStrategy::Redact {
+            return ("[REDACTED_SECRET]".to_string(), 1);
+        }
+        if level == DataAccessLevel::Masked {
+            let masked = apply_mask(cell, strategy);
+            let (clean, extra) = redact_secrets(&masked);
+            return (clean, 1 + extra);
+        }
     }
+    redact_text(cell, level)
 }
 
 fn push_csv_cell_preserving_quote(out: &mut String, field: &str, delimiter: char, quoted: bool) {
@@ -1104,11 +1196,13 @@ pub fn sanitize_profile_report_with_header(
             }
         }
 
+        let is_credential_col = header_strategy == Some(MaskStrategy::Redact);
         let looks_like_id_number = is_likely_numeric_identifier(&col);
-        let suppress_numeric_stats = level != DataAccessLevel::Raw
-            && (header_strategy.is_some()
-                || looks_like_id_number
-                || col.numeric_count < MIN_NUMERIC_AGGREGATE_SAMPLES);
+        let suppress_numeric_stats = is_credential_col
+            || (level != DataAccessLevel::Raw
+                && (header_strategy.is_some()
+                    || looks_like_id_number
+                    || col.numeric_count < MIN_NUMERIC_AGGREGATE_SAMPLES));
 
         if suppress_numeric_stats {
             if col.numeric_min.is_some() || col.numeric_max.is_some() || col.numeric_sum.is_some() {
@@ -1117,6 +1211,10 @@ pub fn sanitize_profile_report_with_header(
             col.numeric_min = None;
             col.numeric_max = None;
             col.numeric_sum = None;
+        }
+
+        if col.distinct_capped {
+            truncated = true;
         }
 
         match level {
@@ -1134,7 +1232,10 @@ pub fn sanitize_profile_report_with_header(
                 }
                 let mut masked_vals = Vec::with_capacity(col.top_values.len().min(10));
                 for vf in col.top_values.into_iter().take(10) {
-                    let clean_val = if let Some(strategy) = header_strategy {
+                    let clean_val = if is_credential_col {
+                        redactions += 1;
+                        "[REDACTED_SECRET]".to_string()
+                    } else if let Some(strategy) = header_strategy {
                         redactions += 1;
                         let m = apply_mask(&vf.value, strategy);
                         let (s, extra) = redact_secrets(&m);
@@ -1155,10 +1256,16 @@ pub fn sanitize_profile_report_with_header(
             DataAccessLevel::Raw => {
                 let mut clean_vals = Vec::with_capacity(col.top_values.len());
                 for vf in col.top_values.into_iter() {
-                    let (s, hits) = redact_secrets(&vf.value);
-                    redactions += hits;
+                    let clean_val = if is_credential_col {
+                        redactions += 1;
+                        "[REDACTED_SECRET]".to_string()
+                    } else {
+                        let (s, hits) = redact_secrets(&vf.value);
+                        redactions += hits;
+                        s
+                    };
                     clean_vals.push(ValueFrequency {
-                        value: truncate_utf8_bytes(&s, 256).to_string(),
+                        value: truncate_utf8_bytes(&clean_val, 256).to_string(),
                         count: vf.count,
                     });
                 }
@@ -1237,26 +1344,25 @@ pub fn sanitize_preview_with_header(
             out.truncation_reason = Some("METADATA_LEVEL_OMITS_LINES".to_string());
         }
     } else {
-        // 即便 caller 传入 first_line_is_header = false，若 header_line 为 None 且首行本身明显像表头，也启用表头感知
-        let effective_header = if level == DataAccessLevel::Masked {
-            header_line.or_else(|| {
-                let first = out.lines.first().map(String::as_str)?;
-                if first_line_is_header {
-                    Some(first)
-                } else {
-                    let d = delimiter.or_else(|| guess_line_delimiter(first))?;
-                    looks_like_header_line(first, d).then_some(first)
-                }
-            })
-        } else {
-            None
-        };
+        // 在 Masked 与 Raw 模式下均解析表头：Masked 应用全部 PII + 凭据规则，Raw 仅应用结构化凭据列规则（强制擦除凭据列）
+        let effective_header = header_line.or_else(|| {
+            let first = out.lines.first().map(String::as_str)?;
+            if first_line_is_header {
+                Some(first)
+            } else {
+                let d = delimiter.or_else(|| guess_line_delimiter(first))?;
+                looks_like_header_line(first, d).then_some(first)
+            }
+        });
 
         let header_info = effective_header.and_then(|hdr| {
             let effective_delim = delimiter.or_else(|| guess_line_delimiter(hdr))?;
             let headers = split_delimited_fields(hdr, effective_delim, true);
             let col_count = headers.len();
-            let rules = detect_sensitive_header_columns(&headers);
+            let mut rules = detect_sensitive_header_columns(&headers);
+            if level == DataAccessLevel::Raw {
+                rules.retain(|&(_, strategy)| strategy == MaskStrategy::Redact);
+            }
             Some((effective_delim, col_count, rules))
         });
 
@@ -1286,6 +1392,7 @@ pub fn sanitize_preview_with_header(
                         delim,
                         expected_cols,
                         rules,
+                        level,
                         &mut quote_state,
                     )
                 } else {
@@ -1356,19 +1463,18 @@ pub fn sanitize_search_report_with_header(
         truncated = omitted > 0;
         out.matches.clear();
     } else {
-        let header_info = if level == DataAccessLevel::Masked {
-            header_line.and_then(|hdr| {
-                let d = delimiter.or_else(|| guess_line_delimiter(hdr))?;
-                if !looks_like_header_line(hdr, d) {
-                    return None;
-                }
-                let fields = split_delimited_fields(hdr, d, true);
-                let rules = detect_sensitive_header_columns(&fields);
-                (!rules.is_empty()).then_some((d, fields.len(), rules))
-            })
-        } else {
-            None
-        };
+        let header_info = header_line.and_then(|hdr| {
+            let d = delimiter.or_else(|| guess_line_delimiter(hdr))?;
+            if !looks_like_header_line(hdr, d) {
+                return None;
+            }
+            let fields = split_delimited_fields(hdr, d, true);
+            let mut rules = detect_sensitive_header_columns(&fields);
+            if level == DataAccessLevel::Raw {
+                rules.retain(|&(_, strategy)| strategy == MaskStrategy::Redact);
+            }
+            (!rules.is_empty()).then_some((d, fields.len(), rules))
+        });
 
         let match_budget = max_bytes.saturating_sub(512).max(256);
         let mut used_bytes = 0usize;
@@ -1379,7 +1485,14 @@ pub fn sanitize_search_report_with_header(
                     redact_text(&m.preview, level)
                 } else {
                     let mut st = CsvQuoteState::default();
-                    redact_delimited_row_stateful(&m.preview, delim, expected_cols, rules, &mut st)
+                    redact_delimited_row_stateful(
+                        &m.preview,
+                        delim,
+                        expected_cols,
+                        rules,
+                        level,
+                        &mut st,
+                    )
                 }
             } else {
                 redact_text(&m.preview, level)
@@ -1569,20 +1682,20 @@ pub fn sanitize_reconcile_report_with_header(
         truncated = omitted > 0;
         out.diffs.clear();
     } else {
-        let header_rules: Vec<(usize, MaskStrategy)> = if level == DataAccessLevel::Masked {
-            header_line
-                .and_then(|hdr| {
-                    let d = delimiter.or_else(|| guess_line_delimiter(hdr))?;
-                    if !looks_like_header_line(hdr, d) {
-                        return None;
-                    }
-                    let fields = split_delimited_fields(hdr, d, true);
-                    Some(detect_sensitive_header_columns(&fields))
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let header_rules: Vec<(usize, MaskStrategy)> = header_line
+            .and_then(|hdr| {
+                let d = delimiter.or_else(|| guess_line_delimiter(hdr))?;
+                if !looks_like_header_line(hdr, d) {
+                    return None;
+                }
+                let fields = split_delimited_fields(hdr, d, true);
+                let mut rules = detect_sensitive_header_columns(&fields);
+                if level == DataAccessLevel::Raw {
+                    rules.retain(|&(_, strategy)| strategy == MaskStrategy::Redact);
+                }
+                Some(rules)
+            })
+            .unwrap_or_default();
 
         let diff_budget = max_bytes.saturating_sub(512).max(256);
         let mut used_bytes = 0usize;
@@ -1624,17 +1737,12 @@ fn redact_reconcile_key(
     header_rules: &[(usize, MaskStrategy)],
     level: DataAccessLevel,
 ) -> (String, usize) {
-    if level != DataAccessLevel::Masked || key_columns.is_empty() || header_rules.is_empty() {
+    if key_columns.is_empty() || header_rules.is_empty() {
         return redact_text(key, level);
     }
     if key_columns.len() == 1 {
         let col = key_columns[0];
-        if let Some(&(_, strategy)) = header_rules.iter().find(|&&(c, _)| c == col) {
-            let masked = apply_mask(key, strategy);
-            let (clean, extra) = redact_secrets(&masked);
-            return (clean, 1 + extra);
-        }
-        return redact_text(key, level);
+        return mask_single_cell(key, col, header_rules, level);
     }
     let parts: Vec<&str> = key.split('|').collect();
     if parts.len() != key_columns.len() {
@@ -1643,7 +1751,7 @@ fn redact_reconcile_key(
     let mut hits = 0usize;
     let mut out_parts = Vec::with_capacity(parts.len());
     for (part, &col) in parts.into_iter().zip(key_columns.iter()) {
-        let (clean, h) = mask_single_cell(part, col, header_rules);
+        let (clean, h) = mask_single_cell(part, col, header_rules, level);
         hits += h;
         out_parts.push(clean);
     }
@@ -1731,6 +1839,9 @@ fn is_integer_with_at_least_digits(val: &str, min_digits: usize) -> bool {
 }
 
 fn is_likely_numeric_identifier(col: &ColumnProfile) -> bool {
+    if col.has_sensitive_pattern {
+        return true;
+    }
     if col.numeric_count == 0 {
         return false;
     }
@@ -2193,6 +2304,7 @@ max_tokens=4096 prompt_tokens=120 total_tokens=512 phone=13812345678"
                     numeric_max: None,
                     numeric_sum: None,
                     distinct_capped: false,
+                    has_sensitive_pattern: false,
                     top_values: vec![
                         ValueFrequency {
                             value: "张三0".to_string(),
@@ -2217,6 +2329,7 @@ max_tokens=4096 prompt_tokens=120 total_tokens=512 phone=13812345678"
                     numeric_max: Some("13812345679".to_string()),
                     numeric_sum: Some("138123456745".to_string()),
                     distinct_capped: false,
+                    has_sensitive_pattern: false,
                     top_values: vec![ValueFrequency {
                         value: "13812345670".to_string(),
                         count: 2,
@@ -2235,6 +2348,7 @@ max_tokens=4096 prompt_tokens=120 total_tokens=512 phone=13812345678"
                     numeric_max: Some("6222021234567899".to_string()),
                     numeric_sum: Some("62220212345678945".to_string()),
                     distinct_capped: false,
+                    has_sensitive_pattern: false,
                     top_values: vec![ValueFrequency {
                         value: "6222021234567890".to_string(),
                         count: 2,
@@ -2253,6 +2367,7 @@ max_tokens=4096 prompt_tokens=120 total_tokens=512 phone=13812345678"
                     numeric_max: None,
                     numeric_sum: None,
                     distinct_capped: false,
+                    has_sensitive_pattern: false,
                     top_values: vec![
                         ValueFrequency {
                             value: "PlainPass0".to_string(),
@@ -2311,6 +2426,7 @@ max_tokens=4096 prompt_tokens=120 total_tokens=512 phone=13812345678"
                 numeric_max: None,
                 numeric_sum: None,
                 distinct_capped: false,
+                has_sensitive_pattern: false,
                 top_values: vec![],
             })
             .collect(),
@@ -2720,6 +2836,7 @@ max_tokens=4096 prompt_tokens=120 total_tokens=512 phone=13812345678"
                 numeric_max: None,
                 numeric_sum: None,
                 distinct_capped: false,
+                has_sensitive_pattern: false,
                 top_values,
             }],
             elapsed_ms: 1,
@@ -2729,5 +2846,208 @@ max_tokens=4096 prompt_tokens=120 total_tokens=512 phone=13812345678"
         assert_eq!(sanitized.columns[0].top_values.len(), 10);
         assert!(meta.truncated);
         assert_eq!(meta.omitted_items, 5);
+    }
+
+    #[test]
+    fn redacts_structured_credential_columns_even_in_raw_mode_across_all_sanitizers() {
+        assert!(is_credential_header("password"));
+        assert!(is_credential_header("api_key"));
+        assert!(is_credential_header("access_key"));
+        assert!(is_credential_header("session_id"));
+        assert!(is_credential_header("口令"));
+        assert!(is_credential_header("秘钥"));
+        assert!(is_credential_header("令牌"));
+        assert!(is_credential_header("凭证"));
+        assert!(!is_credential_header("max_tokens"));
+        assert!(!is_credential_header("prompt_tokens"));
+        assert!(!is_credential_header("total_tokens"));
+        assert!(!is_credential_header("token_count"));
+        assert!(!is_credential_header("name"));
+        assert!(!is_credential_header("phone"));
+
+        let header = "name,phone,password,口令,max_tokens";
+        let data_row = "张三丰,13812345678,PlainSecretPass99,CnPass888,4096";
+
+        // 1. Preview (Raw): 凭据列强制 [REDACTED_SECRET]，普通 PII 与无害计数列保留原文
+        let preview = BudgetedPreview {
+            file_name: "/tmp/creds.csv".to_string(),
+            detected_encoding: "UTF-8".to_string(),
+            start_line: Some(1),
+            lines: vec![header.to_string(), data_row.to_string()],
+            has_more: false,
+            truncated: false,
+            truncated_lines: 0,
+            returned_bytes: header.len() + data_row.len(),
+            returned_lines: 2,
+            truncation_reason: None,
+        };
+        let (raw_prev, _, prev_hits) = sanitize_preview_with_header(
+            &preview,
+            DataAccessLevel::Raw,
+            Some(','),
+            Some(header),
+            true,
+            4096,
+        );
+        assert!(prev_hits >= 2);
+        assert!(raw_prev.lines[1].contains("张三丰"));
+        assert!(raw_prev.lines[1].contains("13812345678"));
+        assert!(raw_prev.lines[1].contains("4096"));
+        assert!(!raw_prev.lines[1].contains("PlainSecretPass99"));
+        assert!(!raw_prev.lines[1].contains("CnPass888"));
+        assert!(raw_prev.lines[1].contains("[REDACTED_SECRET]"));
+
+        // 2. Profile (Raw): 凭据列 topValues 强制擦除且 numericMin/Max/Sum 抑制，普通列保留
+        let prof = FileProfileReport {
+            file_path: "/tmp/creds.csv".to_string(),
+            total_rows: 10,
+            column_count: 3,
+            columns: vec![
+                ColumnProfile {
+                    column_index: 0,
+                    name: "phone".to_string(),
+                    non_empty_count: 10,
+                    empty_count: 0,
+                    empty_rate: 0.0,
+                    min_byte_len: 11,
+                    max_byte_len: 11,
+                    numeric_count: 10,
+                    numeric_min: Some("13812345678".to_string()),
+                    numeric_max: Some("13812345678".to_string()),
+                    numeric_sum: Some("138123456780".to_string()),
+                    distinct_capped: true,
+                    has_sensitive_pattern: true,
+                    top_values: vec![ValueFrequency {
+                        value: "13812345678".to_string(),
+                        count: 10,
+                    }],
+                },
+                ColumnProfile {
+                    column_index: 1,
+                    name: "password".to_string(),
+                    non_empty_count: 10,
+                    empty_count: 0,
+                    empty_rate: 0.0,
+                    min_byte_len: 6,
+                    max_byte_len: 6,
+                    numeric_count: 10,
+                    numeric_min: Some("123456".to_string()),
+                    numeric_max: Some("999999".to_string()),
+                    numeric_sum: Some("5000000".to_string()),
+                    distinct_capped: false,
+                    has_sensitive_pattern: false,
+                    top_values: vec![ValueFrequency {
+                        value: "PlainSecretPass99".to_string(),
+                        count: 5,
+                    }],
+                },
+                ColumnProfile {
+                    column_index: 2,
+                    name: "max_tokens".to_string(),
+                    non_empty_count: 10,
+                    empty_count: 0,
+                    empty_rate: 0.0,
+                    min_byte_len: 4,
+                    max_byte_len: 4,
+                    numeric_count: 10,
+                    numeric_min: Some("4096".to_string()),
+                    numeric_max: Some("4096".to_string()),
+                    numeric_sum: Some("40960".to_string()),
+                    distinct_capped: false,
+                    has_sensitive_pattern: false,
+                    top_values: vec![ValueFrequency {
+                        value: "4096".to_string(),
+                        count: 10,
+                    }],
+                },
+            ],
+            elapsed_ms: 1,
+        };
+        let (raw_prof, raw_prof_meta, _) = sanitize_profile_report_with_header(
+            &prof,
+            DataAccessLevel::Raw,
+            Some(','),
+            Some("phone,password,max_tokens"),
+            8192,
+        );
+        // distinct_capped 必须传播到 BudgetMeta.truncated
+        assert!(raw_prof_meta.truncated);
+        // phone 在 Raw 下保留
+        assert_eq!(raw_prof.columns[0].top_values[0].value, "13812345678");
+        // password 凭据列在 Raw 下数值与 topValues 均强制擦除
+        assert!(raw_prof.columns[1].numeric_min.is_none());
+        assert!(raw_prof.columns[1].numeric_max.is_none());
+        assert!(raw_prof.columns[1].numeric_sum.is_none());
+        assert_eq!(raw_prof.columns[1].top_values[0].value, "[REDACTED_SECRET]");
+        // max_tokens 不受误伤
+        assert_eq!(raw_prof.columns[2].numeric_min.as_deref(), Some("4096"));
+
+        // Metadata 模式 + top_k=0（空 top_values）仍通过 has_sensitive_pattern 抑制敏感列数值统计
+        let mut meta_zero_prof = prof.clone();
+        meta_zero_prof.columns[0].name = "mixed_col".to_string();
+        meta_zero_prof.columns[0].numeric_min = Some("1".to_string());
+        meta_zero_prof.columns[0].numeric_max = Some("5".to_string());
+        meta_zero_prof.columns[0].top_values.clear();
+        let (meta_prof, _, _) =
+            sanitize_profile_report(&meta_zero_prof, DataAccessLevel::Metadata, 8192);
+        assert!(meta_prof.columns[0].numeric_min.is_none());
+
+        // 3. Search (Raw): 凭据列擦除，普通列保留
+        let search = FileSearchReport {
+            file_name: "/tmp/creds.csv".to_string(),
+            scanned_lines: 2,
+            total_matches: 1,
+            elapsed_ms: 1,
+            exported_path: None,
+            matches: vec![SearchMatch {
+                line_number: 2,
+                byte_offset: 30,
+                preview: data_row.to_string(),
+            }],
+        };
+        let (raw_search, _, _) = sanitize_search_report_with_header(
+            &search,
+            DataAccessLevel::Raw,
+            Some(','),
+            Some(header),
+            4096,
+        );
+        assert!(raw_search.matches[0].preview.contains("张三丰"));
+        assert!(!raw_search.matches[0].preview.contains("PlainSecretPass99"));
+        assert!(!raw_search.matches[0].preview.contains("CnPass888"));
+
+        // 4. Reconcile (Raw): 凭据主键列擦除，普通主键列保留
+        let rec = ReconcileReport {
+            left_file: "/tmp/l.csv".to_string(),
+            right_file: "/tmp/r.csv".to_string(),
+            left_records: 1,
+            right_records: 0,
+            matched_count: 0,
+            left_only_count: 1,
+            right_only_count: 0,
+            mismatch_count: 0,
+            duplicate_left_keys: 0,
+            duplicate_right_keys: 0,
+            identical: false,
+            key_limit_reached: false,
+            elapsed_ms: 1,
+            exported_path: None,
+            diffs: vec![ReconcileDiffItem {
+                kind: DiffKind::LeftOnly,
+                key: "张三丰|PlainSecretPass99".to_string(),
+                left_line: Some(2),
+                right_line: None,
+                detail: "左侧独有".to_string(),
+            }],
+        };
+        let (raw_rec, _, _) = sanitize_reconcile_report_with_header(
+            &rec,
+            DataAccessLevel::Raw,
+            &[0, 2],
+            Some(','),
+            Some(header),
+            4096,
+        );
+        assert_eq!(raw_rec.diffs[0].key, "张三丰|[REDACTED_SECRET]");
     }
 }

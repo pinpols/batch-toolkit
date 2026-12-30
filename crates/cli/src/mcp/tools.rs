@@ -11,19 +11,19 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use batch_toolkit_core::{
-    analyze_log_with_progress, default_chk_path, detect_sensitive_header_columns, find_mcp_tool,
-    inspect_directory_bounded, inspect_file_with_progress, looks_like_header_line,
-    mcp_analysis_tools, preview_lines_budgeted, preview_tail_budgeted, profile_file_with_progress,
-    reconcile_files_with_progress, redact_secrets, sanitize_chk_verify_result,
-    sanitize_directory_chk_report, sanitize_directory_inspect_report, sanitize_file_label,
-    sanitize_inspect_report, sanitize_log_analyze_report, sanitize_preview_with_header,
-    sanitize_profile_report_with_header, sanitize_reconcile_report_with_header,
-    sanitize_search_report_with_header, sanitize_sniff_result, search_file_with_progress,
-    sniff_file, split_delimited_fields, strip_known_paths_in_text, verify_chk_file_with_progress,
-    verify_directory_chk_bounded, BudgetMeta, DataAccessLevel, DirectoryChkOptions,
-    DirectoryInspectOptions, FileInspectOptions, FileSearchOptions, InspectError,
-    LogAnalyzeOptions, PathJail, ProfileOptions, ReadBudget, ReconcileOptions, SidecarError,
-    TaskProgress, ToolSpec,
+    analyze_log_with_progress, default_chk_path, detect_credential_header_columns,
+    detect_sensitive_header_columns, find_mcp_tool, inspect_directory_bounded,
+    inspect_file_with_progress, looks_like_header_line, mcp_analysis_tools, preview_lines_budgeted,
+    preview_tail_budgeted, profile_file_with_progress, reconcile_files_with_progress,
+    redact_secrets, sanitize_chk_verify_result, sanitize_directory_chk_report,
+    sanitize_directory_inspect_report, sanitize_file_label, sanitize_inspect_report,
+    sanitize_log_analyze_report, sanitize_preview_with_header, sanitize_profile_report_with_header,
+    sanitize_reconcile_report_with_header, sanitize_search_report_with_header,
+    sanitize_sniff_result, search_file_with_progress, sniff_file, split_delimited_fields,
+    strip_known_paths_in_text, verify_chk_file_with_progress, verify_directory_chk_bounded,
+    BudgetMeta, DataAccessLevel, DirectoryChkOptions, DirectoryInspectOptions, FileInspectOptions,
+    FileSearchOptions, InspectError, LogAnalyzeOptions, PathJail, ProfileOptions, ReadBudget,
+    ReconcileOptions, SidecarError, TaskProgress, ToolSpec,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -145,6 +145,8 @@ impl ToolRuntime {
         };
 
         validate_allowed_keys(&spec, args)?;
+        // 统一校验全部 10 个工具可选的 maxDurationMs 类型与下限（上限由服务端安全收敛至 60_000 ms）。
+        let _ = optional_u64_min(args, "maxDurationMs", MIN_TOOL_DURATION_MS)?;
 
         // 为响应封套与 JSON-RPC 线缆包装预留空间，确保核心清洗器按紧凑预算裁剪。
         let inner_budget_bytes = ctx.max_response_bytes.saturating_sub(320).max(64);
@@ -305,7 +307,13 @@ impl ToolRuntime {
         let delimiter = optional_char(args, "delimiter")?.unwrap_or(',');
         let csv_quoted = optional_bool(args, "csvQuoted")?.unwrap_or(true);
         let has_header = optional_bool(args, "hasHeader")?.unwrap_or(true);
-        let top_k = optional_usize_range(args, "topK", 1, 20)?.unwrap_or(5);
+        let requested_top_k = optional_usize_range(args, "topK", 1, 20)?.unwrap_or(5);
+        // Metadata 模式彻底不返回 Top-K，直接传 top_k = 0 走 Core 零 Top-K 分配快路径。
+        let top_k = if self.data_level == DataAccessLevel::Metadata {
+            0
+        } else {
+            requested_top_k
+        };
 
         let opts = ProfileOptions {
             delimiter,
@@ -318,7 +326,8 @@ impl ToolRuntime {
             profile_file_with_progress(&canonical, &opts, Some(ctx.cancel), ctx.on_progress)
                 .map_err(|e| self.map_inspect_error(e, &[raw_path]))?;
 
-        let header_hint = if self.data_level != DataAccessLevel::Raw && !has_header {
+        // 含 Raw 模式在内，当 hasHeader=false 时均探测首行表头提示，确保结构化凭据列在三档等级下均受保护。
+        let header_hint = if !has_header {
             self.peek_first_line(&canonical, ctx.cancel, raw_path)?
                 .filter(|line| looks_like_header_line(line, delimiter))
         } else {
@@ -368,17 +377,21 @@ impl ToolRuntime {
         let delimiter = optional_char(args, "delimiter")?;
         let has_header = optional_bool(args, "hasHeader")?.unwrap_or(true);
 
+        let max_duration_ms = optional_u64_min(args, "maxDurationMs", MIN_TOOL_DURATION_MS)?
+            .unwrap_or(DEFAULT_TOOL_DURATION_MS)
+            .clamp(MIN_TOOL_DURATION_MS, MAX_TOOL_DURATION_MS);
+
         let server_max = ReadBudget {
             max_lines: 200,
             max_bytes: inner_budget_bytes.clamp(64, 64 * 1024),
             max_line_bytes: inner_budget_bytes.clamp(64, 4096),
-            max_duration_ms: DEFAULT_TOOL_DURATION_MS,
+            max_duration_ms: MAX_TOOL_DURATION_MS,
         };
         let requested = ReadBudget {
             max_lines: limit,
             max_bytes: req_max_bytes.unwrap_or(server_max.max_bytes),
             max_line_bytes: req_max_line_bytes.unwrap_or(server_max.max_line_bytes),
-            max_duration_ms: server_max.max_duration_ms,
+            max_duration_ms,
         };
         let read_budget = requested.clamped(server_max);
 
@@ -390,11 +403,12 @@ impl ToolRuntime {
                 .map_err(|e| self.map_inspect_error(e, &[raw_path]))?
         };
 
-        // 在 Masked 模式下：
-        // 1. 即使调用方传入 `hasHeader: false`，也偷看首行检测是否存在敏感表头，防止通过 `hasHeader: false` 绕过列脱敏；
-        // 2. 在 `mode == "tail"` 且文件短到完整命中首行时保留首行表头可读，长文件 tail 则全部行均按首行表头脱敏。
+        // 在 Masked 与 Raw 模式下均传递首行表头提示：
+        // 1. Masked 模式保护全部敏感 PII 列与凭据列，Raw 模式强制保护结构化凭据列（password/api_key/secret/token 等）；
+        // 2. 即使调用方传入 `hasHeader: false`，也偷看首行防止绕过列级凭据/PII 脱敏；
+        // 3. 在 `mode == "tail"` 且文件短到完整命中首行（`start_line == Some(1)`）时保留首行表头可读。
         let (effective_delimiter, header_line, first_line_is_header) =
-            if self.data_level == DataAccessLevel::Masked {
+            if self.data_level != DataAccessLevel::Metadata {
                 let first_line_peek = if mode == "head" && start_line == 1 {
                     preview.lines.first().cloned()
                 } else {
@@ -489,7 +503,8 @@ impl ToolRuntime {
             search_file_with_progress(&canonical, &opts, Some(ctx.cancel), ctx.on_progress)
                 .map_err(|e| self.map_inspect_error(e, &[raw_path]))?;
 
-        let (eff_delim, header_hint) = if self.data_level == DataAccessLevel::Masked {
+        // Masked 与 Raw 模式均传递首行表头提示，确保结构化凭据列在 Raw 模式下也强制擦除。
+        let (eff_delim, header_hint) = if self.data_level != DataAccessLevel::Metadata {
             let first_line = self.peek_first_line(&canonical, ctx.cancel, raw_path)?;
             let d = delimiter.or_else(|| first_line.as_deref().and_then(infer_header_delimiter));
             let hint =
@@ -668,7 +683,8 @@ impl ToolRuntime {
         )
         .map_err(|e| self.map_inspect_error(e, &[raw_left, raw_right]))?;
 
-        let header_hint = if self.data_level == DataAccessLevel::Masked {
+        // Masked 与 Raw 模式均传递首行表头提示，确保对账差异中的结构化凭据列在 Raw 模式下也强制擦除。
+        let header_hint = if self.data_level != DataAccessLevel::Metadata {
             let left_first = self.peek_first_line(&canonical_left, ctx.cancel, raw_left)?;
             let candidate = if left_first.is_some() {
                 left_first
@@ -887,6 +903,7 @@ fn line_has_sensitive_header(line: &str, delimiter: char) -> bool {
         return false;
     }
     !detect_sensitive_header_columns(&fields).is_empty()
+        || !detect_credential_header_columns(&fields).is_empty()
 }
 
 fn to_core_data_level(arg: McpDataLevelArg) -> DataAccessLevel {

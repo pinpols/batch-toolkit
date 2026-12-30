@@ -35,6 +35,10 @@ const ERR_SERVER_BUSY: i64 = -32000;
 const ERR_NOT_INITIALIZED: i64 = -32002;
 const ERR_REQUEST_CANCELLED: i64 = -32800;
 
+/// 最小截断标记 JSON，用于判定给定请求 `id` 的最小合法线缆响应是否超出 `max_response_bytes`。
+const MINIMAL_TRUNCATED_TEXT: &str =
+    r#"{"truncated":true,"truncationReason":"max_response_bytes"}"#;
+
 /// MCP Server 启动配置。
 #[derive(Debug, Clone)]
 pub struct McpServerConfig {
@@ -660,6 +664,11 @@ fn stdin_reader_loop<R: BufRead>(
     }
 }
 
+/// 检查带有该 `id` 的最小合法 JSON-RPC 响应是否能严格装入 `max_response_bytes`。
+fn request_id_fits_response_budget(id: &RequestId, max_response_bytes: usize) -> bool {
+    build_wire_frame(id, MINIMAL_TRUNCATED_TEXT, false).len() <= max_response_bytes
+}
+
 fn handle_raw_frame(
     raw_bytes: &[u8],
     lifecycle: &mut LifecycleState,
@@ -696,6 +705,19 @@ fn handle_raw_frame(
             None,
         );
         return;
+    }
+
+    // 超长字符串请求 id 若导致最小合法响应帧仍超出 max_response_bytes，则以 id=null 拒绝，确保线缆帧严格 <= max_response_bytes。
+    if let Some(ref req_id) = id {
+        if !request_id_fits_response_budget(req_id, shared.config.max_response_bytes) {
+            shared.writer.send_error(
+                None,
+                ERR_INVALID_REQUEST,
+                "Invalid Request: request id exceeds response budget",
+                None,
+            );
+            return;
+        }
     }
 
     if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
@@ -1101,8 +1123,29 @@ fn build_wire_frame(id: &RequestId, text: &str, is_error: bool) -> String {
     line
 }
 
+/// 识别 `data` 对象中的主集合键及其初始元素数，以便线缆裁剪后精确重算 `returnedLines` / `omittedItems`。
+const PRIMARY_COLLECTION_KEYS: [&str; 7] = [
+    "lines",
+    "matches",
+    "diffs",
+    "issues",
+    "items",
+    "topErrors",
+    "columns",
+];
+
+fn capture_primary_collection(value: &Value) -> Option<(&'static str, usize)> {
+    let data = value.get("data")?.as_object()?;
+    for &key in &PRIMARY_COLLECTION_KEYS {
+        if let Some(arr) = data.get(key).and_then(Value::as_array) {
+            return Some((key, arr.len()));
+        }
+    }
+    None
+}
+
 /// 保证最终序列化后的完整 JSON-RPC 线缆帧（含引号转义、JSON-RPC 封套与 `\n`）严格不超过 `max_wire_bytes`，
-/// 必要时结构化裁剪数组与数据长字符串并完整保留 `tool`/`dataLevel`/`budget` 元数据。
+/// 必要时结构化裁剪数组与数据长字符串，同步重算 `budget` 与 `data` 中的全部计数元数据，并完整保留关键封套字段。
 pub fn enforce_wire_response_budget(
     id: &RequestId,
     mut value: Value,
@@ -1116,10 +1159,22 @@ pub fn enforce_wire_response_budget(
         }
     }
 
-    mark_truncated(&mut value, "max_response_bytes");
+    let initial_primary = capture_primary_collection(&value);
+    let initial_omitted = value
+        .get("budget")
+        .and_then(|b| b.get("omittedItems"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
 
-    // 1. 优先对数组字段折半裁剪，保持有效 JSON 结构与封套元数据。
-    for _ in 0..24 {
+    sync_budget_metadata(
+        &mut value,
+        initial_primary,
+        initial_omitted,
+        "max_response_bytes",
+    );
+
+    // 1. 优先对数组字段逐步裁剪（大数组折半，小数组逐项弹出以尽量多保留有效记录），每步同步重算元数据。
+    for _ in 0..48 {
         if let Ok(text) = serde_json::to_string(&value) {
             let wire = build_wire_frame(id, &text, is_error);
             if wire.len() <= max_wire_bytes {
@@ -1129,9 +1184,15 @@ pub fn enforce_wire_response_budget(
         if !shrink_largest_array(&mut value) {
             break;
         }
+        sync_budget_metadata(
+            &mut value,
+            initial_primary,
+            initial_omitted,
+            "max_response_bytes",
+        );
     }
 
-    // 2. 若仍超限（如单条字符串或含大量引号转义），按 UTF-8 字符边界逐轮截断非元数据长字符串。
+    // 2. 若仍超限（如单条字符串或含大量引号转义），按 UTF-8 字符边界逐轮截断非元数据长字符串并重算字节统计。
     for _ in 0..32 {
         if let Ok(text) = serde_json::to_string(&value) {
             let wire = build_wire_frame(id, &text, is_error);
@@ -1142,10 +1203,16 @@ pub fn enforce_wire_response_budget(
         if !shrink_longest_string(&mut value) {
             break;
         }
+        sync_budget_metadata(
+            &mut value,
+            initial_primary,
+            initial_omitted,
+            "max_response_bytes",
+        );
     }
 
-    // 3. 保留 tool / dataLevel / budget 元数据的精简摘要兜底，确保不丢失关键上下文。
-    let compact_meta = build_metadata_fallback(&value);
+    // 3. 保留 tool / dataLevel / budget（含精确 omittedItems）元数据的精简摘要兜底。
+    let compact_meta = build_metadata_fallback(&value, initial_primary, initial_omitted);
     if let Ok(text) = serde_json::to_string(&compact_meta) {
         let wire = build_wire_frame(id, &text, is_error);
         if wire.len() <= max_wire_bytes {
@@ -1153,16 +1220,109 @@ pub fn enforce_wire_response_budget(
         }
     }
 
-    // 4. 极小预算兜底（保留最小合法 JSON 截断标记）。
-    let minimal = r#"{"truncated":true,"truncationReason":"max_response_bytes"}"#;
-    let wire_minimal = build_wire_frame(id, minimal, is_error);
+    // 4. 极小预算兜底（保留最小合法 JSON 截断标记，且严格保证线缆长度 <= max_wire_bytes）。
+    let wire_minimal = build_wire_frame(id, MINIMAL_TRUNCATED_TEXT, is_error);
     if wire_minimal.len() <= max_wire_bytes {
         return (wire_minimal, true);
     }
-    (build_wire_frame(id, "{}", is_error), true)
+
+    let wire_empty = build_wire_frame(id, "{}", is_error);
+    if wire_empty.len() <= max_wire_bytes {
+        return (wire_empty, true);
+    }
+
+    // 极端纵深兜底：仅当调用方绕过入口校验传入超长 id 时退化为 id=null 错误帧，保证绝对不超过 max_wire_bytes。
+    let id_null_fallback =
+        "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"response budget exceeded\"}}\n";
+    (id_null_fallback.to_string(), true)
 }
 
-fn build_metadata_fallback(value: &Value) -> Value {
+/// 裁剪后重算 `data` 与 `budget` 的全部一致性元数据，确保声明值与实际保留数组/字节数严格一致。
+fn sync_budget_metadata(
+    value: &mut Value,
+    initial_primary: Option<(&'static str, usize)>,
+    initial_omitted: u64,
+    reason: &str,
+) {
+    let Some(obj) = value.as_object_mut() else {
+        return;
+    };
+
+    let mut remaining_lines_opt: Option<usize> = None;
+    let mut dropped_items: usize = 0;
+    let mut serialized_data_bytes: usize = 0;
+
+    if let Some(data_val) = obj.get_mut("data") {
+        if let Some(data_obj) = data_val.as_object_mut() {
+            let mut lines_byte_sum: Option<usize> = None;
+            if let Some((key, orig_len)) = initial_primary {
+                if let Some(arr) = data_obj.get(key).and_then(Value::as_array) {
+                    let rem = arr.len();
+                    dropped_items = orig_len.saturating_sub(rem);
+                    remaining_lines_opt = Some(rem);
+                    if key == "lines" {
+                        lines_byte_sum =
+                            Some(arr.iter().filter_map(Value::as_str).map(str::len).sum());
+                    }
+                }
+            }
+            if let Some(rem) = remaining_lines_opt {
+                if data_obj.contains_key("returnedLines") {
+                    data_obj.insert("returnedLines".to_string(), json!(rem));
+                }
+            }
+            if data_obj.contains_key("truncated") {
+                data_obj.insert("truncated".to_string(), Value::Bool(true));
+            }
+            if data_obj.contains_key("truncationReason") {
+                data_obj.insert(
+                    "truncationReason".to_string(),
+                    Value::String(reason.to_string()),
+                );
+            }
+            if dropped_items > 0 && data_obj.contains_key("hasMore") {
+                data_obj.insert("hasMore".to_string(), Value::Bool(true));
+            }
+            if let Some(line_bytes) = lines_byte_sum {
+                if data_obj.contains_key("returnedBytes") {
+                    data_obj.insert("returnedBytes".to_string(), json!(line_bytes));
+                }
+            }
+            serialized_data_bytes = serde_json::to_vec(&Value::Object(data_obj.clone()))
+                .map(|v| v.len())
+                .unwrap_or(0);
+            if lines_byte_sum.is_none() && data_obj.contains_key("returnedBytes") {
+                data_obj.insert("returnedBytes".to_string(), json!(serialized_data_bytes));
+                serialized_data_bytes = serde_json::to_vec(&Value::Object(data_obj.clone()))
+                    .map(|v| v.len())
+                    .unwrap_or(serialized_data_bytes);
+            }
+        }
+    }
+
+    if let Some(budget) = obj.get_mut("budget").and_then(Value::as_object_mut) {
+        budget.insert("truncated".to_string(), Value::Bool(true));
+        budget.insert("returnedBytes".to_string(), json!(serialized_data_bytes));
+        if let Some(rem) = remaining_lines_opt {
+            budget.insert("returnedLines".to_string(), json!(rem));
+        }
+        budget.insert(
+            "omittedItems".to_string(),
+            json!(initial_omitted.saturating_add(dropped_items as u64)),
+        );
+    }
+
+    obj.insert(
+        "truncationReason".to_string(),
+        Value::String(reason.to_string()),
+    );
+}
+
+fn build_metadata_fallback(
+    value: &Value,
+    initial_primary: Option<(&'static str, usize)>,
+    initial_omitted: u64,
+) -> Value {
     let Some(obj) = value.as_object() else {
         return json!({
             "truncated": true,
@@ -1181,8 +1341,13 @@ fn build_metadata_fallback(value: &Value) -> Value {
         fallback.insert("dataLevel".to_string(), level.clone());
     }
     if let Some(budget) = obj.get("budget").and_then(Value::as_object) {
+        let total_omitted =
+            initial_omitted.saturating_add(initial_primary.map_or(0, |(_, n)| n as u64));
         let mut b = serde_json::Map::new();
         b.insert("truncated".to_string(), Value::Bool(true));
+        b.insert("returnedBytes".to_string(), json!(0));
+        b.insert("returnedLines".to_string(), json!(0));
+        b.insert("omittedItems".to_string(), json!(total_omitted));
         if let Some(dl) = budget.get("dataLevel") {
             b.insert("dataLevel".to_string(), dl.clone());
         }
@@ -1195,18 +1360,6 @@ fn build_metadata_fallback(value: &Value) -> Value {
         Value::String("max_response_bytes".to_string()),
     );
     Value::Object(fallback)
-}
-
-fn mark_truncated(value: &mut Value, reason: &str) {
-    if let Some(obj) = value.as_object_mut() {
-        if let Some(budget) = obj.get_mut("budget").and_then(Value::as_object_mut) {
-            budget.insert("truncated".to_string(), Value::Bool(true));
-        }
-        obj.insert(
-            "truncationReason".to_string(),
-            Value::String(reason.to_string()),
-        );
-    }
 }
 
 fn shrink_largest_array(root: &mut Value) -> bool {
@@ -1241,7 +1394,11 @@ fn shrink_first_array_of_len(val: &mut Value, target_len: usize) -> bool {
     match val {
         Value::Array(arr) => {
             if arr.len() == target_len {
-                let new_len = arr.len() / 2;
+                let new_len = if arr.len() > 8 {
+                    arr.len() / 2
+                } else {
+                    arr.len().saturating_sub(1)
+                };
                 arr.truncate(new_len);
                 return true;
             }
@@ -1410,32 +1567,139 @@ mod tests {
     }
 
     #[test]
-    fn enforce_wire_response_budget_bounds_final_jsonrpc_frame_with_quotes() {
-        let big = json!({
-            "tool": "ottok_preview",
-            "dataLevel": "MASKED",
-            "budget": { "truncated": false, "dataLevel": "MASKED" },
-            "data": {
-                "lines": (0..60)
-                    .map(|i| format!("\"quoted-{i}\":\"{}\"", "x".repeat(40)))
-                    .collect::<Vec<_>>()
+    fn enforce_wire_response_budget_bounds_frame_and_recomputes_metadata_across_caps() {
+        let lines: Vec<String> = (0..40)
+            .map(|i| format!("\"quoted-{i:02}\":\"{}\"", "x".repeat(40)))
+            .collect();
+        let orig_bytes: usize = lines.iter().map(String::len).sum();
+        let orig_count = lines.len();
+
+        for cap in [850usize, 1024, 1500, 2100, 2400] {
+            let payload = json!({
+                "tool": "ottok_preview",
+                "dataLevel": "MASKED",
+                "redactionCount": 0,
+                "budget": {
+                    "truncated": false,
+                    "returnedBytes": orig_bytes,
+                    "returnedLines": orig_count,
+                    "omittedItems": 0,
+                    "dataLevel": "MASKED"
+                },
+                "data": {
+                    "fileName": "q.csv",
+                    "detectedEncoding": "UTF-8",
+                    "startLine": 1,
+                    "lines": lines.clone(),
+                    "hasMore": false,
+                    "truncated": false,
+                    "truncatedLines": 0,
+                    "returnedBytes": orig_bytes,
+                    "returnedLines": orig_count,
+                    "truncationReason": null
+                }
+            });
+            let id = RequestId::Int(42);
+            let (wire, truncated) = enforce_wire_response_budget(&id, payload, false, cap);
+            assert!(truncated, "cap={cap} should truncate");
+            assert!(
+                wire.len() <= cap,
+                "wire frame {} exceeded cap {cap}: {wire}",
+                wire.len()
+            );
+            let outer: Value = serde_json::from_str(wire.trim()).unwrap();
+            let inner_text = outer["result"]["content"][0]["text"].as_str().unwrap();
+            let parsed: Value = serde_json::from_str(inner_text).unwrap();
+            assert_eq!(parsed["tool"], "ottok_preview");
+            assert_eq!(parsed["dataLevel"], "MASKED");
+            assert_eq!(parsed["budget"]["truncated"], true);
+            assert_eq!(parsed["truncationReason"], "max_response_bytes");
+
+            if let Some(actual_lines) = parsed["data"]["lines"].as_array() {
+                let actual_count = actual_lines.len();
+                let actual_bytes: usize = actual_lines
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::len)
+                    .sum();
+                assert_eq!(
+                    parsed["budget"]["returnedLines"].as_u64(),
+                    Some(actual_count as u64),
+                    "cap={cap} budget.returnedLines mismatch"
+                );
+                assert_eq!(
+                    parsed["data"]["returnedLines"].as_u64(),
+                    Some(actual_count as u64),
+                    "cap={cap} data.returnedLines mismatch"
+                );
+                let expected_data_json_bytes = serde_json::to_vec(&parsed["data"]).unwrap().len();
+                assert_eq!(
+                    parsed["budget"]["returnedBytes"].as_u64(),
+                    Some(expected_data_json_bytes as u64),
+                    "cap={cap} budget.returnedBytes mismatch"
+                );
+                assert_eq!(
+                    parsed["data"]["returnedBytes"].as_u64(),
+                    Some(actual_bytes as u64),
+                    "cap={cap} data.returnedBytes mismatch"
+                );
+                assert_eq!(
+                    parsed["budget"]["omittedItems"].as_u64(),
+                    Some((orig_count - actual_count) as u64),
+                    "cap={cap} omittedItems mismatch"
+                );
+                assert_eq!(parsed["data"]["truncated"], true);
+                if actual_count < orig_count {
+                    assert_eq!(parsed["data"]["hasMore"], true);
+                }
             }
-        });
-        let id = RequestId::Int(42);
-        let (wire, truncated) = enforce_wire_response_budget(&id, big, false, 512);
-        assert!(truncated);
+        }
+    }
+
+    #[test]
+    fn long_request_id_exceeding_response_budget_returns_bounded_invalid_request() {
+        let long_id = "R".repeat(200);
+        let req = format!("{{\"jsonrpc\":\"2.0\",\"id\":\"{long_id}\",\"method\":\"ping\"}}\n");
+
+        let shared_out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        struct VecWriter(Arc<Mutex<Vec<u8>>>);
+        impl Write for VecWriter {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                let mut g = lock_unpoisoned(&self.0);
+                g.extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let cfg = McpServerConfig {
+            allowed_dirs: Vec::new(),
+            unrestricted_paths: true,
+            data_level: McpDataLevelArg::Masked,
+            max_response_bytes: 256,
+            max_session_bytes: 4_194_304,
+            max_concurrent: 2,
+            max_input_bytes: 1_048_576,
+        };
+
+        run_mcp_server_with_io(
+            cfg,
+            Cursor::new(req.into_bytes()),
+            Box::new(VecWriter(Arc::clone(&shared_out))),
+        )
+        .unwrap();
+
+        let output = String::from_utf8(lock_unpoisoned(&shared_out).clone()).unwrap();
         assert!(
-            wire.len() <= 512,
-            "wire frame {} exceeded 512 bytes: {wire}",
-            wire.len()
+            output.len() <= 256,
+            "emitted wire line {} bytes exceeded 256 cap: {output}",
+            output.len()
         );
-        let outer: Value = serde_json::from_str(wire.trim()).unwrap();
-        let inner_text = outer["result"]["content"][0]["text"].as_str().unwrap();
-        let parsed: Value = serde_json::from_str(inner_text).unwrap();
-        assert_eq!(parsed["tool"], "ottok_preview");
-        assert_eq!(parsed["dataLevel"], "MASKED");
-        assert_eq!(parsed["budget"]["truncated"], true);
-        assert_eq!(parsed["truncationReason"], "max_response_bytes");
+        let resp: Value = serde_json::from_str(output.trim()).unwrap();
+        assert!(resp["id"].is_null());
+        assert_eq!(resp["error"]["code"], ERR_INVALID_REQUEST);
     }
 
     #[test]

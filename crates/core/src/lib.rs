@@ -29,10 +29,11 @@ pub mod tool_registry;
 pub mod transform;
 
 pub use ai_context::{
-    compute_payload_digest, detect_header_mask_strategy, detect_sensitive_header_columns,
-    looks_like_header_line, redact_delimited_row, redact_secrets, redact_text,
-    sanitize_chk_verify_result, sanitize_directory_chk_report, sanitize_directory_inspect_report,
-    sanitize_file_label, sanitize_inspect_report, sanitize_log_analyze_report, sanitize_preview,
+    compute_payload_digest, detect_credential_header_columns, detect_header_mask_strategy,
+    detect_sensitive_header_columns, is_credential_header, looks_like_header_line,
+    redact_delimited_row, redact_secrets, redact_text, sanitize_chk_verify_result,
+    sanitize_directory_chk_report, sanitize_directory_inspect_report, sanitize_file_label,
+    sanitize_inspect_report, sanitize_log_analyze_report, sanitize_preview,
     sanitize_preview_with_header, sanitize_profile_report, sanitize_profile_report_with_header,
     sanitize_reconcile_report, sanitize_reconcile_report_with_header, sanitize_search_report,
     sanitize_search_report_with_header, sanitize_sniff_result, strip_absolute_paths_in_text,

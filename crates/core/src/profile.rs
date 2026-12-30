@@ -14,6 +14,12 @@ use crate::rules::{format_decimal_scaled, parse_decimal_scaled};
 const IO_BUF_SIZE: usize = 256 * 1024;
 /// 每列最多跟踪的不同枚举值上限（防止高基数列 OOM）。
 const MAX_DISTINCT_TRACKED: usize = 512;
+/// 单个参与 Top-K 频率跟踪的单元格最大字节数（超过则跳过堆拷贝并标记 `distinct_capped`）。
+const MAX_TRACKED_VALUE_BYTES: usize = 256;
+/// 全部列累计 Top-K 枚举频率表总内存预算（4 MiB，防止多列大字段撑爆 RSS）。
+const MAX_PROFILE_DISTINCT_BYTES: usize = 4 * 1024 * 1024;
+/// 每条频率记录估算堆开销（含 HashMap 桶与 String 元数据）。
+const DISTINCT_ENTRY_OVERHEAD_BYTES: usize = 64;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,6 +64,9 @@ pub struct ColumnProfile {
     pub numeric_sum: Option<String>,
     pub distinct_capped: bool,
     pub top_values: Vec<ValueFrequency>,
+    /// 内部 O(1) 流式敏感形态标记（零堆拷贝；不序列化到外部 DTO），供 `ai_context` 在 `top_k == 0` 时仍能抑制敏感列数值统计。
+    #[serde(skip)]
+    pub has_sensitive_pattern: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,6 +91,7 @@ struct ColAcc {
     num_sum: i128,
     freq: HashMap<String, u64>,
     distinct_capped: bool,
+    has_sensitive_pattern: bool,
 }
 
 impl ColAcc {
@@ -98,10 +108,11 @@ impl ColAcc {
             num_sum: 0,
             freq: HashMap::new(),
             distinct_capped: false,
+            has_sensitive_pattern: false,
         }
     }
 
-    fn push(&mut self, raw: &str) {
+    fn push(&mut self, raw: &str, track_top_k: bool, global_distinct_bytes: &mut usize) {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             self.empty += 1;
@@ -121,14 +132,78 @@ impl ColAcc {
             self.num_min = Some(self.num_min.map_or(scaled, |m| m.min(scaled)));
             self.num_max = Some(self.num_max.map_or(scaled, |m| m.max(scaled)));
         }
+        if !self.has_sensitive_pattern && looks_like_sensitive_cell_fast(trimmed) {
+            self.has_sensitive_pattern = true;
+        }
+        if !track_top_k {
+            return;
+        }
+        if len > MAX_TRACKED_VALUE_BYTES {
+            self.distinct_capped = true;
+            return;
+        }
         if let Some(cnt) = self.freq.get_mut(trimmed) {
             *cnt += 1;
-        } else if self.freq.len() < MAX_DISTINCT_TRACKED {
-            self.freq.insert(trimmed.to_string(), 1);
         } else {
-            self.distinct_capped = true;
+            let entry_cost = len.saturating_add(DISTINCT_ENTRY_OVERHEAD_BYTES);
+            if self.freq.len() < MAX_DISTINCT_TRACKED
+                && global_distinct_bytes.saturating_add(entry_cost) <= MAX_PROFILE_DISTINCT_BYTES
+            {
+                *global_distinct_bytes = global_distinct_bytes.saturating_add(entry_cost);
+                self.freq.insert(trimmed.to_string(), 1);
+            } else {
+                self.distinct_capped = true;
+            }
         }
     }
+}
+
+/// 零堆分配 O(1) 快速敏感单元格识别（用于 `top_k == 0` 场景下仍能抑制敏感标识符列的数值极值/总和）。
+fn looks_like_sensitive_cell_fast(val: &str) -> bool {
+    let b = val.as_bytes();
+    if b.len() < 7 || b.len() > 256 {
+        return false;
+    }
+    // 1. 18 位中国身份证（含末尾 X/x）
+    if b.len() == 18
+        && (b'1'..=b'9').contains(&b[0])
+        && b[..17].iter().all(u8::is_ascii_digit)
+        && (b[17].is_ascii_digit() || matches!(b[17], b'X' | b'x'))
+        && (&b[6..8] == b"19" || &b[6..8] == b"20")
+    {
+        return true;
+    }
+    // 2. 11 位中国大陆手机号或 +86 前缀手机号
+    let phone_slice = val
+        .strip_prefix("+86")
+        .map(str::trim)
+        .unwrap_or(val)
+        .as_bytes();
+    if phone_slice.len() == 11
+        && phone_slice[0] == b'1'
+        && (b'3'..=b'9').contains(&phone_slice[1])
+        && phone_slice.iter().all(u8::is_ascii_digit)
+    {
+        return true;
+    }
+    // 3. 16~19 位纯数字银行卡号
+    if (16..=19).contains(&b.len()) && b.iter().all(u8::is_ascii_digit) {
+        return true;
+    }
+    // 4. 邮箱形态
+    if let Some(at) = val.find('@') {
+        if at > 0 && val[at + 1..].contains('.') && !val.contains(' ') {
+            return true;
+        }
+    }
+    // 5. 常见密钥前缀
+    val.starts_with("sk-")
+        || val.starts_with("sk_")
+        || val.starts_with("ak-")
+        || val.starts_with("AKIA")
+        || val.starts_with("ghp_")
+        || val.starts_with("eyJ")
+        || val.starts_with("Bearer ")
 }
 
 /// 单趟流式列级数据画像：统计空值率、字节长度范围、数值分布与高频枚举 Top-K。
@@ -165,6 +240,8 @@ where
     let mut emitter = ProgressEmitter::new(total_bytes, on_progress);
 
     let mut accs: Vec<ColAcc> = Vec::new();
+    let track_top_k = options.top_k > 0;
+    let mut global_distinct_bytes: usize = 0;
     let mut total_rows: u64 = 0;
     let mut line_no: u64 = 0;
     let mut bytes_read: u64 = 0;
@@ -227,12 +304,12 @@ where
             while accs.len() <= idx {
                 accs.push(ColAcc::new(format!("列 {}", accs.len())));
             }
-            accs[idx].push(cell);
+            accs[idx].push(cell, track_top_k, &mut global_distinct_bytes);
             seen_cols = idx + 1;
         });
         // 补齐缺列行的空值统计
         for acc in accs.iter_mut().skip(seen_cols) {
-            acc.push("");
+            acc.push("", track_top_k, &mut global_distinct_bytes);
         }
 
         emitter.maybe_emit(bytes_read, total_rows);
@@ -241,7 +318,7 @@ where
     let (elapsed_ms, _) = emitter.elapsed_and_throughput(bytes_read);
     emitter.finish(bytes_read, total_rows);
 
-    let top_k = options.top_k.clamp(1, 20);
+    let top_k = options.top_k.min(20);
     let columns = accs
         .into_iter()
         .enumerate()
@@ -252,13 +329,17 @@ where
             } else {
                 0.0
             };
-            let mut pairs: Vec<(String, u64)> = acc.freq.into_iter().collect();
-            pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            let top_values = pairs
-                .into_iter()
-                .take(top_k)
-                .map(|(value, count)| ValueFrequency { value, count })
-                .collect();
+            let top_values = if top_k == 0 {
+                Vec::new()
+            } else {
+                let mut pairs: Vec<(String, u64)> = acc.freq.into_iter().collect();
+                pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                pairs
+                    .into_iter()
+                    .take(top_k)
+                    .map(|(value, count)| ValueFrequency { value, count })
+                    .collect()
+            };
 
             ColumnProfile {
                 column_index,
@@ -282,6 +363,7 @@ where
                 },
                 distinct_capped: acc.distinct_capped,
                 top_values,
+                has_sensitive_pattern: acc.has_sensitive_pattern,
             }
         })
         .collect::<Vec<_>>();
@@ -358,5 +440,52 @@ mod tests {
         assert_eq!(report.columns[1].name, "姓名");
         assert_eq!(report.columns[3].numeric_sum.as_deref(), Some("300.50"));
         assert_eq!(report.columns[4].top_values[0].value, "正常入账");
+    }
+
+    #[test]
+    fn profile_top_k_zero_skips_frequency_tracking_and_caps_oversized_values() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("wide.csv");
+        let huge_val = "V".repeat(1024);
+        std::fs::write(
+            &file,
+            format!(
+                "id,mixed_id,payload\n1,11010119900101123X,{huge_val}\n2,10,{huge_val}\n3,20,{huge_val}\n4,30,{huge_val}\n5,40,{huge_val}\n6,50,{huge_val}\n"
+            ),
+        )
+        .unwrap();
+
+        // top_k == 0：不分配频率表，但仍保留 O(1) has_sensitive_pattern 标记
+        let zero_rep = profile_file_with_progress(
+            &file,
+            &ProfileOptions {
+                delimiter: ',',
+                csv_quoted: true,
+                has_header: true,
+                top_k: 0,
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+        assert!(zero_rep.columns.iter().all(|c| c.top_values.is_empty()));
+        assert!(zero_rep.columns[1].has_sensitive_pattern);
+        assert!(!zero_rep.columns[0].has_sensitive_pattern);
+
+        // top_k > 0：超过 256 B 的单元格不进频率表且标记 distinct_capped = true
+        let capped_rep = profile_file_with_progress(
+            &file,
+            &ProfileOptions {
+                delimiter: ',',
+                csv_quoted: true,
+                has_header: true,
+                top_k: 5,
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+        assert!(capped_rep.columns[2].distinct_capped);
+        assert!(capped_rep.columns[2].top_values.is_empty());
     }
 }

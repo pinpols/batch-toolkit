@@ -1492,3 +1492,282 @@ fn gb18030_chinese_csv_and_large_file_tail_start_line_regression() {
 
     assert!(client.wait_exit(Duration::from_secs(5)).success());
 }
+
+#[test]
+fn pr21_review_regressions_raw_credential_columns_wire_metadata_long_id_and_max_duration() {
+    let dir = tempdir().unwrap();
+    let allow = dir.path();
+
+    // 1. Structured credential columns across preview/profile/search/reconcile in RAW mode (P1-01)
+    let cred_left = allow.join("creds_left.csv");
+    let cred_right = allow.join("creds_right.csv");
+    let mut left_rows = String::from("id,name,phone,password,口令,session_id,max_tokens\n");
+    let mut right_rows = String::from("id,name,phone,password,口令,session_id,max_tokens\n");
+    for i in 1..=6 {
+        left_rows.push_str(&format!(
+            "{i},Alice{i},1381234567{i},RawSecretPass{i},99887766{i},SessVal{i},4096\n"
+        ));
+        let right_pass = if i == 2 {
+            "ChangedSecretPass2".to_string()
+        } else {
+            format!("RawSecretPass{i}")
+        };
+        right_rows.push_str(&format!(
+            "{i},Alice{i},1381234567{i},{right_pass},99887766{i},SessVal{i},4096\n"
+        ));
+    }
+    fs::write(&cred_left, &left_rows).unwrap();
+    fs::write(&cred_right, &right_rows).unwrap();
+
+    let mut raw_client = McpClient::spawn(&[
+        "--allow-dir",
+        allow.to_str().unwrap(),
+        "--data-level",
+        "raw",
+    ]);
+    raw_client.initialize("2024-11-05");
+
+    // 1a. ottok_preview (head, startLine=2, tail, hasHeader=false) in Raw mode
+    for (req_id, args) in [
+        (
+            901,
+            json!({ "path": cred_left.to_str().unwrap(), "mode": "head", "startLine": 1, "limit": 10 }),
+        ),
+        (
+            902,
+            json!({ "path": cred_left.to_str().unwrap(), "mode": "head", "startLine": 2, "limit": 10 }),
+        ),
+        (
+            903,
+            json!({ "path": cred_left.to_str().unwrap(), "mode": "tail", "limit": 3 }),
+        ),
+        (
+            904,
+            json!({ "path": cred_left.to_str().unwrap(), "mode": "head", "startLine": 1, "limit": 10, "hasHeader": false }),
+        ),
+    ] {
+        let (is_err, res) = raw_client.call_tool(req_id, "ottok_preview", args);
+        assert!(!is_err, "raw preview {req_id} failed: {res}");
+        let s = serde_json::to_string(&res).unwrap();
+        // Non-credential PII & benign counter stay raw in Raw mode
+        assert!(
+            s.contains("1381234567"),
+            "raw mode should preserve phone: {s}"
+        );
+        assert!(
+            s.contains("4096"),
+            "raw mode should preserve max_tokens: {s}"
+        );
+        // Structured credential columns MUST ALWAYS be redacted even in Raw mode!
+        for secret in ["RawSecretPass", "99887766", "SessVal"] {
+            assert!(
+                !s.contains(secret),
+                "raw preview {req_id} leaked credential column '{secret}': {s}"
+            );
+        }
+    }
+
+    // 1b. ottok_profile in Raw mode redacts topValues & suppresses numeric stats on credential columns
+    let (is_err, prof_raw) = raw_client.call_tool(
+        905,
+        "ottok_profile",
+        json!({ "path": cred_left.to_str().unwrap(), "delimiter": ",", "topK": 5 }),
+    );
+    assert!(!is_err, "raw profile failed: {prof_raw}");
+    let prof_str = serde_json::to_string(&prof_raw).unwrap();
+    for secret in ["RawSecretPass", "99887766", "SessVal"] {
+        assert!(
+            !prof_str.contains(secret),
+            "raw profile leaked credential '{secret}': {prof_str}"
+        );
+    }
+    let cols = prof_raw["data"]["columns"].as_array().unwrap();
+    // Column 4 ("口令") is numeric credential -> numericMin/Max/Sum must be suppressed even in Raw
+    assert!(cols[4]["numericMin"].is_null());
+    assert!(cols[4]["numericMax"].is_null());
+    assert!(cols[4]["numericSum"].is_null());
+
+    // 1c. ottok_search in Raw mode redacts credential columns
+    let (is_err, search_raw) = raw_client.call_tool(
+        906,
+        "ottok_search",
+        json!({ "path": cred_left.to_str().unwrap(), "query": "Alice2" }),
+    );
+    assert!(!is_err, "raw search failed: {search_raw}");
+    let search_str = serde_json::to_string(&search_raw).unwrap();
+    assert!(search_str.contains("Alice2"));
+    for secret in ["RawSecretPass2", "998877662", "SessVal2"] {
+        assert!(
+            !search_str.contains(secret),
+            "raw search leaked credential '{secret}': {search_str}"
+        );
+    }
+
+    // 1d. ottok_reconcile in Raw mode redacts credential columns in diffs
+    let (is_err, rec_raw) = raw_client.call_tool(
+        907,
+        "ottok_reconcile",
+        json!({
+            "leftPath": cred_left.to_str().unwrap(),
+            "rightPath": cred_right.to_str().unwrap(),
+            "keyColumn": 0
+        }),
+    );
+    assert!(!is_err, "raw reconcile failed: {rec_raw}");
+    let rec_str = serde_json::to_string(&rec_raw).unwrap();
+    for secret in [
+        "RawSecretPass2",
+        "ChangedSecretPass2",
+        "998877662",
+        "SessVal2",
+    ] {
+        assert!(
+            !rec_str.contains(secret),
+            "raw reconcile leaked credential '{secret}': {rec_str}"
+        );
+    }
+
+    // 2. P2-03: maxDurationMs accepted cleanly on non-dir tools (ottok_inspect, ottok_preview, ottok_profile, ottok_search)
+    for (req_id, tool_name, args) in [
+        (
+            910,
+            "ottok_inspect",
+            json!({ "path": cred_left.to_str().unwrap(), "maxDurationMs": 5000 }),
+        ),
+        (
+            911,
+            "ottok_preview",
+            json!({ "path": cred_left.to_str().unwrap(), "limit": 3, "maxDurationMs": 5000 }),
+        ),
+        (
+            912,
+            "ottok_profile",
+            json!({ "path": cred_left.to_str().unwrap(), "maxDurationMs": 5000 }),
+        ),
+        (
+            913,
+            "ottok_search",
+            json!({ "path": cred_left.to_str().unwrap(), "query": "Alice1", "maxDurationMs": 5000 }),
+        ),
+        (
+            914,
+            "ottok_sniff",
+            json!({ "path": cred_left.to_str().unwrap(), "maxDurationMs": 5000 }),
+        ),
+    ] {
+        let (is_err, res) = raw_client.call_tool(req_id, tool_name, args);
+        assert!(
+            !is_err,
+            "{tool_name} must accept maxDurationMs cleanly: {res}"
+        );
+    }
+    assert!(raw_client.wait_exit(Duration::from_secs(5)).success());
+
+    // 3. P2-01: wire-budget trimming recomputes returnedLines/returnedBytes/omittedItems accurately across caps
+    let wire_csv = allow.join("wire_lines.csv");
+    let mut wire_body = String::from("id,msg\n");
+    for i in 1..=60 {
+        wire_body.push_str(&format!(
+            "{i:03},\"row_payload_{i:03}_{}\"\n",
+            "Q".repeat(48)
+        ));
+    }
+    fs::write(&wire_csv, &wire_body).unwrap();
+
+    for cap in [850usize, 1500, 2100, 2400] {
+        let cap_str = cap.to_string();
+        let mut cap_client = McpClient::spawn(&[
+            "--allow-dir",
+            allow.to_str().unwrap(),
+            "--max-response-bytes",
+            &cap_str,
+        ]);
+        cap_client.initialize("2024-11-05");
+        cap_client.send(&json!({
+            "jsonrpc": "2.0",
+            "id": 920,
+            "method": "tools/call",
+            "params": {
+                "name": "ottok_preview",
+                "arguments": { "path": wire_csv.to_str().unwrap(), "limit": 60 }
+            }
+        }));
+        let (raw_line, msg) = cap_client.read_raw_response_for_id(920);
+        assert!(
+            raw_line.len() <= cap,
+            "cap={cap}: wire frame {} bytes exceeded cap",
+            raw_line.len()
+        );
+        let text = msg["result"]["content"][0]["text"].as_str().unwrap();
+        let parsed: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(parsed["budget"]["truncated"], true);
+        if let Some(actual_lines) = parsed["data"]["lines"].as_array() {
+            let actual_len = actual_lines.len() as u64;
+            let actual_bytes: u64 = actual_lines
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.len() as u64)
+                .sum();
+            assert_eq!(
+                parsed["budget"]["returnedLines"].as_u64(),
+                Some(actual_len),
+                "cap={cap}: budget.returnedLines != data.lines.len()"
+            );
+            assert_eq!(
+                parsed["data"]["returnedLines"].as_u64(),
+                Some(actual_len),
+                "cap={cap}: data.returnedLines != data.lines.len()"
+            );
+            let expected_data_json_bytes =
+                serde_json::to_vec(&parsed["data"]).unwrap().len() as u64;
+            assert_eq!(
+                parsed["budget"]["returnedBytes"].as_u64(),
+                Some(expected_data_json_bytes),
+                "cap={cap}: budget.returnedBytes != serialized data bytes"
+            );
+            assert_eq!(
+                parsed["data"]["returnedBytes"].as_u64(),
+                Some(actual_bytes),
+                "cap={cap}: data.returnedBytes != sum(line.len())"
+            );
+            assert_eq!(parsed["data"]["truncated"], true);
+        }
+        assert!(cap_client.wait_exit(Duration::from_secs(5)).success());
+    }
+
+    // 4. P2-02: 200-char string request id under --max-response-bytes 256 stays strictly <= 256 B on wire
+    let mut id_client = McpClient::spawn(&[
+        "--allow-dir",
+        allow.to_str().unwrap(),
+        "--max-response-bytes",
+        "256",
+    ]);
+    id_client.initialize("2024-11-05");
+    let long_id = "I".repeat(200);
+    id_client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": long_id,
+        "method": "tools/call",
+        "params": {
+            "name": "ottok_sniff",
+            "arguments": { "path": cred_left.to_str().unwrap() }
+        }
+    }));
+    let mut raw_resp = String::new();
+    let n = id_client.stdout.read_line(&mut raw_resp).unwrap();
+    assert!(n > 0);
+    assert!(
+        raw_resp.len() <= 256,
+        "long-id response {} bytes exceeded 256 B wire cap: {raw_resp}",
+        raw_resp.len()
+    );
+    let parsed_err: Value = serde_json::from_str(raw_resp.trim()).unwrap();
+    assert!(parsed_err["id"].is_null());
+    assert_eq!(parsed_err["error"]["code"], -32600);
+
+    // Server stays healthy for subsequent short-id ping
+    id_client.send(&json!({ "jsonrpc": "2.0", "id": 999, "method": "ping" }));
+    let ping_resp = id_client.read_response_for_id(999);
+    assert!(ping_resp["result"].is_object());
+    assert!(id_client.wait_exit(Duration::from_secs(5)).success());
+}
