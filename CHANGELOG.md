@@ -31,7 +31,7 @@ All notable changes to **OttoK (`batch-toolkit`)** are documented in this file.
 
 ### Fixed
 
-- **Windows Rust CI 未使用导入修复**：将 `crates/core/src/mcp_setup/tests.rs` 中仅 Unix 测试使用的 `Instant` 与 `mcp_analysis_tools` 导入加上 `#[cfg(unix)]`，修复 `Rust Core & CLI (windows-latest)` 在 `cargo clippy --all-targets -- -D warnings` 下的 `unused_imports` 失败。
+- **Windows Rust CI 与 MCP E2E 稳定性修复**：将 `crates/core/src/mcp_setup/tests.rs` 中仅 Unix 测试使用的 `Instant` 与 `mcp_analysis_tools` 导入加上 `#[cfg(unix)]`，修复 `Rust Core & CLI (windows-latest)` 在 `cargo clippy --all-targets -- -D warnings` 下的 `unused_imports` 失败；将依赖 Unix 尾空格路径语义的目录测试标记为 `#[cfg(unix)]`，并为 `mcp_e2e` 中重复调用的非法工具检查使用递增请求 ID，消除并发请求 ID 复用导致的偶发失败。
 - **MCP / Core / 桌面端超宽表头、流式画像预算与凭据脱敏解耦加固（PR #21 复审收尾）**：
   - **超宽表流式画像与错位行统计修复（`crates/core/src/profile.rs`）**：流式字段解析替换每行全量分配并设置 `MAX_PROFILE_COLUMNS = 1024`，70,001 列超宽 CSV 峰值 RSS 由 **61.67 MiB 压降至 7.94 MiB**；修复不规则（jagged）CSV 后置新增列与缺列行的 `emptyCount` / `emptyRate` 漏算，确保全列满足 `emptyCount + nonEmptyCount == totalRows` 不变量。
   - **资源预算与凭据脱敏彻底解耦（`crates/core/src/ai_context.rs`、`crates/cli/src/mcp/tools.rs`）**：表头分类与行脱敏全部流式化并支持 >1,024 列与 512 KiB 表头探测，表头超限时自动触发 `fail_closed_from_col` 闭环擦除；>256 字节超长表头先对完整未截断表头做凭据/PII 分类再以 SHA-256 短哈希消歧截断，避免同名碰撞与 `Raw`/`Masked` 凭据列漏检。

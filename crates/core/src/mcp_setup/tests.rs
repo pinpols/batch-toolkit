@@ -308,6 +308,7 @@ mod suite {
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn preserves_trailing_space_directory_paths_without_trimming() {
         let home = tempdir().unwrap();
