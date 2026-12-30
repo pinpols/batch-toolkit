@@ -238,8 +238,12 @@ fn lifecycle_version_negotiation_pre_init_rejection_ping_and_exact_ten_tools() {
     assert_eq!(names, expected);
 
     // Confirm mutating tools are rejected
-    for forbidden in ["ottok_clean", "ottok_mask", "ottok_recipe_run"] {
-        let (is_err, payload) = client.call_tool(14, forbidden, json!({ "path": "x.csv" }));
+    for (index, forbidden) in ["ottok_clean", "ottok_mask", "ottok_recipe_run"]
+        .into_iter()
+        .enumerate()
+    {
+        let (is_err, payload) =
+            client.call_tool(14 + index as i64, forbidden, json!({ "path": "x.csv" }));
         assert!(is_err, "{forbidden} must fail");
         assert_eq!(payload["errorCode"], "UNKNOWN_TOOL");
     }
