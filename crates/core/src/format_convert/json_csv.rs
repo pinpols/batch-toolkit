@@ -8,13 +8,13 @@ use std::time::Instant;
 use serde_json::{Map, Value};
 
 use crate::atomic::AtomicOutputFile;
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
-use crate::inspect::{split_delimited_fields, write_delimited_field, InspectError};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
+use crate::inspect::{InspectError, split_delimited_fields, write_delimited_field};
 use crate::path_guard::ensure_distinct_io_paths;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 
 use super::{
-    CsvToJsonOptions, CsvToJsonReport, JsonToCsvOptions, JsonToCsvReport, IO_BUF_CAPACITY,
+    CsvToJsonOptions, CsvToJsonReport, IO_BUF_CAPACITY, JsonToCsvOptions, JsonToCsvReport,
 };
 
 fn flatten_value(prefix: &str, val: &Value, flatten: bool, out: &mut BTreeMap<String, String>) {
@@ -352,10 +352,10 @@ fn infer_json_scalar(raw: &str, infer_types: bool) -> Value {
         if let Ok(i) = trimmed.parse::<i64>() {
             return Value::Number(i.into());
         }
-        if let Ok(f) = trimmed.parse::<f64>() {
-            if let Some(num) = serde_json::Number::from_f64(f) {
-                return Value::Number(num);
-            }
+        if let Ok(f) = trimmed.parse::<f64>()
+            && let Some(num) = serde_json::Number::from_f64(f)
+        {
+            return Value::Number(num);
         }
     }
     Value::String(raw.to_string())

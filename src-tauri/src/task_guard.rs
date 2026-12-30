@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use batch_toolkit_core::{new_cancel_token, CancelToken};
+use batch_toolkit_core::{CancelToken, new_cancel_token};
 
 /// 受控阻塞任务并发信号量（纯 std 实现，无额外 crate 依赖），避免多菜单并发打爆 CPU 与磁盘队列。
 struct TaskLimiter {
@@ -162,11 +162,11 @@ impl TaskRegistry {
     }
 
     pub fn cancel(&self, task_id: &str) -> bool {
-        if let Ok(map) = self.tokens.lock() {
-            if let Some(token) = map.get(task_id) {
-                token.store(true, Ordering::Relaxed);
-                return true;
-            }
+        if let Ok(map) = self.tokens.lock()
+            && let Some(token) = map.get(task_id)
+        {
+            token.store(true, Ordering::Relaxed);
+            return true;
         }
         false
     }

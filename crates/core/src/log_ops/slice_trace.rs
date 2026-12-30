@@ -5,15 +5,15 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use crate::atomic::AtomicOutputFile;
-use crate::bounded_read::{read_line_bounded, skip_line_bounded, DEFAULT_MAX_LINE_BYTES};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded, skip_line_bounded};
 use crate::inspect::InspectError;
 use crate::path_guard::ensure_distinct_io_paths;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 
 use super::{
-    detect_log_level, extract_line_timestamp, normalize_query_time, LogTimeSliceOptions,
-    LogTimeSliceReport, LogTraceExtractOptions, LogTraceExtractReport, IO_BUF_CAPACITY,
-    MAX_STACK_LINES_PER_EVENT,
+    IO_BUF_CAPACITY, LogTimeSliceOptions, LogTimeSliceReport, LogTraceExtractOptions,
+    LogTraceExtractReport, MAX_STACK_LINES_PER_EVENT, detect_log_level, extract_line_timestamp,
+    normalize_query_time,
 };
 
 /// 在文件给定字节位置向后寻找第一条带时间戳的日志行，返回 `(行起止偏移, 时间戳)`。
@@ -129,10 +129,10 @@ fn binary_search_time_offset(
             break;
         }
         let text = String::from_utf8_lossy(&buf);
-        if let Some(ts) = extract_line_timestamp(&text) {
-            if ts.as_str() >= target_ts {
-                return Ok(Some(pos));
-            }
+        if let Some(ts) = extract_line_timestamp(&text)
+            && ts.as_str() >= target_ts
+        {
+            return Ok(Some(pos));
         }
         pos += n as u64;
     }

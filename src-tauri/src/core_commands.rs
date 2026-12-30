@@ -4,16 +4,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use batch_toolkit_core::{
-    clean_file_with_progress, compress_gzip_with_progress, decompress_gzip_with_progress,
-    detect_encoding, generate_chk_file_with_progress, generate_mock_file_with_progress,
-    infer_schema_template, inspect_directory_with_progress, inspect_file_with_progress,
-    inspect_gzip_with_progress, inspect_jsonl_with_progress, mask_file_with_progress,
-    merge_files_with_progress, normalize_file_with_progress, preview_lines_with_index,
-    preview_tail, profile_file_with_progress, reconcile_files_with_progress,
-    run_recipe_with_progress, search_file_with_progress, sniff_file, split_file_with_progress,
-    transcode_file_with_progress, validate_rules_with_progress, validate_with_schema_with_progress,
-    verify_chk_file_with_progress, verify_directory_chk_with_progress, ChkGenerateOptions,
-    ChkManifest, ChkVerifyResult, CleanFileReport, DirectoryChkVerifyReport,
+    ChkGenerateOptions, ChkManifest, ChkVerifyResult, CleanFileReport, DirectoryChkVerifyReport,
     DirectoryInspectReport, EncodingDetectResult, FileInspectOptions, FileInspectReport,
     FilePreview, FileProfileReport, FileSearchOptions, FileSearchReport, FileSniffResult,
     GzipInspectOptions, GzipInspectReport, GzipTransformReport, JsonlInspectReport, MaskOptions,
@@ -21,14 +12,23 @@ use batch_toolkit_core::{
     NormalizeOptions, NormalizeReport, OttokRecipe, OttokSchemaContract, ProfileOptions,
     RecipeRunReport, ReconcileOptions, ReconcileReport, RulesValidateOptions, RulesValidateReport,
     SchemaValidateReport, SparseLineIndex, SplitOptions, SplitReport, TaskProgress,
-    TranscodeOptions, TranscodeReport,
+    TranscodeOptions, TranscodeReport, clean_file_with_progress, compress_gzip_with_progress,
+    decompress_gzip_with_progress, detect_encoding, generate_chk_file_with_progress,
+    generate_mock_file_with_progress, infer_schema_template, inspect_directory_with_progress,
+    inspect_file_with_progress, inspect_gzip_with_progress, inspect_jsonl_with_progress,
+    mask_file_with_progress, merge_files_with_progress, normalize_file_with_progress,
+    preview_lines_with_index, preview_tail, profile_file_with_progress,
+    reconcile_files_with_progress, run_recipe_with_progress, search_file_with_progress, sniff_file,
+    split_file_with_progress, transcode_file_with_progress, validate_rules_with_progress,
+    validate_with_schema_with_progress, verify_chk_file_with_progress,
+    verify_directory_chk_with_progress,
 };
-use tauri::ipc::Channel;
 use tauri::State;
+use tauri::ipc::Channel;
 
 use crate::cli_installer::{
-    get_cli_install_status, install_cli_to_path, uninstall_cli_from_path, CliInstallResult,
-    CliInstallStatus,
+    CliInstallResult, CliInstallStatus, get_cli_install_status, install_cli_to_path,
+    uninstall_cli_from_path,
 };
 use crate::ops_commands;
 use crate::task_guard::TaskRegistry;
@@ -43,10 +43,11 @@ impl SparseIndexCache {
     fn put(&self, path: String, index: SparseLineIndex) {
         if let Ok(mut map) = self.entries.lock() {
             // 最多保留 8 个文件的索引，防止长时间运行内存累积
-            if map.len() >= 8 && !map.contains_key(&path) {
-                if let Some(first_key) = map.keys().next().cloned() {
-                    map.remove(&first_key);
-                }
+            if map.len() >= 8
+                && !map.contains_key(&path)
+                && let Some(first_key) = map.keys().next().cloned()
+            {
+                map.remove(&first_key);
             }
             map.insert(path, index);
         }

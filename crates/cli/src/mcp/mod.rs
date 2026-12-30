@@ -10,9 +10,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use batch_toolkit_core::{new_cancel_token, CancelToken, TaskProgress};
+use batch_toolkit_core::{CancelToken, TaskProgress, new_cancel_token};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::args::McpDataLevelArg;
 use tools::{ToolContext, ToolExecutionError, ToolRuntime};
@@ -138,10 +138,10 @@ impl OutputWriter {
             }
             return;
         }
-        if let Err(err) = guard.flush() {
-            if err.kind() != io::ErrorKind::BrokenPipe {
-                eprintln!("ottok mcp: 刷新输出缓冲区失败: {err}");
-            }
+        if let Err(err) = guard.flush()
+            && err.kind() != io::ErrorKind::BrokenPipe
+        {
+            eprintln!("ottok mcp: 刷新输出缓冲区失败: {err}");
         }
     }
 
@@ -708,16 +708,16 @@ fn handle_raw_frame(
     }
 
     // 超长字符串请求 id 若导致最小合法响应帧仍超出 max_response_bytes，则以 id=null 拒绝，确保线缆帧严格 <= max_response_bytes。
-    if let Some(ref req_id) = id {
-        if !request_id_fits_response_budget(req_id, shared.config.max_response_bytes) {
-            shared.writer.send_error(
-                None,
-                ERR_INVALID_REQUEST,
-                "Invalid Request: request id exceeds response budget",
-                None,
-            );
-            return;
-        }
+    if let Some(ref req_id) = id
+        && !request_id_fits_response_budget(req_id, shared.config.max_response_bytes)
+    {
+        shared.writer.send_error(
+            None,
+            ERR_INVALID_REQUEST,
+            "Invalid Request: request id exceeds response budget",
+            None,
+        );
+        return;
     }
 
     if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
@@ -1259,8 +1259,7 @@ fn enforce_wire_response_budget_detail(
     }
 
     // 极端纵深兜底：仅当调用方绕过入口校验传入超长 id 时退化为 id=null 错误帧，保证绝对不超过 max_wire_bytes。
-    let id_null_fallback =
-        "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"response budget exceeded\"}}\n";
+    let id_null_fallback = "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"response budget exceeded\"}}\n";
     (id_null_fallback.to_string(), true, true)
 }
 
@@ -1321,51 +1320,50 @@ fn sync_budget_metadata(
     let mut dropped_items: usize = 0;
     let mut serialized_data_bytes: usize = 0;
 
-    if let Some(data_val) = obj.get_mut("data") {
-        if let Some(data_obj) = data_val.as_object_mut() {
-            let mut lines_byte_sum: Option<usize> = None;
-            if let Some((key, orig_len)) = initial_primary {
-                if let Some(arr) = data_obj.get(key).and_then(Value::as_array) {
-                    let rem = arr.len();
-                    dropped_items = orig_len.saturating_sub(rem);
-                    remaining_lines_opt = Some(rem);
-                    if key == "lines" {
-                        lines_byte_sum =
-                            Some(arr.iter().filter_map(Value::as_str).map(str::len).sum());
-                    }
-                }
+    if let Some(data_val) = obj.get_mut("data")
+        && let Some(data_obj) = data_val.as_object_mut()
+    {
+        let mut lines_byte_sum: Option<usize> = None;
+        if let Some((key, orig_len)) = initial_primary
+            && let Some(arr) = data_obj.get(key).and_then(Value::as_array)
+        {
+            let rem = arr.len();
+            dropped_items = orig_len.saturating_sub(rem);
+            remaining_lines_opt = Some(rem);
+            if key == "lines" {
+                lines_byte_sum = Some(arr.iter().filter_map(Value::as_str).map(str::len).sum());
             }
-            if let Some(rem) = remaining_lines_opt {
-                if data_obj.contains_key("returnedLines") {
-                    data_obj.insert("returnedLines".to_string(), json!(rem));
-                }
-            }
-            if data_obj.contains_key("truncated") {
-                data_obj.insert("truncated".to_string(), Value::Bool(true));
-            }
-            if data_obj.contains_key("truncationReason") {
-                data_obj.insert(
-                    "truncationReason".to_string(),
-                    Value::String(reason.to_string()),
-                );
-            }
-            if dropped_items > 0 && data_obj.contains_key("hasMore") {
-                data_obj.insert("hasMore".to_string(), Value::Bool(true));
-            }
-            if let Some(line_bytes) = lines_byte_sum {
-                if data_obj.contains_key("returnedBytes") {
-                    data_obj.insert("returnedBytes".to_string(), json!(line_bytes));
-                }
-            }
+        }
+        if let Some(rem) = remaining_lines_opt
+            && data_obj.contains_key("returnedLines")
+        {
+            data_obj.insert("returnedLines".to_string(), json!(rem));
+        }
+        if data_obj.contains_key("truncated") {
+            data_obj.insert("truncated".to_string(), Value::Bool(true));
+        }
+        if data_obj.contains_key("truncationReason") {
+            data_obj.insert(
+                "truncationReason".to_string(),
+                Value::String(reason.to_string()),
+            );
+        }
+        if dropped_items > 0 && data_obj.contains_key("hasMore") {
+            data_obj.insert("hasMore".to_string(), Value::Bool(true));
+        }
+        if let Some(line_bytes) = lines_byte_sum
+            && data_obj.contains_key("returnedBytes")
+        {
+            data_obj.insert("returnedBytes".to_string(), json!(line_bytes));
+        }
+        serialized_data_bytes = serde_json::to_vec(&Value::Object(data_obj.clone()))
+            .map(|v| v.len())
+            .unwrap_or(0);
+        if lines_byte_sum.is_none() && data_obj.contains_key("returnedBytes") {
+            data_obj.insert("returnedBytes".to_string(), json!(serialized_data_bytes));
             serialized_data_bytes = serde_json::to_vec(&Value::Object(data_obj.clone()))
                 .map(|v| v.len())
-                .unwrap_or(0);
-            if lines_byte_sum.is_none() && data_obj.contains_key("returnedBytes") {
-                data_obj.insert("returnedBytes".to_string(), json!(serialized_data_bytes));
-                serialized_data_bytes = serde_json::to_vec(&Value::Object(data_obj.clone()))
-                    .map(|v| v.len())
-                    .unwrap_or(serialized_data_bytes);
-            }
+                .unwrap_or(serialized_data_bytes);
         }
     }
 

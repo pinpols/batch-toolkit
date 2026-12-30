@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::ai_context::{detect_header_mask_strategy, is_credential_header, truncate_utf8_bytes};
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
-use crate::inspect::{for_each_delimited_field, InspectError};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
+use crate::inspect::{InspectError, for_each_delimited_field};
 use crate::mask::MaskStrategy;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 use crate::rules::{format_decimal_scaled, parse_decimal_scaled};
 
 const IO_BUF_SIZE: usize = 256 * 1024;
@@ -214,10 +214,12 @@ fn looks_like_sensitive_cell_fast(val: &str) -> bool {
         return true;
     }
     // 4. 邮箱形态
-    if let Some(at) = val.find('@') {
-        if at > 0 && val[at + 1..].contains('.') && !val.contains(' ') {
-            return true;
-        }
+    if let Some(at) = val.find('@')
+        && at > 0
+        && val[at + 1..].contains('.')
+        && !val.contains(' ')
+    {
+        return true;
     }
     // 5. 常见密钥前缀
     val.starts_with("sk-")

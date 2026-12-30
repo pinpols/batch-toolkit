@@ -5,9 +5,9 @@ use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
-use crate::inspect::{split_delimited_fields, InspectError, LineIssue};
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
+use crate::inspect::{InspectError, LineIssue, split_delimited_fields};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 
 /// 精确十进制缩放因子（10^6，支持最多 6 位小数金额精确累加，零浮点误差）。
 const DECIMAL_SCALE: i128 = 1_000_000;
@@ -203,15 +203,15 @@ fn validate_cell(val: &str, rule: &ColumnSchemaRule) -> Option<String> {
         return rule.required.then(|| "必填字段为空".to_string());
     }
     let char_len = val.chars().count();
-    if let Some(min) = rule.min_len {
-        if char_len < min {
-            return Some(format!("长度不足（最小 {min}，实际 {char_len}）"));
-        }
+    if let Some(min) = rule.min_len
+        && char_len < min
+    {
+        return Some(format!("长度不足（最小 {min}，实际 {char_len}）"));
     }
-    if let Some(max) = rule.max_len {
-        if char_len > max {
-            return Some(format!("长度超限（最大 {max}，实际 {char_len}）"));
-        }
+    if let Some(max) = rule.max_len
+        && char_len > max
+    {
+        return Some(format!("长度超限（最大 {max}，实际 {char_len}）"));
     }
     if rule.numeric_only && parse_decimal_scaled(val).is_none() {
         return Some(format!("非合法数值：{val}"));

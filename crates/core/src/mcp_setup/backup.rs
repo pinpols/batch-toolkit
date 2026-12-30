@@ -10,8 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::atomic::{
-    ensure_target_is_replaceable_file, open_lock_file_with_mode,
-    write_new_file_exclusive_with_mode, AtomicOutputFile,
+    AtomicOutputFile, ensure_target_is_replaceable_file, open_lock_file_with_mode,
+    write_new_file_exclusive_with_mode,
 };
 use crate::inspect::InspectError;
 use crate::path_guard::reject_special_input_path;

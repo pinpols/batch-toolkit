@@ -5,13 +5,13 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use crate::atomic::AtomicOutputFile;
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
-use crate::inspect::{split_delimited_fields, write_delimited_field, InspectError};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
+use crate::inspect::{InspectError, split_delimited_fields, write_delimited_field};
 use crate::path_guard::ensure_distinct_io_paths;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 
 use super::{
-    trim_line_ending, DelimitedAlignOptions, DelimitedAlignReport, OverflowPolicy, IO_BUF_CAPACITY,
+    DelimitedAlignOptions, DelimitedAlignReport, IO_BUF_CAPACITY, OverflowPolicy, trim_line_ending,
 };
 
 /// 流式分隔符列数对齐修复：缺列补空分隔符/填充值，多列按策略截断或合并末列。

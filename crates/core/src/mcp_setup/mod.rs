@@ -30,8 +30,9 @@ pub use types::{
 };
 
 use backup::{
-    compute_target_unix_mode, create_timestamped_backup, read_existing_config_bounded,
-    verify_config_unchanged_before_commit, write_atomic_text_with_mode, ConfigFileLock,
+    ConfigFileLock, compute_target_unix_mode, create_timestamped_backup,
+    read_existing_config_bounded, verify_config_unchanged_before_commit,
+    write_atomic_text_with_mode,
 };
 use config_json::{merge_json_config, remove_json_config, render_json_snippet};
 use config_toml::{merge_toml_config, remove_toml_config, render_toml_section};

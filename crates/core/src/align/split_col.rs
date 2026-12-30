@@ -8,12 +8,12 @@ use std::time::Instant;
 use sha2::{Digest, Sha256};
 
 use crate::atomic::{OutputTransaction, StagedFile};
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
-use crate::inspect::{split_delimited_fields, InspectError};
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
+use crate::inspect::{InspectError, split_delimited_fields};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 
 use super::{
-    trim_line_ending, ColumnSplitGroup, ColumnSplitOptions, ColumnSplitReport, IO_BUF_CAPACITY,
+    ColumnSplitGroup, ColumnSplitOptions, ColumnSplitReport, IO_BUF_CAPACITY, trim_line_ending,
 };
 
 static SPLIT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -223,15 +223,14 @@ where
         };
 
         if !writers.contains_key(&group_key) {
-            if writers.len() >= max_open {
-                if let Some(evict_key) = lru.pop_front() {
-                    if let Some(mut w) = writers.remove(&evict_key) {
-                        w.flush().map_err(|source| InspectError::Io {
-                            path: output_dir.display().to_string(),
-                            source,
-                        })?;
-                    }
-                }
+            if writers.len() >= max_open
+                && let Some(evict_key) = lru.pop_front()
+                && let Some(mut w) = writers.remove(&evict_key)
+            {
+                w.flush().map_err(|source| InspectError::Io {
+                    path: output_dir.display().to_string(),
+                    source,
+                })?;
             }
             // 仅在私有临时目录内追加写入，绝不直接截断用户目标目录中的已有文件
             let out_file = OpenOptions::new() // standards-allow: private temp staging dir
@@ -245,15 +244,13 @@ where
                     source,
                 })?;
             let mut bw = BufWriter::with_capacity(32 * 1024, out_file);
-            if is_new_group {
-                if let Some(ref hdr) = header_bytes {
-                    bw.write_all(hdr)
-                        .and_then(|()| bw.write_all(b"\n"))
-                        .map_err(|source| InspectError::Io {
-                            path: tmp_path.display().to_string(),
-                            source,
-                        })?;
-                }
+            if is_new_group && let Some(ref hdr) = header_bytes {
+                bw.write_all(hdr)
+                    .and_then(|()| bw.write_all(b"\n"))
+                    .map_err(|source| InspectError::Io {
+                        path: tmp_path.display().to_string(),
+                        source,
+                    })?;
             }
             writers.insert(group_key.clone(), bw);
             lru.push_back(group_key.clone());

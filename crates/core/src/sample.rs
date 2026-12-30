@@ -4,11 +4,11 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use encoding_rs::{Encoding, GB18030, GBK, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1252};
+use encoding_rs::{Encoding, GB18030, GBK, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 use serde::{Deserialize, Serialize};
 
 use crate::ai_context::truncate_utf8_bytes;
-use crate::bounded_read::{read_line_bounded, skip_line_bounded, DEFAULT_MAX_LINE_BYTES};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded, skip_line_bounded};
 use crate::encoding::detect_encoding;
 use crate::inspect::{InspectError, SparseLineIndex};
 use crate::path_guard::reject_special_input_path;
@@ -974,7 +974,7 @@ fn decode_tail_buffer(bytes: &[u8], enc: &'static Encoding, starts_at_bof: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inspect::{inspect_file_with_progress, FileInspectOptions};
+    use crate::inspect::{FileInspectOptions, inspect_file_with_progress};
     use std::io::Write;
     use tempfile::NamedTempFile;
 
@@ -1037,10 +1037,12 @@ mod tests {
         assert_eq!(preview.lines.len(), 4);
         assert_eq!(preview.returned_lines, 4);
         assert!(preview.returned_bytes <= budget.max_bytes);
-        assert!(preview
-            .lines
-            .iter()
-            .all(|l| l.len() <= budget.max_line_bytes));
+        assert!(
+            preview
+                .lines
+                .iter()
+                .all(|l| l.len() <= budget.max_line_bytes)
+        );
         assert!(preview.truncated_lines >= 4);
 
         let tail = preview_tail_budgeted(tmp.path(), &budget, None).unwrap();

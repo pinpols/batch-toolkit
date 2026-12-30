@@ -6,11 +6,11 @@ use std::sync::atomic::AtomicBool;
 use serde::{Deserialize, Serialize};
 
 use crate::atomic::{AtomicOutputFile, OutputTransaction, StagedFile};
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
-use crate::inspect::{count_delimited_fields, FileInspectOptions, InspectError};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
+use crate::inspect::{FileInspectOptions, InspectError, count_delimited_fields};
 use crate::path_guard::ensure_distinct_io_paths;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
-use crate::sidecar::{stage_chk_for_staged_file, ChkGenerateOptions, SidecarError};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
+use crate::sidecar::{ChkGenerateOptions, SidecarError, stage_chk_for_staged_file};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]

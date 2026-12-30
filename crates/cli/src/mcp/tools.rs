@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use batch_toolkit_core::{
-    analyze_log_with_progress, default_chk_path, detect_header_mask_strategy, find_mcp_tool,
+    BudgetMeta, DataAccessLevel, DirectoryChkOptions, DirectoryInspectOptions, FileInspectOptions,
+    FileSearchOptions, HeaderHint, InspectError, LogAnalyzeOptions, PathJail, ProfileOptions,
+    ReadBudget, ReconcileOptions, SidecarError, TaskProgress, ToolSpec, analyze_log_with_progress,
+    default_chk_path, detect_header_mask_strategy, find_mcp_tool,
     inspect::for_each_delimited_field, inspect_directory_bounded, inspect_file_with_progress,
     is_credential_header, looks_like_header_line, mcp_analysis_tools, preview_lines_budgeted,
     preview_tail_budgeted, profile_file_with_progress, reconcile_files_with_progress,
@@ -21,13 +24,10 @@ use batch_toolkit_core::{
     sanitize_profile_report_with_header_hint, sanitize_reconcile_report_with_header_hint,
     sanitize_search_report_with_header_hint, sanitize_sniff_result, search_file_with_progress,
     sniff_file, strip_known_paths_in_text, verify_chk_file_with_progress,
-    verify_directory_chk_bounded, BudgetMeta, DataAccessLevel, DirectoryChkOptions,
-    DirectoryInspectOptions, FileInspectOptions, FileSearchOptions, HeaderHint, InspectError,
-    LogAnalyzeOptions, PathJail, ProfileOptions, ReadBudget, ReconcileOptions, SidecarError,
-    TaskProgress, ToolSpec,
+    verify_directory_chk_bounded,
 };
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::args::McpDataLevelArg;
 
@@ -181,15 +181,15 @@ impl ToolRuntime {
             sniff_file(&canonical).map_err(|e| self.map_inspect_error(e, &[raw_path]))?;
 
         // 纵深防御：若自动嗅探到的配对 .chk 或数据文件逃逸出路径围栏或为特殊文件，不暴露其存在性。
-        if let Some(ref paired_chk) = raw_res.paired_chk_path {
-            if self.jail.validate_file(Path::new(paired_chk)).is_err() {
-                raw_res.paired_chk_path = None;
-            }
+        if let Some(ref paired_chk) = raw_res.paired_chk_path
+            && self.jail.validate_file(Path::new(paired_chk)).is_err()
+        {
+            raw_res.paired_chk_path = None;
         }
-        if let Some(ref paired_data) = raw_res.paired_data_path {
-            if self.jail.validate_file(Path::new(paired_data)).is_err() {
-                raw_res.paired_data_path = None;
-            }
+        if let Some(ref paired_data) = raw_res.paired_data_path
+            && self.jail.validate_file(Path::new(paired_data)).is_err()
+        {
+            raw_res.paired_data_path = None;
         }
 
         let (sanitized, budget, redaction_count) = sanitize_sniff_result(&raw_res, self.data_level);

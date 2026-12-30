@@ -5,14 +5,14 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
 use crate::inspect::InspectError;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 
 use super::{
-    build_error_fingerprint, detect_log_level, extract_line_timestamp, looks_like_exception_header,
-    LogAnalyzeOptions, LogAnalyzeReport, LogErrorCluster, LogLevel, LogMinuteBucket,
-    IO_BUF_CAPACITY, MAX_EVENT_SNIPPET_CHARS, MAX_STACK_LINES_PER_EVENT,
+    IO_BUF_CAPACITY, LogAnalyzeOptions, LogAnalyzeReport, LogErrorCluster, LogLevel,
+    LogMinuteBucket, MAX_EVENT_SNIPPET_CHARS, MAX_STACK_LINES_PER_EVENT, build_error_fingerprint,
+    detect_log_level, extract_line_timestamp, looks_like_exception_header,
 };
 
 struct PendingEvent {

@@ -3,18 +3,18 @@ use std::io::{BufReader, Read, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
+use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::atomic::{AtomicOutputFile, OutputTransaction};
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
-use crate::inspect::{split_delimited_fields, InspectError, LineIssue};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
+use crate::inspect::{InspectError, LineIssue, split_delimited_fields};
 use crate::path_guard::ensure_distinct_io_paths;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
-use crate::sidecar::{stage_chk_for_staged_file, ChkGenerateOptions};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
+use crate::sidecar::{ChkGenerateOptions, stage_chk_for_staged_file};
 
 const IO_BUF_SIZE: usize = 256 * 1024;
 
@@ -161,23 +161,23 @@ where
         };
 
         if let Ok(text) = std::str::from_utf8(line_slice) {
-            if let Some(delim) = options.delimiter {
-                if !text.is_empty() {
-                    let cols = split_delimited_fields(text, delim, options.csv_quoted).len();
-                    match expected_columns {
-                        None => expected_columns = Some(cols),
-                        Some(exp) if cols != exp => {
-                            format_mismatch_lines += 1;
-                            if issues.len() < options.max_issues {
-                                issues.push(LineIssue {
-                                    line_number: line_count,
-                                    kind: "COLUMN_COUNT_MISMATCH".to_string(),
-                                    detail: format!("期望 {exp} 列，实际 {cols} 列"),
-                                });
-                            }
+            if let Some(delim) = options.delimiter
+                && !text.is_empty()
+            {
+                let cols = split_delimited_fields(text, delim, options.csv_quoted).len();
+                match expected_columns {
+                    None => expected_columns = Some(cols),
+                    Some(exp) if cols != exp => {
+                        format_mismatch_lines += 1;
+                        if issues.len() < options.max_issues {
+                            issues.push(LineIssue {
+                                line_number: line_count,
+                                kind: "COLUMN_COUNT_MISMATCH".to_string(),
+                                detail: format!("期望 {exp} 列，实际 {cols} 列"),
+                            });
                         }
-                        Some(_) => {}
                     }
+                    Some(_) => {}
                 }
             }
         } else {

@@ -3,14 +3,14 @@
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
-use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use rand::rngs::OsRng;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use rand::RngCore;
+use rand::rngs::OsRng;
+use rsa::PublicKey;
 use rsa::pkcs8::DecodePublicKey;
 use rsa::sha2::Sha256;
-use rsa::PublicKey;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// 使用服务端下发的 PEM 公钥加密 `{ username, password }`，输出 `{ encryptedKey, iv, ciphertext }`。
 pub fn encrypt_login_payload(

@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 use crate::sniff::LineEndingStyle;
 
 const DEFAULT_MAX_ISSUES: usize = 50;
@@ -362,10 +362,10 @@ where
                 state.validate_summary(summary);
             } else {
                 footer_window.push_back(summary);
-                if footer_window.len() > options.skip_footer_lines {
-                    if let Some(ready) = footer_window.pop_front() {
-                        state.validate_summary(ready);
-                    }
+                if footer_window.len() > options.skip_footer_lines
+                    && let Some(ready) = footer_window.pop_front()
+                {
+                    state.validate_summary(ready);
                 }
             }
         }
@@ -470,19 +470,19 @@ impl<'a> ValidationState<'a> {
     }
 
     fn validate_summary(&mut self, summary: PendingLineSummary) {
-        if let Some(expected_width) = self.options.fixed_byte_width {
-            if summary.byte_len != expected_width {
-                self.format_mismatch_lines += 1;
-                if self.issues.len() < self.max_issues {
-                    self.issues.push(LineIssue {
-                        line_number: summary.line_number,
-                        kind: "FIXED_WIDTH_MISMATCH".to_string(),
-                        detail: format!(
-                            "期望 {} 字节，实际 {} 字节",
-                            expected_width, summary.byte_len
-                        ),
-                    });
-                }
+        if let Some(expected_width) = self.options.fixed_byte_width
+            && summary.byte_len != expected_width
+        {
+            self.format_mismatch_lines += 1;
+            if self.issues.len() < self.max_issues {
+                self.issues.push(LineIssue {
+                    line_number: summary.line_number,
+                    kind: "FIXED_WIDTH_MISMATCH".to_string(),
+                    detail: format!(
+                        "期望 {} 字节，实际 {} 字节",
+                        expected_width, summary.byte_len
+                    ),
+                });
             }
         }
 

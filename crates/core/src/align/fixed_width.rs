@@ -5,15 +5,15 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use crate::atomic::AtomicOutputFile;
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
-use crate::inspect::{split_delimited_fields, write_delimited_field, InspectError, LineIssue};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
+use crate::inspect::{InspectError, LineIssue, split_delimited_fields, write_delimited_field};
 use crate::path_guard::ensure_distinct_io_paths;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 
 use super::{
-    decode_bytes_for_encoding, encode_and_fit_field, pad_byte_of, trim_line_ending, FixedAlignSide,
-    FixedConvertDirection, FixedConvertOptions, FixedConvertReport, FixedFieldSpec,
-    FixedWidthOptions, FixedWidthReport, IO_BUF_CAPACITY,
+    FixedAlignSide, FixedConvertDirection, FixedConvertOptions, FixedConvertReport, FixedFieldSpec,
+    FixedWidthOptions, FixedWidthReport, IO_BUF_CAPACITY, decode_bytes_for_encoding,
+    encode_and_fit_field, pad_byte_of, trim_line_ending,
 };
 
 /// 定长文件按字段总字节宽检测；若提供 `output_path`，同时执行流式对齐补齐/安全截断。

@@ -9,15 +9,15 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::path_guard::reject_special_input_path;
-use crate::tool_registry::{mcp_analysis_tools, DataAccessLevel};
+use crate::tool_registry::{DataAccessLevel, mcp_analysis_tools};
 
+use super::DEFAULT_DOCTOR_TIMEOUT_MS;
 use super::paths::{build_mcp_args, validate_and_canonicalize_allow_dirs};
 use super::status::inspect_mcp_host_statuses;
 use super::types::{McpDoctorCheck, McpDoctorReport};
-use super::DEFAULT_DOCTOR_TIMEOUT_MS;
 
 const MIN_DOCTOR_TIMEOUT_MS: u64 = 200;
 const MAX_DOCTOR_TIMEOUT_MS: u64 = 60_000;

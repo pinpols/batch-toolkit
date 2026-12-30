@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tempfile::tempdir;
 
 fn ottok_bin() -> &'static str {
@@ -646,10 +646,12 @@ fn data_level_enforces_metadata_masked_and_raw_secret_redaction() {
     );
     assert!(!is_err);
     assert_eq!(search_meta["data"]["totalMatches"], 1);
-    assert!(search_meta["data"]["matches"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    assert!(
+        search_meta["data"]["matches"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     assert!(meta_client.wait_exit(Duration::from_secs(5)).success());
 
     // 2. Masked mode (default): PII AND secrets redacted
@@ -2324,11 +2326,13 @@ fn mcp_setup_uninstall_status_and_doctor_cli_e2e() {
     assert_eq!(doctor["toolCount"], 10);
     assert_eq!(doctor["expectedToolCount"], 10);
     assert_eq!(doctor["hostStatuses"].as_array().unwrap().len(), 4);
-    assert!(doctor["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|c| c["ok"] == true));
+    assert!(
+        doctor["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["ok"] == true)
+    );
 
     // Unhealthy doctor (missing allow-dir) returns exit code 1 with ok: false
     let missing = root.path().join("definitely_missing_dir");

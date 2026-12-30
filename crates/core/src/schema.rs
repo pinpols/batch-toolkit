@@ -5,11 +5,11 @@ use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
-use crate::inspect::{split_delimited_fields, InspectError};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
+use crate::inspect::{InspectError, split_delimited_fields};
 use crate::progress::TaskProgress;
 use crate::rules::{
-    validate_rules_with_progress, ColumnSchemaRule, RulesValidateOptions, RulesValidateReport,
+    ColumnSchemaRule, RulesValidateOptions, RulesValidateReport, validate_rules_with_progress,
 };
 use crate::sample::preview_tail;
 
@@ -143,26 +143,25 @@ where
     let mut extracted_count: Option<u64> = None;
     let mut extracted_amount: Option<String> = None;
 
-    if let Some(trailer) = &contract.trailer {
-        if trailer.enabled {
-            let tail = preview_tail(path, 3, None)?;
-            if let Some(last_line) = tail.lines.iter().rev().find(|l| !l.trim().is_empty()) {
-                let delim = trailer.delimiter.unwrap_or(contract.delimiter);
-                let fields = split_delimited_fields(last_line, delim, contract.csv_quoted);
-                if let Some(ci) = trailer.count_column {
-                    if let Some(raw) = fields.get(ci) {
-                        if let Ok(parsed) = raw.trim().parse::<u64>() {
-                            extracted_count = Some(parsed);
-                        }
-                    }
-                }
-                if let Some(ai) = trailer.amount_column {
-                    if let Some(raw) = fields.get(ai) {
-                        let trimmed = raw.trim();
-                        if !trimmed.is_empty() {
-                            extracted_amount = Some(trimmed.to_string());
-                        }
-                    }
+    if let Some(trailer) = &contract.trailer
+        && trailer.enabled
+    {
+        let tail = preview_tail(path, 3, None)?;
+        if let Some(last_line) = tail.lines.iter().rev().find(|l| !l.trim().is_empty()) {
+            let delim = trailer.delimiter.unwrap_or(contract.delimiter);
+            let fields = split_delimited_fields(last_line, delim, contract.csv_quoted);
+            if let Some(ci) = trailer.count_column
+                && let Some(raw) = fields.get(ci)
+                && let Ok(parsed) = raw.trim().parse::<u64>()
+            {
+                extracted_count = Some(parsed);
+            }
+            if let Some(ai) = trailer.amount_column
+                && let Some(raw) = fields.get(ai)
+            {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    extracted_amount = Some(trimmed.to_string());
                 }
             }
         }

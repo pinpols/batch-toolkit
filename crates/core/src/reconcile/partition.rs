@@ -6,15 +6,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::atomic::AtomicOutputFile;
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
 use crate::inspect::InspectError;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
 
 use super::matcher::{KeyBucket, MultisetMatcher, SideRow};
 use super::{
-    extract_row_signature, fingerprint_bytes, strip_bom_if_first, trim_crlf, DiffKind,
-    ReconcileDiffItem, ReconcileOptions, ReconcileReport, RowFingerprint, EXTERNAL_PARTITIONS,
-    MAX_SUB_PARTITION_DEPTH, SUB_PARTITION_THRESHOLD_BYTES, TEMP_DIR_SEQ,
+    DiffKind, EXTERNAL_PARTITIONS, MAX_SUB_PARTITION_DEPTH, ReconcileDiffItem, ReconcileOptions,
+    ReconcileReport, RowFingerprint, SUB_PARTITION_THRESHOLD_BYTES, TEMP_DIR_SEQ,
+    extract_row_signature, fingerprint_bytes, strip_bom_if_first, trim_crlf,
 };
 
 /// 热点主键高基数不同值时的二级值指纹分区数：将单个超大热点桶按 `(key, fp)` 拆为 64 路子桶逐片抵消，
@@ -299,10 +299,10 @@ impl UnmatchedKeySummary {
         }
         self.count += count;
         self.last_line = last_line;
-        if let Some(line) = real_line {
-            if self.sample_lines.len() < sample_cap {
-                self.sample_lines.push_back(line);
-            }
+        if let Some(line) = real_line
+            && self.sample_lines.len() < sample_cap
+        {
+            self.sample_lines.push_back(line);
         }
     }
 
@@ -763,11 +763,11 @@ fn reconcile_hot_bucket_by_value_partition(
                 })?,
             );
             while let Some((line_no, fp, _amt, key)) = read_bucket_record(&mut reader, &vr)? {
-                if let Some(lb) = left_buckets.get_mut(&key) {
-                    if lb.consume_exact_fp(fp) {
-                        *matched_count += 1;
-                        continue;
-                    }
+                if let Some(lb) = left_buckets.get_mut(&key)
+                    && lb.consume_exact_fp(fp)
+                {
+                    *matched_count += 1;
+                    continue;
                 }
                 unmatched_right.entry(key).or_default().record(
                     Some(line_no),
@@ -1127,7 +1127,7 @@ fn read_bucket_record(
             return Err(InspectError::Io {
                 path: path.display().to_string(),
                 source,
-            })
+            });
         }
     }
     let line_no = u64::from_le_bytes([

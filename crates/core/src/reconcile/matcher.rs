@@ -512,10 +512,10 @@ impl MultisetMatcher {
         diffs: &mut Vec<ReconcileDiffItem>,
     ) -> (u64, u64, u64, u64, u64, u64) {
         for (key, mut r_bucket) in self.pending_right {
-            if let Some(tol) = tolerance_scaled {
-                if let Some(l_bucket) = self.left_map.get_mut(&key) {
-                    self.matched_count += optimal_tolerance_match(l_bucket, &mut r_bucket, tol);
-                }
+            if let Some(tol) = tolerance_scaled
+                && let Some(l_bucket) = self.left_map.get_mut(&key)
+            {
+                self.matched_count += optimal_tolerance_match(l_bucket, &mut r_bucket, tol);
             }
 
             let mut l_bucket = self.left_map.get_mut(&key);

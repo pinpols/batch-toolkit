@@ -10,9 +10,9 @@ use reqwest::blocking::multipart;
 use serde_json::Value;
 
 use super::{
-    emit_upload_progress, extract_api_error, make_idempotency_key, unwrap_data,
-    PlatformClientState, PlatformErrorDownloadReport, PlatformFileTemplateSummary,
-    PlatformUploadReport, PlatformUploadRequest, MAX_CHUNKS, UPLOAD_CHUNK_BYTES,
+    MAX_CHUNKS, PlatformClientState, PlatformErrorDownloadReport, PlatformFileTemplateSummary,
+    PlatformUploadReport, PlatformUploadRequest, UPLOAD_CHUNK_BYTES, emit_upload_progress,
+    extract_api_error, make_idempotency_key, unwrap_data,
 };
 
 impl PlatformClientState {
@@ -82,17 +82,13 @@ impl PlatformClientState {
             .get(&chunks_url)
             .query(&[("tenantId", tenant_id.as_str())])
             .send()
+            && c_resp.status().is_success()
+            && let Ok(body) = c_resp.json::<Value>()
+            && let Ok(data) = unwrap_data(&body)
+            && let Some(arr) = data.get("uploadedChunks").and_then(Value::as_array)
         {
-            if c_resp.status().is_success() {
-                if let Ok(body) = c_resp.json::<Value>() {
-                    if let Ok(data) = unwrap_data(&body) {
-                        if let Some(arr) = data.get("uploadedChunks").and_then(Value::as_array) {
-                            for idx in arr.iter().filter_map(Value::as_u64) {
-                                uploaded_set.insert(idx as usize);
-                            }
-                        }
-                    }
-                }
+            for idx in arr.iter().filter_map(Value::as_u64) {
+                uploaded_set.insert(idx as usize);
             }
         }
 
@@ -288,49 +284,49 @@ impl PlatformClientState {
 pub fn convert_template_to_schema(tpl: &PlatformFileTemplateSummary) -> OttokSchemaContract {
     let delimiter = tpl.delimiter.chars().next().unwrap_or(',');
     let mut column_rules = Vec::new();
-    if let Some(raw) = tpl.field_mappings.as_deref() {
-        if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(raw) {
-            for (idx, item) in arr.iter().enumerate() {
-                let col_idx = item
-                    .get("columnIndex")
-                    .or_else(|| item.get("index"))
-                    .and_then(Value::as_u64)
-                    .map(|v| v as usize)
-                    .unwrap_or(idx);
-                let name = item
-                    .get("fieldName")
-                    .or_else(|| item.get("targetField"))
-                    .or_else(|| item.get("name"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("field")
-                    .to_string();
-                let data_type = item
-                    .get("dataType")
-                    .or_else(|| item.get("type"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("STRING")
-                    .to_ascii_uppercase();
-                let nullable = item
-                    .get("nullable")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true);
-                let max_len = item
-                    .get("maxLength")
-                    .and_then(Value::as_u64)
-                    .map(|v| v as usize);
-                column_rules.push(ColumnSchemaRule {
-                    column_index: col_idx,
-                    name,
-                    required: !nullable,
-                    min_len: None,
-                    max_len,
-                    numeric_only: data_type.contains("DEC")
-                        || data_type.contains("NUM")
-                        || data_type.contains("INT"),
-                    iso_date: data_type.contains("DATE"),
-                    allowed_values: Vec::new(),
-                });
-            }
+    if let Some(raw) = tpl.field_mappings.as_deref()
+        && let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(raw)
+    {
+        for (idx, item) in arr.iter().enumerate() {
+            let col_idx = item
+                .get("columnIndex")
+                .or_else(|| item.get("index"))
+                .and_then(Value::as_u64)
+                .map(|v| v as usize)
+                .unwrap_or(idx);
+            let name = item
+                .get("fieldName")
+                .or_else(|| item.get("targetField"))
+                .or_else(|| item.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("field")
+                .to_string();
+            let data_type = item
+                .get("dataType")
+                .or_else(|| item.get("type"))
+                .and_then(Value::as_str)
+                .unwrap_or("STRING")
+                .to_ascii_uppercase();
+            let nullable = item
+                .get("nullable")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let max_len = item
+                .get("maxLength")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
+            column_rules.push(ColumnSchemaRule {
+                column_index: col_idx,
+                name,
+                required: !nullable,
+                min_len: None,
+                max_len,
+                numeric_only: data_type.contains("DEC")
+                    || data_type.contains("NUM")
+                    || data_type.contains("INT"),
+                iso_date: data_type.contains("DATE"),
+                allowed_values: Vec::new(),
+            });
         }
     }
 

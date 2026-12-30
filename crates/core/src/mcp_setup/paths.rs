@@ -9,28 +9,28 @@ use std::path::{Path, PathBuf};
 use crate::inspect::InspectError;
 use crate::tool_registry::DataAccessLevel;
 
-use super::types::{McpConfigScope, McpHost};
 use super::DEFAULT_MCP_SERVER_NAME;
+use super::types::{McpConfigScope, McpHost};
 
 /// 解析当前操作系统用户主目录（优先 `HOME`，回退 `USERPROFILE` / `HOMEDRIVE+HOMEPATH`）。
 pub fn resolve_user_home_dir() -> Result<PathBuf, InspectError> {
-    if let Some(home) = std::env::var_os("HOME") {
-        if !home.is_empty() {
-            return Ok(PathBuf::from(home));
-        }
+    if let Some(home) = std::env::var_os("HOME")
+        && !home.is_empty()
+    {
+        return Ok(PathBuf::from(home));
     }
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
-        if !profile.is_empty() {
-            return Ok(PathBuf::from(profile));
-        }
+    if let Some(profile) = std::env::var_os("USERPROFILE")
+        && !profile.is_empty()
+    {
+        return Ok(PathBuf::from(profile));
     }
     if let (Some(drive), Some(path)) = (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH"))
+        && !drive.is_empty()
+        && !path.is_empty()
     {
-        if !drive.is_empty() && !path.is_empty() {
-            let mut combined = PathBuf::from(drive);
-            combined.push(path);
-            return Ok(combined);
-        }
+        let mut combined = PathBuf::from(drive);
+        combined.push(path);
+        return Ok(combined);
     }
     Err(InspectError::InvalidOption(
         "无法解析当前用户主目录（未检测到 HOME 或 USERPROFILE 环境变量）".to_string(),

@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::atomic::{AtomicOutputFile, OutputTransaction};
-use crate::bounded_read::{read_line_bounded, DEFAULT_MAX_LINE_BYTES};
-use crate::inspect::{for_each_delimited_field, write_delimited_field, InspectError};
+use crate::bounded_read::{DEFAULT_MAX_LINE_BYTES, read_line_bounded};
+use crate::inspect::{InspectError, for_each_delimited_field, write_delimited_field};
 use crate::path_guard::ensure_distinct_io_paths;
-use crate::progress::{is_cancelled, ProgressEmitter, TaskProgress};
-use crate::sidecar::{stage_chk_for_staged_file, ChkGenerateOptions, SidecarError};
+use crate::progress::{ProgressEmitter, TaskProgress, is_cancelled};
+use crate::sidecar::{ChkGenerateOptions, SidecarError, stage_chk_for_staged_file};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -137,21 +137,21 @@ where
             if write_err.is_some() {
                 return;
             }
-            if idx > 0 {
-                if let Err(e) = writer.write_all(delim_bytes) {
-                    write_err = Some(e);
-                    return;
-                }
+            if idx > 0
+                && let Err(e) = writer.write_all(delim_bytes)
+            {
+                write_err = Some(e);
+                return;
             }
-            if !cell.is_empty() {
-                if let Some(rule) = options.rules.iter().find(|r| r.column_index == idx) {
-                    let masked = apply_mask(cell, rule.strategy);
-                    masked_cells += 1;
-                    if let Err(e) = write_delimited_field(writer, &masked, options.delimiter) {
-                        write_err = Some(e);
-                    }
-                    return;
+            if !cell.is_empty()
+                && let Some(rule) = options.rules.iter().find(|r| r.column_index == idx)
+            {
+                let masked = apply_mask(cell, rule.strategy);
+                masked_cells += 1;
+                if let Err(e) = write_delimited_field(writer, &masked, options.delimiter) {
+                    write_err = Some(e);
                 }
+                return;
             }
             if let Err(e) = write_delimited_field(writer, cell, options.delimiter) {
                 write_err = Some(e);

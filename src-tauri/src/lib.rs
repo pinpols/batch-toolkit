@@ -13,13 +13,13 @@ use std::sync::Mutex;
 
 use batch_toolkit_core::{OttokSchemaContract, TaskProgress};
 use core_commands::*;
-use deep_link::{parse_ottok_deep_link, DeepLinkPayload, InitialDeepLink};
+use deep_link::{DeepLinkPayload, InitialDeepLink, parse_ottok_deep_link};
 use history::{InterruptedTask, LocalHistoryStore, TaskHistoryRecord};
 use platform_client::{
-    convert_template_to_schema, PlatformChannelSummary, PlatformClientState,
-    PlatformErrorDownloadReport, PlatformFileTemplatePage, PlatformFileTemplateSummary,
-    PlatformLoginResult, PlatformSessionStatus, PlatformTenantSummary, PlatformUploadReport,
-    PlatformUploadRequest, PlatformUploadTarget,
+    PlatformChannelSummary, PlatformClientState, PlatformErrorDownloadReport,
+    PlatformFileTemplatePage, PlatformFileTemplateSummary, PlatformLoginResult,
+    PlatformSessionStatus, PlatformTenantSummary, PlatformUploadReport, PlatformUploadRequest,
+    PlatformUploadTarget, convert_template_to_schema,
 };
 use task_guard::TaskRegistry;
 use tauri::ipc::Channel;
@@ -352,13 +352,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             macos_menu::install_macos_menu(app)?;
-            if let Ok(Some(urls)) = app.deep_link().get_current() {
-                if let Some(payload) = urls
+            if let Ok(Some(urls)) = app.deep_link().get_current()
+                && let Some(payload) = urls
                     .into_iter()
                     .find_map(|url| parse_ottok_deep_link(url.as_str()))
-                {
-                    app.state::<InitialDeepLink>().set(payload);
-                }
+            {
+                app.state::<InitialDeepLink>().set(payload);
             }
             let app_handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
